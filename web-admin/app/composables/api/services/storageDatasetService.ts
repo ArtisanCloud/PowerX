@@ -13,6 +13,11 @@ export interface StorageDataset {
   retention_bounds?: { minimum_days: number; suggested_days: number; maximum_days: number };
 }
 
+export interface StorageDatasetDetails extends StorageDataset {
+  observation: StorageDataset['observation'] & { observed_at: string | null };
+  table_observations?: { name: string; total_bytes: number }[];
+}
+
 export interface DatasetPreviewInput {
   request_uuid: string;
   tenant_uuid: string;
@@ -81,6 +86,9 @@ export function useStorageDatasetService() {
       if (owner) params.set('owner_kind', owner);
       if (cursor) params.set('cursor', cursor);
       return data(await api.get<DatasetPage>(`${endpoint}?${params}`, opts(signal)));
+    },
+    async detail(id: string, signal: AbortSignal): Promise<StorageDatasetDetails> {
+      return data(await api.get<StorageDatasetDetails>(datasetPath(id), opts(signal)));
     },
     async createPreview(id: string, input: DatasetPreviewInput, signal: AbortSignal): Promise<DatasetPreview> {
       return data(await api.post<DatasetPreview>(`${datasetPath(id)}/previews`, input, opts(signal)));

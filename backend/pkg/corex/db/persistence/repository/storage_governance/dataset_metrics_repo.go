@@ -20,6 +20,7 @@ type DatasetRelationIdentity struct {
 // DatasetRelationSample carries read-only catalog metrics.
 type DatasetRelationSample struct {
 	Identity DatasetRelationIdentity
+	Name     string
 	Bytes    int64
 }
 
@@ -56,10 +57,11 @@ func observeDatasetRelations(ctx context.Context, db *gorm.DB, clusterID, schema
 	var rows []struct {
 		DatabaseID int64
 		RelationID int64
+		Name       string
 		Bytes      int64
 	}
 	selectCatalog := func(tx *gorm.DB) error {
-		return tx.WithContext(run).Raw(`SELECT d.oid::bigint AS database_id, c.oid::bigint AS relation_id,
+		return tx.WithContext(run).Raw(`SELECT d.oid::bigint AS database_id, c.oid::bigint AS relation_id, c.relname AS name,
 			pg_catalog.pg_total_relation_size(c.oid) AS bytes
 			FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 			JOIN pg_catalog.pg_database d ON d.datname = current_database()
@@ -67,7 +69,8 @@ func observeDatasetRelations(ctx context.Context, db *gorm.DB, clusterID, schema
 			AND NOT c.relispartition
 			AND CASE WHEN ? = '' THEN pg_catalog.has_table_privilege(c.oid, 'SELECT')
 				ELSE pg_catalog.has_schema_privilege(?, n.oid, 'USAGE')
-					AND pg_catalog.has_table_privilege(?, c.oid, 'SELECT') END`, schema, names, role, role, role).Scan(&rows).Error
+					AND pg_catalog.has_table_privilege(?, c.oid, 'SELECT') END
+			ORDER BY c.relname`, schema, names, role, role, role).Scan(&rows).Error
 	}
 	var err error
 	if inTx {
@@ -83,7 +86,11 @@ func observeDatasetRelations(ctx context.Context, db *gorm.DB, clusterID, schema
 	}
 	samples := make([]DatasetRelationSample, 0, len(rows))
 	for _, row := range rows {
-		samples = append(samples, DatasetRelationSample{Identity: DatasetRelationIdentity{clusterID, row.DatabaseID, row.RelationID}, Bytes: row.Bytes})
+		samples = append(samples, DatasetRelationSample{
+			Identity: DatasetRelationIdentity{clusterID, row.DatabaseID, row.RelationID},
+			Name:     row.Name,
+			Bytes:    row.Bytes,
+		})
 	}
 	return samples, nil
 }

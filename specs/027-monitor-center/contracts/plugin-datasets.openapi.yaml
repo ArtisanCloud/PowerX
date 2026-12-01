@@ -68,6 +68,7 @@ paths:
     get:
       operationId: getStorageDataset
       summary: 查看数据集范围、当前观测和可用操作
+      description: 插件数据源通过校验且计量完整时，详情附带该次观测逐表的物理容量。
       responses:
         '200':
           description: 数据集详情
@@ -78,7 +79,7 @@ paths:
                   - $ref: '#/components/schemas/Success'
                   - type: object
                     properties:
-                      data: {$ref: '#/components/schemas/Dataset'}
+                      data: {$ref: '#/components/schemas/DatasetDetail'}
               examples:
                 fixedSystemTable:
                   $ref: '#/components/examples/FixedSystemTable'
@@ -263,6 +264,22 @@ components:
             properties:
               kind: {type: string, enum: [system_table_retention, invocation_retention]}
               legacy_table_id: {type: string}
+    DatasetDetail:
+      allOf:
+        - $ref: '#/components/schemas/Dataset'
+        - type: object
+          properties:
+            table_observations:
+              type: array
+              minItems: 1
+              maxItems: 32
+              description: 明细范围为已校验插件声明中的观测表。逐表容量和 observation 的采集时间来自同次观测。
+              items:
+                type: object
+                required: [name, total_bytes]
+                properties:
+                  name: {type: string, pattern: '^[a-z_][a-z0-9_]{0,62}$'}
+                  total_bytes: {type: integer, minimum: 0, maximum: 9007199254740991}
     Observation:
       type: object
       required: [state, level, coverage, observed_at, total_bytes, net_change_bytes]
@@ -363,5 +380,8 @@ components:
           contract_version: 1
           governance_class: retention_review
           observation: {state: observed, level: normal, coverage: complete, observed_at: '2026-11-18T08:30:00Z', total_bytes: 4194304, net_change_bytes: 131072}
+          table_observations:
+            - {name: fixture_assertions, total_bytes: 1048576}
+            - {name: fixture_reports, total_bytes: 3145728}
           available_actions: [observe, preview]
           retention_bounds: {minimum_days: 7, maximum_days: 3650, suggested_days: 30}

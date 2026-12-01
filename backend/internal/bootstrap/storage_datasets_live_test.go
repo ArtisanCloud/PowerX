@@ -343,11 +343,31 @@ func exerciseNativeDatasetLifecycle(t *testing.T, external string) {
 	var page struct {
 		Data gov.DatasetPage `json:"data"`
 	}
-	require.NoError(t, json.Unmarshal(call("GET", base+"?owner_kind=plugin", root, nil, 200), &page))
+	body := call("GET", base+"?owner_kind=plugin", root, nil, 200)
+	require.NotContains(t, string(body), "table_observations")
+	require.NoError(t, json.Unmarshal(body, &page))
 	require.Len(t, page.Data.Items, 2)
 	require.NotNil(t, page.Data.PagePhysicalBytes)
 	require.Positive(t, *page.Data.PagePhysicalBytes)
 	require.Equal(t, *page.Data.Items[0].Observation.TotalBytes, *page.Data.PagePhysicalBytes)
+	detailPath := base + "/" + page.Data.Items[0].DatasetUUID.String()
+	call("GET", detailPath, sts, nil, 403)
+	var detail struct {
+		Data gov.DatasetDetail `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(call("GET", detailPath, root, nil, 200), &detail))
+	require.NotNil(t, detail.Data.Observation.ObservedAt)
+	require.NotNil(t, detail.Data.Observation.TotalBytes)
+	require.Len(t, detail.Data.TableObservations, len(members))
+	var observedTotal int64
+	for _, table := range detail.Data.TableObservations {
+		require.Contains(t, members, table.Name)
+		var bytes int64
+		require.NoError(t, sourceDB.Raw("SELECT pg_total_relation_size(CAST(? AS regclass))", pluginSchema+"."+table.Name).Scan(&bytes).Error)
+		require.Equal(t, bytes, table.TotalBytes)
+		observedTotal += bytes
+	}
+	require.Equal(t, observedTotal, *detail.Data.Observation.TotalBytes)
 	previewPath := ""
 	if queue != nil {
 		var fixture gov.DatasetView
