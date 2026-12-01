@@ -481,7 +481,7 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 			if pgError.Code == "57014" {
 				problem = "DATABASE_MAINTENANCE_COMMAND_CANCELLED"
 			} else if pgError.Code == "55P03" {
-				problem = "DATABASE_MAINTENANCE_LOCK_TIMEOUT"
+				problem = maintenanceLockTimeout
 			} else {
 				problem = "DATABASE_MAINTENANCE_COMMAND_FAILED"
 			}
@@ -495,11 +495,17 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 	return finish(e)
 }
 
-const maintenanceSpaceInsufficient = "DATABASE_MAINTENANCE_SPACE_INSUFFICIENT"
+const (
+	maintenanceSpaceInsufficient = "DATABASE_MAINTENANCE_SPACE_INSUFFICIENT"
+	maintenanceLockTimeout       = "DATABASE_MAINTENANCE_LOCK_TIMEOUT"
+)
 
 func maintenancePause(err, cause error) *DatabaseMaintenanceWait {
 	if dto.CodeOf(cause) == maintenanceSpaceInsufficient || cause == nil && dto.CodeOf(err) == maintenanceSpaceInsufficient {
 		return &DatabaseMaintenanceWait{Code: maintenanceSpaceInsufficient}
+	}
+	if cause == nil && errors.Is(err, repo.ErrIncrementalTableLock) {
+		return &DatabaseMaintenanceWait{Code: maintenanceLockTimeout}
 	}
 	var wal *repo.IncrementalWALStop
 	if cause == nil && errors.As(err, &wal) {

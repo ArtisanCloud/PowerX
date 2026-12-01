@@ -113,7 +113,8 @@ func decodeMaintenance(row *m.CleanupRun, scope string) (DatabaseMaintenanceRun,
 	}
 	if wait := out.Wait; wait != nil &&
 		(out.WindowEndsAt == nil || out.Session != nil || out.State != "running" && out.State != "cancel_requested" ||
-			wait.Code != maintenanceSpaceInsufficient && wait.Code != "DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET" ||
+			wait.Code != maintenanceSpaceInsufficient && wait.Code != maintenanceLockTimeout &&
+				wait.Code != "DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET" ||
 			(wait.Code == "DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET") != (wait.WAL != nil)) {
 		return out, ErrStateUnavailable
 	}

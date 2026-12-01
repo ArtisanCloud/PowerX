@@ -326,18 +326,29 @@ FROM generate_series(1,?)`, megabytes).Error)
 	_, e = s.StartDatabaseMaintenanceRequest(ctx, req)
 	require.Equal(t, "DATABASE_MAINTENANCE_LOCK_CONFIRMATION_REQUIRED", dto.CodeOf(e))
 	req.ExclusiveLockConfirmed = true
+	// 与生产上的搬行冲突一致，兼容读写的维护表锁由另一个会话持有。
+	holder := db.Begin()
+	require.NoError(t, holder.Error)
+	defer holder.Rollback()
+	require.NoError(t, holder.Exec("LOCK TABLE ONLY "+name+" IN SHARE UPDATE EXCLUSIVE MODE").Error)
 	confirmed, e := s.StartDatabaseMaintenanceRequest(ctx, req)
 	require.NoError(t, e)
 	require.NotNil(t, confirmed.WindowEndsAt)
 	require.Equal(t, confirmed.At.Add(time.Hour), *confirmed.WindowEndsAt)
 	require.Equal(t, input.TargetDatabaseBytes, confirmed.TargetDatabaseBytes)
+	require.Eventually(t, func() bool {
+		waiting, err := s.DatabaseMaintenanceRun(ctx, req.RequestID)
+		return err == nil && waiting.State == "running" && waiting.Wait != nil &&
+			waiting.Wait.Code == maintenanceLockTimeout && waiting.Session == nil
+	}, 10*time.Second, 20*time.Millisecond, "同一任务应等待表锁，而不是结束")
+	require.NoError(t, holder.Commit().Error)
 	var vacuumStart string
 	require.Eventually(t, func() bool {
 		return db.Raw(`SELECT pg_current_wal_insert_lsn()::text
 FROM pg_stat_progress_vacuum v JOIN pg_stat_activity a USING (pid)
 WHERE a.application_name=? AND v.phase IN ('vacuuming indexes','scanning heap')`,
 			"px.dbmaint."+req.RequestID).Scan(&vacuumStart).Error == nil && vacuumStart != ""
-	}, 20*time.Second, 10*time.Millisecond)
+	}, 50*time.Second, 10*time.Millisecond)
 	// A concurrent reader lets the index/heap cleanup finish but prevents the
 	// first VACUUM from acquiring the exclusive lock for tail truncation.
 	reader := db.Begin()
@@ -407,9 +418,13 @@ WHERE a.application_name=? AND v.phase IN ('vacuuming indexes','scanning heap')`
 	require.Equal(t, 5, final.Steps[0].Incremental.SlicesCompleted)
 	require.Equal(t, beforeBytes-afterBytes, final.Steps[0].Incremental.HeapReclaimedBytes)
 	batches := final.Steps[0].IncrementalBatches
-	require.Len(t, batches, 5)
-	require.Equal(t, 1, batches[3].Round)
-	require.Equal(t, 2, batches[4].Round)
+	require.Nil(t, final.Wait)
+	require.Len(t, batches, 6)
+	require.True(t, batches[0].Deferred)
+	require.Equal(t, "relocation", batches[0].StopPhase)
+	batches = batches[1:]
+	require.Equal(t, 2, batches[3].Round)
+	require.Equal(t, 3, batches[4].Round)
 	require.Positive(t, batches[4].HeapReclaimedBytes)
 	require.LessOrEqual(t, final.After.DatabaseBytes, input.TargetDatabaseBytes)
 	require.GreaterOrEqual(t, batches[0].VacuumAttempts, 2, "the first slice must succeed by retrying truncation")

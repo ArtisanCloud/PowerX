@@ -49,6 +49,8 @@ var (
 	ErrIncrementalLimit       = errors.New("database_maintenance_incremental_limit")
 	ErrIncrementalWAL         = errors.New("database_maintenance_incremental_wal_budget")
 	ErrIncrementalNoReclaim   = errors.New("database_maintenance_incremental_no_reclaim")
+	// ErrIncrementalTableLock 表示搬行表锁被拒绝，且本次事务已确认回滚。
+	ErrIncrementalTableLock = errors.New("database_maintenance_incremental_table_lock")
 )
 
 // IncrementalWALStop records the protection measurement in the maintenance receipt.
@@ -750,6 +752,13 @@ func moveIncrementalWindow(parent context.Context, c *sql.Conn, name string, tab
 	}
 	defer tx.Rollback()
 	if _, e = tx.ExecContext(ctx, `LOCK TABLE ONLY `+name+` IN SHARE UPDATE EXCLUSIVE MODE NOWAIT`); e != nil {
+		var pgError *pgconn.PgError
+		if errors.As(e, &pgError) && pgError.Code == "55P03" {
+			if rollbackError := tx.Rollback(); rollbackError != nil {
+				return fmt.Errorf("rollback of refused relocation table lock: %w", rollbackError)
+			}
+			return fmt.Errorf("%w: %w", ErrIncrementalTableLock, e)
+		}
 		return e
 	}
 	safe, e := incrementalTableSafe(ctx, tx, name, table)

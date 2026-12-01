@@ -154,7 +154,13 @@ for (const width of [1440, 390, 320]) test(`native maintenance confirmation, pus
       f.status.runs = [paused];
       f.emit();
       await expect(page.getByTestId('database-maintenance-run')).toContainText('等待 WAL 压力缓解');
+      const waitingForLock = { ...paused, version: 6, wait: { code: 'DATABASE_MAINTENANCE_LOCK_TIMEOUT' as const } };
+      f.status.active = waitingForLock;
+      f.status.runs = [waitingForLock];
+      f.emit();
+      await expect(page.getByTestId('database-maintenance-run')).toContainText('等待表锁释放');
       await expect(page.getByTestId('maintenance-cancel-run')).toBeVisible();
+      expect(f.calls.starts).toHaveLength(1);
     }
     const partial = width === 390;
     const done = { ...maintenanceRun('completed', f.calls.starts[0].request_id), mode, tables: [table], version: 8, preview_id: f.calls.starts[0].preview_id };
@@ -198,7 +204,7 @@ for (const width of [1440, 390, 320]) test(`native maintenance confirmation, pus
       await expect(receipt).not.toContainText('正在整理');
       await expect(receipt).toContainText('清理索引与截断阶段检测到WAL 文件占用为 848 MiB，上限为 848 MiB');
     }
-    await expect.poll(() => f.calls.reads).toBe(reads + (incremental ? 2 : 1));
+    await expect.poll(() => f.calls.reads).toBe(reads + (incremental ? 3 : 1));
     await page.getByTestId('maintenance-history').click(); await expect(page.getByRole('dialog')).toContainText(finalLabel); await page.keyboard.press('Escape'); await expect(page.getByRole('dialog')).toBeHidden();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     await page.screenshot({ path: info.outputPath(`maintenance-completed-${width}.png`), fullPage: true });

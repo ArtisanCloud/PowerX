@@ -1483,7 +1483,8 @@
       "confirmStart": "確認して開始",
       "waiting": {
         "DATABASE_MAINTENANCE_SPACE_INSUFFICIENT": "空き容量の回復待ちです。メンテナンス時間枠内に自動で再確認します。",
-        "DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET": "WAL 負荷の低下待ちです。メンテナンス時間枠内に自動で再確認します。"
+        "DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET": "WAL 負荷の低下待ちです。メンテナンス時間枠内に自動で再確認します。",
+        "DATABASE_MAINTENANCE_LOCK_TIMEOUT": "テーブルロックの解除を待っています。PowerX はメンテナンス時間内に自動で再試行します。"
       },
       "close": "Close",
       "pendingTitle": "Original request needs reconciliation",
