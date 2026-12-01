@@ -23,6 +23,10 @@
           </p>
         </div>
         <div class="flex flex-wrap gap-2">
+          <UButton v-if="item.owner_kind === 'plugin'" color="neutral" variant="outline"
+            @click="openTableDetails(item)">
+            {{ t('storageGov.datasets.tableDetails') }}
+          </UButton>
           <UButton v-if="item.available_actions.includes('preview')" color="neutral" variant="outline"
             :disabled="!!intent && selected?.dataset_uuid !== item.dataset_uuid && !finished"
             @click="selectDataset(item)">
@@ -41,6 +45,29 @@
       <UButton :disabled="!previous.length || loading" color="neutral" variant="outline" @click="back">{{ t('storageGov.datasets.previous') }}</UButton>
       <UButton :disabled="!page?.next_cursor || loading" color="neutral" variant="outline" @click="next">{{ t('storageGov.datasets.next') }}</UButton>
     </div>
+
+    <UModal v-model:open="tableDetailsOpen" :title="t('storageGov.datasets.tableDetails')" :description="tableDataset?.name">
+      <template #body>
+        <p v-if="tableDetailsLoading" role="status" class="text-sm text-muted">{{ t('storageGov.loading') }}</p>
+        <div v-else-if="tableDetailsError" class="space-y-3">
+          <UAlert color="error" :title="t('storageGov.loadFailed')" :description="tableDetailsError" />
+          <UButton color="neutral" variant="outline" @click="loadTableDetails">{{ t('storageGov.datasets.retry') }}</UButton>
+        </div>
+        <div v-else-if="tableDetails?.table_observations?.length && tableDetails.observation.observed_at" class="space-y-3" data-testid="dataset-table-details">
+          <p class="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted">
+            <span>{{ t('storageGov.datasets.tableTotal') }} <strong>{{ formatStorageBytes(tableDetails.observation.total_bytes) }}</strong></span>
+            <span>{{ t('storageGov.observedAt') }} <time :datetime="tableDetails.observation.observed_at">{{ new Date(tableDetails.observation.observed_at).toLocaleString() }}</time></span>
+          </p>
+          <dl class="divide-y divide-default rounded-lg border border-default px-3">
+            <div v-for="row in tableDetails.table_observations" :key="row.name" class="grid gap-1 py-2 text-sm sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-3">
+              <dt class="min-w-0 break-all font-mono">{{ row.name }}</dt>
+              <dd class="font-medium tabular-nums">{{ formatStorageBytes(row.total_bytes) }}</dd>
+            </div>
+          </dl>
+        </div>
+        <p v-else class="text-sm text-muted">{{ t('storageGov.datasets.tableDetailsUnavailable') }}</p>
+      </template>
+    </UModal>
 
     <UModal v-model:open="dialogOpen" :title="selected?.name || t('storageGov.datasets.preview')" :description="t('storageGov.datasets.previewDescription')">
       <template #body>
@@ -99,7 +126,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useStorageDatasetService, type StorageDataset, type DatasetPreview, type DatasetPreviewInput } from '~/composables/api/services/storageDatasetService';
+import { useStorageDatasetService, type StorageDataset, type StorageDatasetDetails, type DatasetPreview, type DatasetPreviewInput } from '~/composables/api/services/storageDatasetService';
 import { useTenantService } from '~/composables/api/services/tenantService';
 import { formatStorageBytes } from '~/utils/storage-capacity';
 import StorageDatasetBatchPanel from './StorageDatasetBatchPanel.vue';
@@ -132,6 +159,12 @@ const previewError = ref('');
 const posting = ref(false);
 const intent = ref<DatasetPreviewInput>();
 const receipt = ref<DatasetPreview>();
+const tableDetailsOpen = ref(false);
+const tableDataset = ref<StorageDataset>();
+const tableDetails = ref<StorageDatasetDetails>();
+const tableDetailsLoading = ref(false);
+const tableDetailsError = ref('');
+let tableDetailsRequest: AbortController | undefined;
 let listRequest: AbortController | undefined;
 let refreshRequest: AbortController | undefined;
 let postRequest: AbortController | undefined;
@@ -180,6 +213,32 @@ watch(owner, () => {
 });
 watch(() => props.refresh, () => { void load(); void refreshPreview(); });
 watch(() => props.revision, () => { if (intent.value) void refreshPreview(); });
+
+function openTableDetails(item: StorageDataset) {
+  tableDataset.value = item;
+  tableDetailsOpen.value = true;
+  void loadTableDetails();
+}
+
+async function loadTableDetails() {
+  if (!tableDataset.value) return;
+  tableDetailsRequest?.abort();
+  const request = new AbortController();
+  tableDetailsRequest = request;
+  tableDetailsLoading.value = true;
+  tableDetails.value = undefined;
+  tableDetailsError.value = '';
+  try {
+    const result = await api.detail(tableDataset.value.dataset_uuid, request.signal);
+    if (!request.signal.aborted) tableDetails.value = result;
+  } catch (error) {
+    if (!request.signal.aborted) tableDetailsError.value = errorText(error);
+  } finally {
+    if (!request.signal.aborted) tableDetailsLoading.value = false;
+  }
+}
+
+watch(tableDetailsOpen, open => { if (!open) tableDetailsRequest?.abort(); });
 
 function selectDataset(item: StorageDataset) {
   if (selected.value?.dataset_uuid !== item.dataset_uuid) {
@@ -255,6 +314,7 @@ async function refreshPreview() {
 
 onMounted(load);
 onBeforeUnmount(() => {
+  tableDetailsRequest?.abort();
   listRequest?.abort();
   refreshRequest?.abort();
   postRequest?.abort();

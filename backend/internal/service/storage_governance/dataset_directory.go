@@ -32,6 +32,11 @@ type DatasetPolicyReference struct {
 	LegacyTableID string `json:"legacy_table_id"`
 }
 
+type DatasetTableObservation struct {
+	Name       string `json:"name"`
+	TotalBytes int64  `json:"total_bytes"`
+}
+
 type DatasetView struct {
 	DatasetUUID        uuid.UUID                `json:"dataset_uuid"`
 	DatasetKey         string                   `json:"dataset_key"`
@@ -50,6 +55,11 @@ type DatasetView struct {
 	AvailableActions   []string                 `json:"available_actions"`
 	RetentionBounds    *DatasetRetentionBounds  `json:"retention_bounds,omitempty"`
 	ExistingPolicyRefs []DatasetPolicyReference `json:"existing_policy_refs,omitempty"`
+}
+
+type DatasetDetail struct {
+	DatasetView
+	TableObservations []DatasetTableObservation `json:"table_observations,omitempty"`
 }
 
 type DatasetPage struct {
@@ -129,24 +139,32 @@ func (s *Service) ListDatasets(ctx context.Context, filter DatasetFilter) (Datas
 	return out, nil
 }
 
-func (s *Service) DatasetDetails(ctx context.Context, rawID string) (DatasetView, error) {
+func (s *Service) DatasetDetails(ctx context.Context, rawID string) (DatasetDetail, error) {
 	id, err := parseDatasetUUID(rawID)
 	if err != nil {
-		return DatasetView{}, controlError(400, "DATASET_ID_INVALID")
+		return DatasetDetail{}, controlError(400, "DATASET_ID_INVALID")
 	}
 	items, err := s.DatasetCatalog(ctx)
 	if err != nil {
-		return DatasetView{}, err
+		return DatasetDetail{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	for _, entry := range items {
 		if entry.DatasetUUID == id {
-			view, _ := s.datasetProjector()(ctx, entry)
-			return view, nil
+			view, samples := s.datasetProjector()(ctx, entry)
+			detail := DatasetDetail{DatasetView: view}
+			if entry.OwnerKind == "plugin" && view.SourceState == "ready" {
+				for _, sample := range samples {
+					detail.TableObservations = append(detail.TableObservations, DatasetTableObservation{
+						Name: sample.Name, TotalBytes: sample.Bytes,
+					})
+				}
+			}
+			return detail, nil
 		}
 	}
-	return DatasetView{}, controlError(404, "DATASET_NOT_FOUND")
+	return DatasetDetail{}, controlError(404, "DATASET_NOT_FOUND")
 }
 
 func datasetFilterValue(got string, allowed ...string) bool {

@@ -18,7 +18,7 @@ for (const width of [1440, 390]) {
       ] }] },
     });
     const page = await context.newPage();
-    let receiptReads = 0, listReads = 0, complete = false, requestID = '';
+    let receiptReads = 0, listReads = 0, detailReads = 0, complete = false, requestID = '';
     let policyEnabled = false, batchID = '', batchCompleted = false;
     const policy = () => ({ revision: policyEnabled ? 1 : 0, acceptance_revision: policyEnabled ? 1 : 0, enabled: policyEnabled,
       retention_days: 45, action: 'delete', state: policyEnabled ? 'enabled' : 'paused',
@@ -29,6 +29,17 @@ for (const width of [1440, 390]) {
     await page.route('**/api/v1/admin/menus**', route => route.fulfill(data({ categories: [{ id: 'ops', title: '监控中心',
       children: [{ id: 'storage', title: '存储治理', path: '/monitor/storage', origin: 'core', visible: true }] }] })));
     await page.route('**/api/v1/admin/tenants?**', route => route.fulfill(data({ items: [{ uuid: tenant, name: '隔离租户' }] })));
+    await page.route(`**/api/v1/admin/ops/storage/datasets/${dataset}`, route => {
+      detailReads++;
+      return route.fulfill(data({
+        dataset_uuid: dataset, name: '合成报告', owner_kind: 'plugin', source_state: 'ready',
+        observation: { total_bytes: 1024, observed_at: '2026-11-18T08:30:00Z' },
+        table_observations: [
+          { name: 'fixture_reports', total_bytes: 768 },
+          { name: 'fixture_assertions', total_bytes: 256 },
+        ],
+      }));
+    });
     await page.route('**/api/v1/admin/ops/storage/datasets?**', route => {
       listReads++;
       return route.fulfill(data({ next_cursor: null, page_physical_bytes: 1024, items: [
@@ -89,6 +100,19 @@ for (const width of [1440, 390]) {
       await section('数据集目录', 'datasets');
       const panel = page.getByTestId('storage-datasets');
       await expect(panel).toContainText('1 KiB');
+      expect(detailReads).toBe(0);
+      const detailsButton = panel.getByRole('button', { name: '表明细', exact: true });
+      await detailsButton.click();
+      const tableDetails = page.getByTestId('dataset-table-details');
+      await expect(tableDetails.getByText('fixture_reports')).toBeVisible();
+      await expect(tableDetails.getByText('768 B')).toBeVisible();
+      await expect(tableDetails.getByText('fixture_assertions')).toBeVisible();
+      await expect(tableDetails.getByText('256 B')).toBeVisible();
+      await expect(tableDetails.getByText('1 KiB')).toBeVisible();
+      await expect(tableDetails.locator('time')).toHaveAttribute('datetime', '2026-11-18T08:30:00Z');
+      await page.keyboard.press('Escape');
+      await expect(tableDetails).toBeHidden();
+      expect(detailReads).toBe(1);
       await panel.getByRole('button', { name: '保留预览' }).click();
       const dialog = page.getByRole('dialog');
       await dialog.getByRole('combobox').click();
