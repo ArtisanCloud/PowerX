@@ -2,10 +2,11 @@ import copy
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import build_contract as contract
 import release_publish
-from test_build_contract import request, scenario
+from test_build_contract import environment, request, scenario
 
 
 class MemoryGitHub:
@@ -76,6 +77,26 @@ class ReleasePublishTests(unittest.TestCase):
             second = release_publish.publish(ctx, directory, api)
             self.assertTrue(second["reused"])
             self.assertEqual(api.writes, writes)
+
+    def test_stable_version_tag_matches_manifest_and_develop_keeps_sha(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            version_file = root / "stable-version.txt"
+            version_file.write_text("v1.1.0\n")
+            with patch.object(release_publish.upgrade_release, "STABLE_VERSION", version_file):
+                env = environment(ref="refs/heads/release/v1.0.0")
+                root = root / "evidence"
+                env, jobs = scenario(root, "release", env)
+                self.assertTrue(contract.make_receipt(root, env, jobs)["deployable"])
+                ctx, directory = request("release", env), root / "powerx-docker-100-1"
+                api = MemoryGitHub()
+                publication = release_publish.publish(ctx, directory, api)
+                self.assertEqual(publication["tag"], "v1.1.0")
+                self.assertEqual(release_publish.upgrade_release.release_tag(
+                    "development", ctx["actual_source_sha"]), "docker-dev-" + ctx["actual_source_sha"][:12])
+                version_file.write_text("v01.1.0")
+                with self.assertRaisesRegex(ValueError, "UPGRADE_STABLE_VERSION_INVALID"):
+                    release_publish.upgrade_release.release_tag("stable", ctx["actual_source_sha"])
 
     def test_partial_upload_and_publish_response_loss_recover_by_readback(self):
         for boundary in ("upload", "publication"):

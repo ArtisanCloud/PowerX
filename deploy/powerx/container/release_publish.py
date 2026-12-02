@@ -7,6 +7,8 @@ import re
 import sys
 import urllib.parse
 
+import upgrade_release
+
 from build_contract import GitHub, REPOSITORY, canonical, digest, github_outputs, read, require, validate_request, write
 
 ASSETS = ("powerx-docker.tar.gz", "powerx-docker.tar.gz.sha256",
@@ -44,7 +46,9 @@ def candidate(request, directory):
     require(manifest.get("schema_version") == "powerx.upgrade-manifest/v1" and
             manifest.get("source_sha") == request["actual_source_sha"] and
             manifest.get("release_id") == "sha-" + request["actual_source_sha"] and
-            manifest.get("channel") == request["channel"] and manifest.get("executable") is True and
+            manifest.get("channel") == request["channel"] and
+            manifest.get("version") == upgrade_release.release_version(request["channel"], request["actual_source_sha"]) and
+            manifest.get("executable") is True and
             manifest.get("verification", {}).get("status") == "passed" and
             manifest["verification"].get("ci_run_url") ==
             "https://github.com/" + REPOSITORY + "/actions/runs/" + str(request["run"]["run_id"]) and
@@ -57,8 +61,7 @@ def candidate(request, directory):
 
 def publish(request, directory, github):
     frozen, files = candidate(request, directory)
-    prefix = "docker-dev-" if request["channel"] == "development" else "docker-release-"
-    tag = prefix + request["actual_source_sha"][:12]
+    tag = upgrade_release.release_tag(request["channel"], request["actual_source_sha"])
     base = "/repos/" + REPOSITORY + "/releases"
     verify_tag(github, tag, request["actual_source_sha"])
     release = github.request(base + "/tags/" + tag)
@@ -72,7 +75,7 @@ def publish(request, directory, github):
             "<!-- powerx-release-identity:" + canonical(frozen).decode() + " -->")
     if release is None:
         release = github.request(base, "POST", {"tag_name": tag, "target_commitish": request["actual_source_sha"],
-            "name": "PowerX Docker " + request["actual_source_sha"][:12], "body": body, "draft": True,
+            "name": "PowerX " + tag if upgrade_release.SEMVER.fullmatch(tag) else "PowerX Docker " + request["actual_source_sha"][:12], "body": body, "draft": True,
             "prerelease": request["channel"] == "development"})
     require(isinstance(release, dict) and type(release.get("id")) is int and release["id"] > 0 and
             release.get("tag_name") == tag, "BUILD_RELEASE_IDENTITY_INVALID")

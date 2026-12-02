@@ -13,6 +13,9 @@ RUN npm run build && node scripts/check-container-output.mjs
 
 FROM node:22-alpine3.22
 
+ARG POWERX_VERSION=unversioned
+LABEL org.opencontainers.image.version=$POWERX_VERSION
+
 WORKDIR /app/web-admin
 ENV NODE_ENV=production
 ENV NITRO_PORT=3000
