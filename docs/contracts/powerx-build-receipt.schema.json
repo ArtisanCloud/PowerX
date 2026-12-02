@@ -334,8 +334,7 @@
         "ref": {
           "enum": [
             "refs/heads/develop",
-            "refs/heads/main",
-            "refs/heads/master"
+            "refs/heads/release/v1.0.0"
           ]
         }
       },
@@ -375,8 +374,7 @@
         "ref": {
           "enum": [
             "refs/heads/develop",
-            "refs/heads/main",
-            "refs/heads/master"
+            "refs/heads/release/v1.0.0"
           ]
         },
         "input_sha256": {

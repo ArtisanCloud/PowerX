@@ -2,7 +2,7 @@ name: Publish PowerX Container Distribution
 run-name: PowerX request=${{ inputs.request_id || format('push-{0}', github.run_id) }} mode=${{ inputs.build_mode || 'verify' }} sha=${{ inputs.expected_source_sha || github.sha }}
 on:
   push:
-    branches: [develop, main, master]
+    branches: [develop, release/v1.0.0]
     paths:
       - backend/**
       - web-admin/**
