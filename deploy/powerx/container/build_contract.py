@@ -19,7 +19,7 @@ import upgrade_release
 ROOT = Path(__file__).resolve().parents[3]
 REPOSITORY = "ArtisanCloud/PowerX"
 WORKFLOW = ".github/workflows/publish-container.yml"
-CHANNELS = {"refs/heads/develop": "development", "refs/heads/main": "stable", "refs/heads/master": "stable"}
+CHANNELS = {"refs/heads/develop": "development", "refs/heads/release/v1.0.0": "stable"}
 MODES = {"verify", "build", "release"}
 INPUTS = {"request_id", "expected_source_sha", "build_mode"}
 PHASES = {"preflight", "checks", "images", "upgrade-amd64", "upgrade-arm64", "metadata", "release"}
