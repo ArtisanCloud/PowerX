@@ -313,7 +313,7 @@
         },
         "workflow_ref": {
           "type": "string",
-          "pattern": "^ArtisanCloud/PowerX/\\.github/workflows/publish-container\\.yml@refs/heads/(develop|main|master)$"
+          "pattern": "^ArtisanCloud/PowerX/\\.github/workflows/publish-container\\.yml@refs/heads/(develop|release/v1\\.0\\.0)$"
         },
         "workflow_sha": {
           "type": "string",
