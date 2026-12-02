@@ -1774,7 +1774,8 @@
       "waiting": {
         "DATABASE_MAINTENANCE_SPACE_INSUFFICIENT": "等待磁盘空间恢复，PowerX 会在维护窗口内自动重检。",
         "DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET": "等待 WAL 压力缓解，PowerX 会在维护窗口内自动重检。",
-        "DATABASE_MAINTENANCE_LOCK_TIMEOUT": "等待表锁释放，PowerX 会在维护窗口内自动重试。"
+        "DATABASE_MAINTENANCE_LOCK_TIMEOUT": "等待表锁释放，PowerX 会在维护窗口内自动重试。",
+        "DATABASE_MAINTENANCE_INCREMENTAL_LONG_TRANSACTION": "等待长事务结束，PowerX 会在维护窗口内自动重检。"
       },
       "close": "关闭",
       "pendingTitle": "原请求结果待核对",
@@ -1863,6 +1864,7 @@
         "DATABASE_MAINTENANCE_BUSY": "该数据库已有维护或待核对任务，请先处理现有任务。",
         "DATABASE_MAINTENANCE_ROOT_REVOKED": "执行用户的 Root 身份已失效，维护已停止。",
         "DATABASE_MAINTENANCE_LOCK_TIMEOUT": "未能及时取得数据库锁，当前步骤已停止；请安排维护窗口后重新检查。",
+        "DATABASE_MAINTENANCE_INCREMENTAL_LONG_TRANSACTION": "检测到超过 30 秒的数据库事务。请在事务结束后重新检查维护条件。",
         "DATABASE_MAINTENANCE_COMMAND_CANCELLED": "当前数据库命令已取消或达到执行时限。",
         "DATABASE_MAINTENANCE_COMMAND_FAILED": "数据库维护命令失败，请核对任务记录及数据库状态。",
         "DATABASE_MAINTENANCE_INTERRUPTED": "执行进程曾中断，结果需要人工核对，不会自动重做。",

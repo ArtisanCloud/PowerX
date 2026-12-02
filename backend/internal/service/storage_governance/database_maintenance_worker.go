@@ -292,7 +292,7 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 	if !repo.SameMaintenanceTarget(v.Before, actual, v.Tables) {
 		return finish(repo.ErrMaintenanceTarget)
 	}
-	peak, e := maintenanceRequirement(v.Mode, actual, v.Tables)
+	peak, e := maintenanceRequirement(v.Mode, actual, v.Tables, v.WindowEndsAt != nil)
 	if e != nil {
 		return finish(e)
 	}
@@ -448,6 +448,9 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 			return finish(waitErr)
 		}
 		ready, waitErr := s.waitForMaintenanceRecovery(run, v, lease.ID(), pause)
+		if errors.Is(waitErr, repo.ErrIncrementalUnsupported) {
+			return finish(waitErr)
+		}
 		if waitErr != nil {
 			commandCause = waitErr
 			e = waitErr
@@ -507,6 +510,9 @@ func maintenancePause(err, cause error) *DatabaseMaintenanceWait {
 	if cause == nil && errors.Is(err, repo.ErrIncrementalTableLock) {
 		return &DatabaseMaintenanceWait{Code: maintenanceLockTimeout}
 	}
+	if cause == nil && errors.Is(err, repo.ErrIncrementalLongTransaction) {
+		return &DatabaseMaintenanceWait{Code: repo.IncrementalLongTransactionCode}
+	}
 	var wal *repo.IncrementalWALStop
 	if cause == nil && errors.As(err, &wal) {
 		return &DatabaseMaintenanceWait{Code: "DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET", WAL: wal}
@@ -535,6 +541,8 @@ func (s *Service) waitForMaintenanceRecovery(ctx context.Context, v DatabaseMain
 		ready := err == nil
 		if ready && pause.WAL != nil {
 			ready, err = s.maintenance.backend.IncrementalRecoveryReady(check, pause.WAL, v.PeakBytes)
+		} else if ready && pause.Code == repo.IncrementalLongTransactionCode {
+			ready, err = s.maintenance.backend.IncrementalTransactionReady(check)
 		}
 		cancel()
 		if ready || err != nil {

@@ -69,6 +69,8 @@ func maintenanceError(e error) error {
 		code = "DATABASE_MAINTENANCE_BUSY"
 	case errors.Is(e, repo.ErrIncrementalUnsupported):
 		code = "DATABASE_MAINTENANCE_INCREMENTAL_UNSUPPORTED"
+	case errors.Is(e, repo.ErrIncrementalLongTransaction):
+		code = repo.IncrementalLongTransactionCode
 	case errors.Is(e, repo.ErrIncrementalFSM):
 		code = "DATABASE_MAINTENANCE_INCREMENTAL_FSM_REQUIRED"
 	case errors.Is(e, repo.ErrIncrementalCapacity):
@@ -113,7 +115,7 @@ func decodeMaintenance(row *m.CleanupRun, scope string) (DatabaseMaintenanceRun,
 	}
 	if wait := out.Wait; wait != nil &&
 		(out.WindowEndsAt == nil || out.Session != nil || out.State != "running" && out.State != "cancel_requested" ||
-			wait.Code != maintenanceSpaceInsufficient && wait.Code != maintenanceLockTimeout &&
+			wait.Code != maintenanceSpaceInsufficient && wait.Code != maintenanceLockTimeout && wait.Code != repo.IncrementalLongTransactionCode &&
 				wait.Code != "DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET" ||
 			(wait.Code == "DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET") != (wait.WAL != nil)) {
 		return out, ErrStateUnavailable
@@ -245,7 +247,7 @@ func (s *Service) DatabaseMaintenance(ctx context.Context) (DatabaseMaintenanceS
 const maintenanceSpaceUnit int64 = 64 << 20
 
 func maintenancePeak(mode string, snapshot repo.MaintenanceSnapshot, ids []string, disk storagebudget.Snapshot) (int64, error) {
-	need, e := maintenanceRequirement(mode, snapshot, ids)
+	need, e := maintenanceRequirement(mode, snapshot, ids, false)
 	if e != nil {
 		return 0, e
 	}
@@ -271,7 +273,7 @@ func maintenancePeak(mode string, snapshot repo.MaintenanceSnapshot, ids []strin
 	}
 	return peak, nil
 }
-func maintenanceRequirement(mode string, snapshot repo.MaintenanceSnapshot, ids []string) (int64, error) {
+func maintenanceRequirement(mode string, snapshot repo.MaintenanceSnapshot, ids []string, allowLongTransactionWait bool) (int64, error) {
 	if !repo.ValidMaintenanceRequest(mode, ids) {
 		return 0, controlError(400, "DATABASE_MAINTENANCE_INPUT_INVALID")
 	}
@@ -289,7 +291,8 @@ func maintenanceRequirement(mode string, snapshot repo.MaintenanceSnapshot, ids 
 			if !t.IndexesValid {
 				return 0, repo.ErrMaintenanceIndexes
 			}
-			if mode == repo.IncrementalMaintenanceMode && t.IncrementalProblem != "" {
+			if mode == repo.IncrementalMaintenanceMode && t.IncrementalProblem != "" &&
+				!(allowLongTransactionWait && t.IncrementalProblem == repo.IncrementalLongTransactionCode) {
 				return 0, controlError(409, t.IncrementalProblem)
 			}
 			if mode == "compact" {

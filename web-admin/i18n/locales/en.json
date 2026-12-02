@@ -1774,7 +1774,8 @@
       "waiting": {
         "DATABASE_MAINTENANCE_SPACE_INSUFFICIENT": "Waiting for disk headroom. PowerX will recheck within the maintenance window.",
         "DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET": "Waiting for WAL pressure to ease. PowerX will recheck within the maintenance window.",
-        "DATABASE_MAINTENANCE_LOCK_TIMEOUT": "Waiting for the table lock to be released. PowerX will retry within the maintenance window."
+        "DATABASE_MAINTENANCE_LOCK_TIMEOUT": "Waiting for the table lock to be released. PowerX will retry within the maintenance window.",
+        "DATABASE_MAINTENANCE_INCREMENTAL_LONG_TRANSACTION": "Waiting for long transactions to finish. PowerX will recheck within the maintenance window."
       },
       "close": "Close",
       "pendingTitle": "Original request needs reconciliation",
@@ -1863,6 +1864,7 @@
         "DATABASE_MAINTENANCE_BUSY": "This database already has maintenance or an unresolved task. Handle it first.",
         "DATABASE_MAINTENANCE_ROOT_REVOKED": "The submitting user is no longer Root; maintenance stopped.",
         "DATABASE_MAINTENANCE_LOCK_TIMEOUT": "The database lock wait expired. Arrange a maintenance window and check again.",
+        "DATABASE_MAINTENANCE_INCREMENTAL_LONG_TRANSACTION": "A database transaction has been open for over 30 seconds. Check maintenance eligibility after it finishes.",
         "DATABASE_MAINTENANCE_COMMAND_CANCELLED": "The database command was cancelled or reached its time limit.",
         "DATABASE_MAINTENANCE_COMMAND_FAILED": "The maintenance command failed. Review the receipt and database state.",
         "DATABASE_MAINTENANCE_INTERRUPTED": "The executor was interrupted. Review the outcome; it will not be automatically repeated.",

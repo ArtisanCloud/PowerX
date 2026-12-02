@@ -447,6 +447,95 @@ WHERE a.application_name=? AND v.phase IN ('vacuuming indexes','scanning heap')`
 	require.Equal(t, 123, amount)
 }
 
+func TestDatabaseMaintenanceNativePostgresWaitsForLongTransaction(t *testing.T) {
+	s, repository := maintenanceNative(t)
+	db, actor := s.opts.DB, controlRoot()
+	var version string
+	require.NoError(t, db.Raw("SHOW server_version").Scan(&version).Error)
+	if !strings.HasPrefix(version, "16.") {
+		t.Skip("incremental compaction requires PostgreSQL 16")
+	}
+	const tableName = "capability_registry_event_publications"
+	name := pgx.Identifier{coremodel.PowerXSchema, tableName}.Sanitize()
+	require.NoError(t, db.Exec("CREATE EXTENSION IF NOT EXISTS pg_freespacemap").Error)
+	require.NoError(t, db.Exec("DROP TABLE "+name+"; CREATE TABLE "+name+` (
+ id bigint PRIMARY KEY, deleted_at timestamptz, record_class varchar(64), status varchar(32),
+ topic varchar(256), payload jsonb NOT NULL, terminal_at timestamptz
+) WITH (autovacuum_enabled=false)`).Error)
+	require.NoError(t, db.Exec("INSERT INTO "+name+`
+ SELECT n,NULL,'capability_invocation_notification','published',
+ '_topic.integration.gateway.invocation.succeeded',to_jsonb(repeat(md5(n::text),12)),now()
+ FROM generate_series(1,40000) n`).Error)
+	require.NoError(t, db.Exec("DELETE FROM "+name+" WHERE id<=30000").Error)
+	require.NoError(t, db.Exec("VACUUM (TRUNCATE FALSE, INDEX_CLEANUP ON, PARALLEL 0) "+name).Error)
+	digest := maintenanceDataDigest(t, db, tableName)
+
+	before, err := repository.Inspect(actor)
+	require.NoError(t, err)
+	preview, err := s.PreviewDatabaseMaintenance(actor, DatabaseMaintenancePreview{
+		Mode:                repo.IncrementalMaintenanceMode,
+		Tables:              []string{repo.IncrementalMaintenanceTable},
+		WindowMinutes:       12,
+		TargetDatabaseBytes: before.DatabaseBytes - (4 << 20),
+	})
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	s.StartControl(ctx, nil)
+	s.StartDatabaseMaintenance(ctx, nil)
+	t.Cleanup(func() {
+		cancel()
+		<-s.maintenance.done
+		<-s.opts.Control.Done()
+	})
+	// 另一会话持有超过 30 秒的事务，模拟预检与执行之间发生的临时阻塞。
+	holder := db.Begin()
+	require.NoError(t, holder.Error)
+	defer holder.Rollback()
+	require.NoError(t, holder.Exec("SELECT 1").Error)
+	require.Eventually(t, func() bool {
+		ready, err := repository.IncrementalTransactionReady(actor)
+		return err == nil && !ready
+	}, 35*time.Second, 250*time.Millisecond)
+	// 永久不支持的集群条件优先报告，即使另一事务仍未完成。
+	require.NoError(t, db.Exec("SELECT pg_catalog.pg_create_physical_replication_slot('storage_test_long_transaction')").Error)
+	ready, err := repository.IncrementalTransactionReady(actor)
+	require.False(t, ready)
+	require.ErrorIs(t, err, repo.ErrIncrementalUnsupported)
+	require.NoError(t, db.Exec("SELECT pg_catalog.pg_drop_replication_slot('storage_test_long_transaction')").Error)
+
+	request := DatabaseMaintenanceRequest{
+		RequestID: uuid.NewString(), PreviewID: preview.ID, Confirm: true, ExclusiveLockConfirmed: true,
+	}
+	_, err = s.StartDatabaseMaintenanceRequest(actor, request)
+	require.NoError(t, err)
+	var waiting DatabaseMaintenanceRun
+	require.Eventually(t, func() bool {
+		waiting, err = s.DatabaseMaintenanceRun(actor, request.RequestID)
+		return err == nil && waiting.State == "running" && waiting.Wait != nil &&
+			waiting.Wait.Code == repo.IncrementalLongTransactionCode && waiting.Session == nil
+	}, 10*time.Second, 50*time.Millisecond)
+	require.Equal(t, digest, maintenanceDataDigest(t, db, tableName))
+	require.NoError(t, holder.Commit().Error)
+
+	var final DatabaseMaintenanceRun
+	require.Eventually(t, func() bool {
+		final, err = s.DatabaseMaintenanceRun(actor, request.RequestID)
+		return err == nil && final.State != "running"
+	}, 80*time.Second, 200*time.Millisecond)
+	require.Equal(t, "completed", final.State, "%+v", final)
+	require.Nil(t, final.Wait)
+	require.Equal(t, waiting.ID, final.ID)
+	require.Equal(t, waiting.WindowEndsAt, final.WindowEndsAt)
+	require.Equal(t, waiting.ReservationID, final.ReservationID)
+	require.Len(t, final.Steps, 1)
+	require.NotNil(t, final.Steps[0].Incremental)
+	require.Positive(t, final.Steps[0].Incremental.HeapReclaimedBytes)
+	require.Equal(t, "target_reached", final.Steps[0].IncrementalStopReason)
+	require.Equal(t, digest, maintenanceDataDigest(t, db, tableName))
+	t.Logf("同一任务恢复并累计回收 %d 字节", final.Steps[0].Incremental.HeapReclaimedBytes)
+}
+
 func TestDatabaseMaintenanceNativePostgresIncrementalPreservesAuditOnPartialStop(t *testing.T) {
 	s, _ := maintenanceNative(t)
 	db := s.opts.DB

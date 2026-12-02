@@ -1487,7 +1487,8 @@
       "waiting": {
         "DATABASE_MAINTENANCE_SPACE_INSUFFICIENT": "空き容量の回復待ちです。メンテナンス時間枠内に自動で再確認します。",
         "DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET": "WAL 負荷の低下待ちです。メンテナンス時間枠内に自動で再確認します。",
-        "DATABASE_MAINTENANCE_LOCK_TIMEOUT": "テーブルロックの解除を待っています。PowerX はメンテナンス時間内に自動で再試行します。"
+        "DATABASE_MAINTENANCE_LOCK_TIMEOUT": "テーブルロックの解除を待っています。PowerX はメンテナンス時間内に自動で再試行します。",
+        "DATABASE_MAINTENANCE_INCREMENTAL_LONG_TRANSACTION": "長時間のトランザクションが完了するまで待機しています。PowerX はメンテナンス時間内に再確認します。"
       },
       "close": "Close",
       "pendingTitle": "Original request needs reconciliation",
@@ -1576,6 +1577,7 @@
         "DATABASE_MAINTENANCE_BUSY": "This database already has maintenance or an unresolved task. Handle it first.",
         "DATABASE_MAINTENANCE_ROOT_REVOKED": "The submitting user is no longer Root; maintenance stopped.",
         "DATABASE_MAINTENANCE_LOCK_TIMEOUT": "The database lock wait expired. Arrange a maintenance window and check again.",
+        "DATABASE_MAINTENANCE_INCREMENTAL_LONG_TRANSACTION": "30 秒を超えて実行中のデータベーストランザクションがあります。終了後にメンテナンス条件を再確認してください。",
         "DATABASE_MAINTENANCE_COMMAND_CANCELLED": "The database command was cancelled or reached its time limit.",
         "DATABASE_MAINTENANCE_COMMAND_FAILED": "The maintenance command failed. Review the receipt and database state.",
         "DATABASE_MAINTENANCE_INTERRUPTED": "The executor was interrupted. Review the outcome; it will not be automatically repeated.",

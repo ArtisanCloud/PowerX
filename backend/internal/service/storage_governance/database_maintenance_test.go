@@ -54,6 +54,10 @@ func (f *maintenanceFixtureBackend) SessionActive(_ context.Context, _ repo.Main
 func (f *maintenanceFixtureBackend) CheckIncremental(context.Context, repo.MaintenanceSnapshot, string) error {
 	return nil
 }
+func (f *maintenanceFixtureBackend) IncrementalTransactionReady(context.Context) (bool, error) {
+	return true, nil
+}
+
 func (f *maintenanceFixtureBackend) IncrementalRecoveryReady(context.Context, *repo.IncrementalWALStop, int64) (bool, error) {
 	return true, nil
 }

@@ -51,6 +51,8 @@ var (
 	ErrIncrementalNoReclaim   = errors.New("database_maintenance_incremental_no_reclaim")
 	// ErrIncrementalTableLock 表示搬行表锁被拒绝，且本次事务已确认回滚。
 	ErrIncrementalTableLock = errors.New("database_maintenance_incremental_table_lock")
+	// ErrIncrementalLongTransaction 表示集群配置受支持，但仍有超过安全阈值的事务。
+	ErrIncrementalLongTransaction = errors.New("database_maintenance_incremental_long_transaction")
 )
 
 // IncrementalWALStop records the protection measurement in the maintenance receipt.
@@ -96,7 +98,8 @@ func ValidMaintenanceRequest(mode string, ids []string) bool {
 func IncrementalMaintenanceError(e error) bool {
 	return errors.Is(e, ErrIncrementalUnsupported) || errors.Is(e, ErrIncrementalFSM) ||
 		errors.Is(e, ErrIncrementalCapacity) || errors.Is(e, ErrIncrementalProtected) ||
-		errors.Is(e, ErrIncrementalLimit) || errors.Is(e, ErrIncrementalWAL) || errors.Is(e, ErrIncrementalNoReclaim)
+		errors.Is(e, ErrIncrementalLimit) || errors.Is(e, ErrIncrementalWAL) || errors.Is(e, ErrIncrementalNoReclaim) ||
+		errors.Is(e, ErrIncrementalLongTransaction)
 }
 
 type incrementalQueryer interface {
@@ -141,8 +144,8 @@ SELECT EXISTS(
 	return safe, e
 }
 
-func incrementalClusterSafe(ctx context.Context, c incrementalQueryer) (bool, error) {
-	var safe bool
+func checkIncrementalCluster(ctx context.Context, c incrementalQueryer) error {
+	var supported, longTransaction bool
 	e := c.QueryRowContext(ctx, `
 SELECT current_setting('server_version_num')::int BETWEEN 160000 AND 169999
  AND current_setting('block_size')::int=8192
@@ -151,10 +154,18 @@ SELECT current_setting('server_version_num')::int BETWEEN 160000 AND 169999
  AND pg_has_role(current_user,'pg_read_all_stats','USAGE')
  AND pg_catalog.has_function_privilege('pg_catalog.pg_ls_waldir()','EXECUTE')
  AND NOT EXISTS(SELECT FROM pg_catalog.pg_replication_slots)
- AND NOT EXISTS(SELECT FROM pg_catalog.pg_prepared_xacts)
- AND NOT EXISTS(SELECT FROM pg_catalog.pg_stat_activity WHERE pid<>pg_backend_pid() AND xact_start<now()-interval '30 seconds')
-`).Scan(&safe)
-	return safe, e
+ AND NOT EXISTS(SELECT FROM pg_catalog.pg_prepared_xacts),
+ `+maintenanceLongTransactionSQL).Scan(&supported, &longTransaction)
+	if e != nil {
+		return e
+	}
+	if !supported {
+		return ErrIncrementalUnsupported
+	}
+	if longTransaction {
+		return ErrIncrementalLongTransaction
+	}
+	return nil
 }
 
 func (r *DatabaseMaintenanceRepository) incrementalDiskSafe() bool {
@@ -189,12 +200,8 @@ func (r *DatabaseMaintenanceRepository) incrementalReady(ctx context.Context, c 
 	if !snap.LocalDiskVerified || !r.incrementalDiskSafe() {
 		return MaintenanceTable{}, "", ErrMaintenanceDisk
 	}
-	clusterSafe, e := incrementalClusterSafe(ctx, c)
-	if e != nil {
+	if e := checkIncrementalCluster(ctx, c); e != nil {
 		return MaintenanceTable{}, "", e
-	}
-	if !snap.RewriteSafe || !clusterSafe {
-		return MaintenanceTable{}, "", ErrIncrementalUnsupported
 	}
 	for _, t := range snap.Tables {
 		if t.ID != id {
@@ -314,14 +321,7 @@ WHERE to_regclass($2)=$1::oid`, table.OID, name).Scan(&table.filenode); e != nil
 		if !r.incrementalDiskSafe() {
 			return ErrMaintenanceDisk
 		}
-		safe, e := incrementalClusterSafe(ctx, c)
-		if e != nil {
-			return e
-		}
-		if !safe {
-			return ErrIncrementalUnsupported
-		}
-		return nil
+		return checkIncrementalCluster(ctx, c)
 	}
 	pace := func(ctx context.Context) error {
 		sample, e := sampleIncrementalWAL(ctx, c, burstStart)
@@ -436,6 +436,19 @@ WHERE to_regclass($2)=$1::oid`, table.OID, name).Scan(&table.filenode); e != nil
 			}
 			return report(result)
 		}, resume)
+}
+
+// IncrementalTransactionReady 复查长事务是否结束，同时核验集群仍支持分批缩容。
+func (r *DatabaseMaintenanceRepository) IncrementalTransactionReady(ctx context.Context) (bool, error) {
+	pool, err := r.pool()
+	if err != nil {
+		return false, err
+	}
+	err = checkIncrementalCluster(ctx, pool)
+	if errors.Is(err, ErrIncrementalLongTransaction) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // IncrementalRecoveryReady verifies that WAL pressure eased without moving the approved ceiling.

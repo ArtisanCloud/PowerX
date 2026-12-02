@@ -164,6 +164,12 @@ func (r *DatabaseMaintenanceRepository) Inspect(ctx context.Context) (Maintenanc
 	defer c.Close()
 	return r.inspect(ctx, c)
 }
+
+// IncrementalLongTransactionCode identifies a temporary cluster readiness stop in the maintenance API.
+const IncrementalLongTransactionCode = "DATABASE_MAINTENANCE_INCREMENTAL_LONG_TRANSACTION"
+
+const maintenanceLongTransactionSQL = `EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE pid<>pg_backend_pid() AND xact_start<now()-interval '30 seconds')`
+
 func (r *DatabaseMaintenanceRepository) inspect(ctx context.Context, c *sql.Conn) (MaintenanceSnapshot, error) {
 	out := MaintenanceSnapshot{Tables: []MaintenanceTable{}}
 	var database, version, started, address string
@@ -174,7 +180,7 @@ func (r *DatabaseMaintenanceRepository) inspect(ctx context.Context, c *sql.Conn
 		return out, e
 	}
 	out.DatabaseOID = oid
-	if e := c.QueryRowContext(ctx, `SELECT pg_size_bytes(current_setting('max_wal_size')),current_setting('archive_mode')='off' AND NOT EXISTS(SELECT 1 FROM pg_replication_slots) AND NOT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND xact_start<now()-interval '30 seconds')`).Scan(&out.WALBudgetBytes, &out.RewriteSafe); e != nil {
+	if e := c.QueryRowContext(ctx, `SELECT pg_size_bytes(current_setting('max_wal_size')),current_setting('archive_mode')='off' AND NOT EXISTS(SELECT 1 FROM pg_replication_slots) AND NOT `+maintenanceLongTransactionSQL).Scan(&out.WALBudgetBytes, &out.RewriteSafe); e != nil {
 		return out, e
 	}
 	identity := fmt.Sprintf("%s\x00%d\x00%s\x00%s\x00%s\x00%s", database, oid, version, started, r.schema, r.dataDirectory)
@@ -211,6 +217,8 @@ func (r *DatabaseMaintenanceRepository) inspect(ctx context.Context, c *sql.Conn
 				table.IncrementalProblem = "DATABASE_MAINTENANCE_DISK_UNVERIFIED"
 			case errors.Is(e, ErrIncrementalFSM):
 				table.IncrementalProblem = "DATABASE_MAINTENANCE_INCREMENTAL_FSM_REQUIRED"
+			case errors.Is(e, ErrIncrementalLongTransaction):
+				table.IncrementalProblem = IncrementalLongTransactionCode
 			default:
 				table.IncrementalProblem = "DATABASE_MAINTENANCE_INCREMENTAL_UNSUPPORTED"
 			}

@@ -15,6 +15,7 @@ import (
 type DatabaseMaintenanceBackend interface {
 	Inspect(context.Context) (repo.MaintenanceSnapshot, error)
 	CheckIncremental(context.Context, repo.MaintenanceSnapshot, string) error
+	IncrementalTransactionReady(context.Context) (bool, error)
 	IncrementalRecoveryReady(context.Context, *repo.IncrementalWALStop, int64) (bool, error)
 	Execute(context.Context, string, string, repo.MaintenanceSnapshot, []string, int64, func(string, repo.MaintenanceSession) error, func(string) error, func(context.Context) error, func(repo.MaintenanceIncrementalReport) error, ...repo.MaintenanceIncrementalPlan) error
 	SessionActive(context.Context, repo.MaintenanceSession, bool) (bool, error)
