@@ -115,6 +115,8 @@ class RequestTests(unittest.TestCase):
         cases += [(good, environment(), "b" * 40, "BUILD_SOURCE_SHA_MISMATCH"),
                   (good, environment(sha="b" * 40), "b" * 40, "BUILD_SOURCE_SHA_MISMATCH"),
                   (good, environment(ref="refs/tags/v1"), "a" * 40, "BUILD_REF_UNSUPPORTED")]
+        cases += [(good, environment(ref=f"refs/heads/{ref}"), "a" * 40, "BUILD_REF_UNSUPPORTED")
+                  for ref in ("main", "master", "release/other")]
         for event, env, actual, error in cases:
             with self.subTest(error=error):
                 with self.assertRaisesRegex(ValueError, error):
