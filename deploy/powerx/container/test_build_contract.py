@@ -66,7 +66,7 @@ def scenario(root, mode="build", env=None):
             report["sha256"] = contract.digest(path.read_bytes())
         store("powerx-target-pair", "target-pair.json", pair)
         manifest = upgrade_release.build_manifest(pair, baseline, reports,
-                "https://github.com/ArtisanCloud/PowerX/actions/runs/100", "development")
+                "https://github.com/ArtisanCloud/PowerX/actions/runs/100", ctx["channel"])
         manifest_path = store("powerx-docker", "powerx-upgrade-manifest.json", manifest)
         bundle = manifest_path.with_name("powerx-docker.tar.gz")
         bundle.write_bytes(b"isolated deployment bundle fixture")
@@ -78,9 +78,10 @@ def scenario(root, mode="build", env=None):
         directory = root / ("powerx-docker" + suffix)
         assets = {path.name: {"id": index + 1, "sha256": contract.digest(path.read_bytes()),
                              "size": path.stat().st_size} for index, path in enumerate(sorted(directory.iterdir()))}
+        tag = upgrade_release.release_tag(ctx["channel"], env["GITHUB_SHA"])
         store("powerx-publication", "publication.json",
-              {"source_sha": env["GITHUB_SHA"], "release_id": 123, "tag": "docker-dev-" + "a" * 12,
-               "url": "https://github.com/ArtisanCloud/PowerX/releases/tag/docker-dev-" + "a" * 12,
+              {"source_sha": env["GITHUB_SHA"], "release_id": 123, "tag": tag,
+               "url": "https://github.com/ArtisanCloud/PowerX/releases/tag/" + tag,
                "published": True, "reused": False, "assets": assets})
     with patch.object(contract, "tool_versions", return_value={"python": "3.13.0", "buildx": "fixture",
                                                              "docker": "fixture", "go": "fixture"}):

@@ -19,6 +19,9 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags="-s 
 
 FROM alpine:3.22
 
+ARG POWERX_VERSION=unversioned
+LABEL org.opencontainers.image.version=$POWERX_VERSION
+
 WORKDIR /app/backend
 ENV POWERX_LINKS_ROOT=/app POWERX_MODE=docker
 RUN apk add --no-cache bash ca-certificates curl tzdata python3 py3-yaml nodejs postgresql16-client && \
