@@ -10,6 +10,8 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[3]
 BASELINE = Path(__file__).with_name('upgrade-baseline.json')
+STABLE_VERSION = Path(__file__).with_name('stable-version.txt')
+SEMVER = re.compile(r'v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)')
 SHA = re.compile(r'^[a-f0-9]{40}$')
 DIGEST = re.compile(r'^sha256:[a-f0-9]{64}$')
 REPOSITORIES = {'backend': 'artisancloud/powerx-backend', 'web_admin': 'artisancloud/powerx-web-admin'}
@@ -18,6 +20,25 @@ REQUIRED_CHECKS = ['old_setup', 'configuration_preserved', 'login_preserved', 'b
                    'unknown_source_rejected', 'invalid_config_rejected', 'legacy_blocker_rejected',
                    'plan_drift_rejected', 'partial_failure_retry', 'checksum_rejected',
                    'lock_conflict', 'interrupted_retry', 'binary_identity', 'paired_frontend', 'restore_rollback']
+
+
+def release_version(channel, source_sha):
+    if channel == 'development':
+        return 'dev-' + source_sha[:12]
+    try:
+        value = STABLE_VERSION.read_text(encoding='ascii').strip()
+    except FileNotFoundError:
+        return 'release-' + source_sha[:12]
+    except (OSError, UnicodeError) as exc:
+        raise ValueError('UPGRADE_STABLE_VERSION_INVALID') from exc
+    if len(value) > 32 or not SEMVER.fullmatch(value):
+        raise ValueError('UPGRADE_STABLE_VERSION_INVALID')
+    return value
+
+
+def release_tag(channel, source_sha):
+    version = release_version(channel, source_sha)
+    return version if SEMVER.fullmatch(version) else 'docker-' + version
 
 
 def resolve_image(role, reference, source_sha):
@@ -94,7 +115,7 @@ def build_manifest(pair, baseline, reports, ci_run_url, channel):
         raise ValueError('UPGRADE_ACCEPTANCE_MISSING')
     payloads = json.loads((ROOT/'backend/cmd/database/upgrade_payloads.json').read_text())
     return {'schema_version': 'powerx.upgrade-manifest/v1', 'release_id': pair['release_id'],
-            'channel': channel, 'version': ('dev-' if channel == 'development' else 'release-') + source[:12],
+            'channel': channel, 'version': release_version(channel, source),
             'source_sha': source, 'executable': True, 'images': pair['images'],
             'supported_from': [{'release_id': baseline['release_id'], 'source_sha': baseline['source_sha'], 'images': baseline['images']}],
             'database': {'migration_version': hashlib.sha256((ROOT/'backend/cmd/database/upgrade_payloads.json').read_bytes()).hexdigest(),

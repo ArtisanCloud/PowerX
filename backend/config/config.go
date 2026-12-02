@@ -4,6 +4,13 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/ArtisanCloud/PowerX/internal/productinfo"
 	agentCfg "github.com/ArtisanCloud/PowerX/internal/server/agent/config"
 	grpcCfg "github.com/ArtisanCloud/PowerX/internal/server/grpc"
 	mcpCfg "github.com/ArtisanCloud/PowerX/internal/server/mcp/config"
@@ -12,10 +19,6 @@ import (
 	"github.com/ArtisanCloud/PowerX/pkg/utils/logger"
 	logCfg "github.com/ArtisanCloud/PowerX/pkg/utils/logger/config"
 	"gopkg.in/yaml.v3"
-	"os"
-	"path/filepath"
-	"strconv"
-	"strings"
 )
 
 // 定义一个全局配置变量
@@ -365,7 +368,13 @@ type AuditFileSinkConfig struct {
 
 const DefaultSystemVersion = "v1.0.0"
 
+var stableBuildVersion = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+var buildCommitSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
 func (c *Config) EffectiveSystemVersion() string {
+	if stableBuildVersion.MatchString(productinfo.ReleaseID) && buildCommitSHA.MatchString(productinfo.SourceCommit) {
+		return productinfo.ReleaseID
+	}
 	if c == nil {
 		return DefaultSystemVersion
 	}
