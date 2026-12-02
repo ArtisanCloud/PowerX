@@ -2,6 +2,8 @@ import copy
 from pathlib import Path
 import tempfile
 import unittest
+
+import jsonschema
 from unittest.mock import patch
 
 import build_contract as contract
@@ -87,7 +89,14 @@ class ReleasePublishTests(unittest.TestCase):
                 env = environment(ref="refs/heads/release/v1.0.0")
                 root = root / "evidence"
                 env, jobs = scenario(root, "release", env)
-                self.assertTrue(contract.make_receipt(root, env, jobs)["deployable"])
+                receipt = contract.make_receipt(root, env, jobs)
+                schema = contract.read(contract.ROOT / "docs/contracts/powerx-build-receipt.schema.json")
+                jsonschema.validate(receipt, schema)
+                self.assertTrue(receipt["deployable"])
+                invalid = copy.deepcopy(receipt)
+                invalid["publication"]["tag"] = "v01.1.0"
+                with self.assertRaises(jsonschema.ValidationError):
+                    jsonschema.validate(invalid, schema)
                 ctx, directory = request("release", env), root / "powerx-docker-100-1"
                 api = MemoryGitHub()
                 publication = release_publish.publish(ctx, directory, api)
