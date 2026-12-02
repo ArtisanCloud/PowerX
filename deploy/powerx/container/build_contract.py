@@ -526,7 +526,7 @@ def make_receipt(evidence_root, env, jobs):
         publication = read(publications[0])
         require(publication.get("source_sha") == request["actual_source_sha"] and publication.get("published") is True,
                 "BUILD_PUBLICATION_UNCONFIRMED")
-        tag = ("docker-dev-" if request["channel"] == "development" else "docker-release-") + request["actual_source_sha"][:12]
+        tag = upgrade_release.release_tag(request["channel"], request["actual_source_sha"])
         require(publication.get("tag") == tag and
                 publication.get("url") == "https://github.com/" + REPOSITORY + "/releases/tag/" + tag,
                 "BUILD_PUBLICATION_UNCONFIRMED")
@@ -587,7 +587,7 @@ def main():
         write(args.output, result)
         github_outputs({"mode": result["build_mode"], "channel": result["channel"], "source_sha": actual,
                         "request_id": result["request_id"], "build_time": result["build_time"],
-                        "version": ("dev-" if result["channel"] == "development" else "release-") + actual[:12]})
+                        "version": upgrade_release.release_version(result["channel"], actual)})
     elif args.command == "deduplicate":
         request = read(args.request)
         duplicate = deduplicate(request, GitHub(os.environ.get("GH_TOKEN")), os.environ["GITHUB_EVENT_NAME"])
