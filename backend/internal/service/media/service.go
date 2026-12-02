@@ -9,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -88,9 +90,13 @@ type assetRepository interface {
 }
 
 type MediaService struct {
-	derivatives       derivativeRepository
-	derivativeQueue   *taskqueue.StreamDriver
-	derivativeChanged func(context.Context, string, string)
+	// externalProbeClient is a package-private test seam; nil always uses the public-address guard.
+	externalProbeClient      *http.Client
+	imageProcessing          *imageProcessingPolicy
+	derivativeEventNamespace string
+	derivatives              derivativeRepository
+	derivativeQueue          *taskqueue.StreamDriver
+	derivativeChanged        func(context.Context, string, string)
 	*service.BaseService
 	repo       assetRepository
 	manager    *mediamgr.MediaManager
@@ -109,11 +115,12 @@ func NewMediaService(db *gorm.DB, repo assetRepository, manager *mediamgr.MediaM
 		defaultTTL = 12 * time.Hour
 	}
 	svc := &MediaService{
-		BaseService: &service.BaseService{DB: db},
-		repo:        repo,
-		manager:     manager,
-		audit:       audit,
-		defaultTTL:  defaultTTL,
+		imageProcessing: newImageProcessingPolicy(ImageDerivativeOptions{}),
+		BaseService:     &service.BaseService{DB: db},
+		repo:            repo,
+		manager:         manager,
+		audit:           audit,
+		defaultTTL:      defaultTTL,
 	}
 	if db != nil {
 		svc.derivatives = mediarepo.NewDerivativeRepository(db)
@@ -976,6 +983,9 @@ func (s *MediaService) CreateAssetVariant(ctx context.Context, in CreateAssetVar
 	if variantName == "" {
 		return nil, fmt.Errorf("variant required")
 	}
+	if variantName == "thumbnail_64" && (in.Checksum == "" || in.SizeBytes < 1 || in.SizeBytes > Thumbnail64MaxBytes || (normalizeUploadMIME(in.MimeType) != "image/png" && normalizeUploadMIME(in.MimeType) != "image/jpeg")) {
+		return nil, ErrUploadValidationFailed
+	}
 	if variantName == "origin" {
 		asset, err := s.GetAsset(ctx, tenantUUID, assetUUID, false)
 		if err != nil {
@@ -1027,6 +1037,11 @@ func (s *MediaService) CreateAssetVariant(ctx context.Context, in CreateAssetVar
 			continue
 		}
 		meta[k] = v
+	}
+	if variantName == "thumbnail_64" {
+		for _, key := range []string{"generator", "recipe", "source_checksum", "width", "height", "validated_profile"} {
+			delete(meta, key)
+		}
 	}
 	metaJSON, err := json.Marshal(meta)
 	if err != nil {
@@ -1095,6 +1110,15 @@ func (s *MediaService) OpenAssetVariantResource(ctx context.Context, tenantUUID,
 		return nil, nil, err
 	}
 	out := toAssetVariant(entity)
+	if variantName == "thumbnail_64" {
+		parent, e := s.repo.FindByUUID(ctx, tenantUUID, assetUUID, false)
+		if e != nil {
+			return nil, nil, variantError(e)
+		}
+		if !variantRecordUsable(parent, entity) {
+			return out, nil, ErrInvalidStatusTransition
+		}
+	}
 	if s.manager == nil {
 		return out, nil, fmt.Errorf("media manager not configured")
 	}
@@ -1640,7 +1664,7 @@ func normalizeVariantName(value string) string {
 		return "origin"
 	}
 	switch trimmed {
-	case "origin", "preview", "thumbnail":
+	case "origin", "preview", "thumbnail", "thumbnail_64":
 		return trimmed
 	default:
 		return ""
@@ -1799,7 +1823,7 @@ func (s *MediaService) populateExternalLinkMetadata(ctx context.Context, in *Cre
 	if rawURL == "" {
 		return ErrExternalURLRequired
 	}
-	size, mime, err := probeExternalObject(ctx, rawURL)
+	size, mime, err := probeExternalObjectWithClient(ctx, rawURL, s.externalProbeClient)
 	if err != nil {
 		return err
 	}
@@ -1813,6 +1837,10 @@ func (s *MediaService) populateExternalLinkMetadata(ctx context.Context, in *Cre
 }
 
 func probeExternalObject(ctx context.Context, target string) (int64, string, error) {
+	return probeExternalObjectWithClient(ctx, target, nil)
+}
+
+func probeExternalObjectWithClient(ctx context.Context, target string, client *http.Client) (int64, string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -1824,7 +1852,11 @@ func probeExternalObject(ctx context.Context, target string) (int64, string, err
 	if scheme != "http" && scheme != "https" {
 		return 0, "", fmt.Errorf("unsupported external url scheme: %s", parsed.Scheme)
 	}
-	client := &http.Client{Timeout: externalProbeTimeout}
+	if client == nil {
+		client = newGuardedHTTPClient(externalProbeTimeout)
+		// Each probe owns its transport. Do not retain idle sockets and goroutines.
+		defer client.CloseIdleConnections()
+	}
 	if size, mime, err := issueProbeRequest(ctx, client, http.MethodHead, parsed.String()); err == nil {
 		return size, mime, nil
 	}
@@ -1889,4 +1921,61 @@ func totalSizeFromResponse(resp *http.Response) int64 {
 		return resp.ContentLength
 	}
 	return 0
+}
+
+// newGuardedHTTPClient returns an HTTP client that refuses to connect to
+// non-public destinations (loopback, private, link-local, unique-local,
+// CGNAT and unspecified addresses). The guard runs at dial time against the
+// resolved IP, so it also covers DNS rebinding and HTTP redirects, blocking
+// SSRF against internal services and cloud metadata endpoints.
+func newGuardedHTTPClient(timeout time.Duration) *http.Client {
+	dialer := &net.Dialer{Timeout: timeout, Control: guardedDialControl}
+	transport := &http.Transport{
+		DialContext:           dialer.DialContext,
+		TLSHandshakeTimeout:   timeout,
+		ResponseHeaderTimeout: timeout,
+	}
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return fmt.Errorf("too many redirects")
+			}
+			if sch := strings.ToLower(req.URL.Scheme); sch != "http" && sch != "https" {
+				return fmt.Errorf("unsupported redirect scheme: %s", req.URL.Scheme)
+			}
+			return nil
+		},
+	}
+}
+
+func guardedDialControl(_ string, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return fmt.Errorf("invalid dial address: %w", err)
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return fmt.Errorf("unresolved dial address: %s", host)
+	}
+	if isDisallowedProbeIP(ip) {
+		return fmt.Errorf("connection to non-public address blocked")
+	}
+	return nil
+}
+
+func isDisallowedProbeIP(ip net.IP) bool {
+	if !ip.IsGlobalUnicast() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+		ip.IsMulticast() || ip.IsUnspecified() || ip.IsPrivate() {
+		return true
+	}
+	if v4 := ip.To4(); v4 != nil {
+		// 0.0.0.0/8 (this host) and 100.64.0.0/10 (CGNAT) are not RFC1918
+		// private but still internal and must not be probed.
+		if v4[0] == 0 || (v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127) {
+			return true
+		}
+	}
+	return false
 }

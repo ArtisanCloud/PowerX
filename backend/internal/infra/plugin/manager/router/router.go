@@ -199,6 +199,26 @@ func (r *DynamicRouter) MountAdminStatic(id, absDir string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.adminDirs[id] = absDir
+	delete(r.adminUps, id)
+}
+
+// AdminStaticReady 核对当前路由确实使用指定静态目录，备用文件存在不等于降级已生效。
+func (r *DynamicRouter) AdminStaticReady(id, expectedDir string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if up, ok := r.adminUps[id]; ok && up.target != nil {
+		return false
+	}
+	dir := r.adminDirs[id]
+	if strings.TrimSpace(dir) == "" || strings.TrimSpace(expectedDir) == "" {
+		return false
+	}
+	abs, err := filepath.Abs(expectedDir)
+	if err != nil || filepath.Clean(dir) != abs {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(dir, "index.html"))
+	return err == nil && info.Mode().IsRegular()
 }
 
 func (r *DynamicRouter) MountAdminProxy(id string, upstream *url.URL) {
@@ -260,6 +280,26 @@ func (r *DynamicRouter) publicAwareAPIAuth() gin.HandlerFunc {
 			c.Writer.Header().Set("X-PowerX-Plugin-Public-Route", "1")
 			c.Next()
 			return
+		}
+		if strings.EqualFold(c.GetHeader("Upgrade"), "websocket") {
+			q, e := url.ParseQuery(c.Request.URL.RawQuery)
+			if e != nil || len(q["authorization"]) > 1 {
+				dto.RespondErrorFrom(c, dto.NewErrorWithCode(400, "PLUGIN_WS_AUTH_INVALID", "PLUGIN_WS_AUTH_INVALID", nil))
+				c.Abort()
+				return
+			}
+			token := q.Get("authorization")
+			if token != "" {
+				if strings.ContainsAny(token, "\r\n\x00") || !strings.HasPrefix(token, "Bearer ") || len(token) <= 7 || c.GetHeader("Authorization") != "" && c.GetHeader("Authorization") != token {
+					dto.RespondErrorFrom(c, dto.NewErrorWithCode(400, "PLUGIN_WS_AUTH_INVALID", "PLUGIN_WS_AUTH_INVALID", nil))
+					c.Abort()
+					return
+				}
+				c.Request.Header.Set("Authorization", token)
+				q.Del("authorization")
+				c.Request.URL.RawQuery = q.Encode()
+				c.Request.RequestURI = c.Request.URL.RequestURI()
+			}
 		}
 		for _, mw := range r.apiMiddleware {
 			mw(c)
@@ -852,6 +892,7 @@ func (r *DynamicRouter) serveAPIProxy(c *gin.Context) {
 		// 覆盖授权头为插件短期 Token
 		req.Header.Del("Authorization")
 		req.Header.Del(requestidentity.Header)
+		req.Header.Del("X-PowerX-Service-Invocation")
 		for _, header := range []string{"X-PowerX-CTX", "X-PowerX-CTX-SIG", "X-PowerX-User-UUID", "X-PowerX-Member-UUID", "X-PowerX-Is-Root", "X-PowerX-Roles", "X-PowerX-Permission-Codes"} {
 			req.Header.Del(header)
 		}

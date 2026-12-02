@@ -8,6 +8,11 @@ import (
 // Only persistence/audit copies are redacted; the typed execution payload
 // remains intact. Never retain an identity capability's bearer proof in traces.
 func redactIdentityTicketPayload(capabilityID string, payload map[string]interface{}) map[string]interface{} {
+	if capabilityID == "com.corex.storage.datasets.execution_worker" && payload != nil {
+		// Both archive bytes and issued execution grants belong to the batch,
+		// never to the general invocation trace.
+		return map[string]interface{}{"dataset_execution_payload_redacted": true}
+	}
 	if capabilityID != "com.corex.iam.identity_context.service_read" {
 		return payload
 	}
@@ -32,7 +37,7 @@ func redactIdentityTicketPayload(capabilityID string, payload map[string]interfa
 		case map[string]interface{}:
 			out := map[string]interface{}{}
 			for k, x := range v {
-				if k == "context_ticket" || k == "ws_revalidation_handle" {
+				if k == "context_ticket" || k == "ws_revalidation_handle" || k == "invocation_ticket" {
 					out[k] = "[REDACTED]"
 				} else {
 					out[k] = redact(x)

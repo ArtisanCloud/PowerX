@@ -6,11 +6,13 @@ import (
 	"net/http"
 	"os"
 
+	coreconfig "github.com/ArtisanCloud/PowerX/config"
 	"github.com/ArtisanCloud/PowerX/internal/app/shared"
 	pmimpl "github.com/ArtisanCloud/PowerX/internal/infra/plugin/manager"
 	pmimplnotify "github.com/ArtisanCloud/PowerX/internal/infra/plugin/manager/notify"
 	"github.com/ArtisanCloud/PowerX/internal/service/event_fabric/autoseed"
 	"github.com/ArtisanCloud/PowerX/internal/service/event_fabric/manifest"
+	"github.com/ArtisanCloud/PowerX/internal/service/event_fabric/pluginbinding"
 	pluginservice "github.com/ArtisanCloud/PowerX/internal/service/plugin"
 	"github.com/ArtisanCloud/PowerX/internal/service/setting"
 	dbsetting "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/setting"
@@ -50,13 +52,39 @@ func PluginTenantConfigHandler(deps *shared.Deps) gin.HandlerFunc {
 			clientID = cc.ClientID
 		}
 		dtoRequest.ResponseSuccess(c, gin.H{
-			"tenant_uuid": tenantUUID,
-			"plugin_id":   id,
-			"exists":      exists,
-			"enabled":     enabled,
-			"client_id":   clientID,
+			"tenant_uuid":  tenantUUID,
+			"plugin_id":    id,
+			"exists":       exists,
+			"enabled":      enabled,
+			"client_id":    clientID,
+			"installation": installationReadiness(c, deps, id),
 		})
 	}
+}
+
+// 只读取正式启用产生的配置；普通 GET 不恢复授权或修复现场。
+func installationReadiness(c *gin.Context, deps *shared.Deps, id string) any {
+	manager, err := tryGetPluginManager()
+	if err != nil {
+		return gin.H{"ready": false, "reason": "PLUGIN_RUNTIME_UNAVAILABLE"}
+	}
+	p, err := manager.Get(c.Request.Context(), id)
+	if err != nil {
+		return gin.H{"ready": false, "reason": "PLUGIN_NOT_INSTALLED"}
+	}
+	tenant, err := reqctx.RequireTenantUUIDFromGin(c)
+	if err != nil {
+		return gin.H{"ready": false, "reason": "TENANT_PLUGIN_TENANT_MISSING"}
+	}
+	status, err := configuredTenantPluginService(deps).InstallationReadiness(c.Request.Context(), tenant, p)
+	if err != nil {
+		return gin.H{"ready": false, "reason": "PLUGIN_INSTALL_STATE_UNAVAILABLE", "version": p.Version, "revision": p.Revision}
+	}
+	runtimeReady := pmimpl.InstallationRuntimeReady(manager, p)
+	if status.Ready && !runtimeReady {
+		status.Reason = "PLUGIN_RUNTIME_NOT_READY"
+	}
+	return gin.H{"ready": runtimeReady && status.Ready, "tenant_ready": status.Ready, "runtime_ready": runtimeReady, "reason": status.Reason, "version": p.Version, "revision": p.Revision, "state": p.State}
 }
 
 type tenantEnableReq struct {
@@ -80,7 +108,7 @@ func TenantPluginInstanceListHandler(deps *shared.Deps) gin.HandlerFunc {
 			dtoRequest.ResponseError(c, http.StatusInternalServerError, "加载插件失败", err)
 			return
 		}
-		svc := pluginservice.NewTenantPluginInstanceService(deps.DB)
+		svc := configuredTenantPluginService(deps)
 		items, err := svc.List(c.Request.Context(), tenantUUID, plugins)
 		if err != nil {
 			dtoRequest.RespondErrorFrom(c, err)
@@ -128,7 +156,7 @@ func enableTenantPluginInstance(c *gin.Context, deps *shared.Deps, id, tenantUUI
 		dtoRequest.ResponseError(c, http.StatusConflict, "全局插件包未启用", fmt.Errorf("plugin %s state=%s", p.ID, p.State))
 		return
 	}
-	svc := pluginservice.NewTenantPluginInstanceService(deps.DB)
+	svc := configuredTenantPluginService(deps)
 	instance, clientID, clientSecret, err := svc.Enable(c.Request.Context(), tenantUUID, p, config)
 	if err != nil {
 		dtoRequest.RespondErrorFrom(c, err)
@@ -170,7 +198,7 @@ func TenantPluginInstanceDisableHandler(deps *shared.Deps) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		svc := pluginservice.NewTenantPluginInstanceService(deps.DB)
+		svc := configuredTenantPluginService(deps)
 		instance, err := svc.Disable(c.Request.Context(), tenantUUID, id)
 		if err != nil {
 			dtoRequest.RespondErrorFrom(c, err)
@@ -340,6 +368,11 @@ func ensureTenantEventFabricTopics(c *gin.Context, deps *shared.Deps, tenantUUID
 		return fmt.Errorf("load plugin %s failed: %w", pluginID, err)
 	}
 
+	if pluginbinding.Declared(plugin) {
+		_, _, _, err := configuredTenantPluginService(deps).Enable(c.Request.Context(), tenantUUID, plugin, nil)
+		return err
+	}
+
 	manifestPath, err := autoseed.ResolveManifestPath(plugin)
 	if err != nil {
 		return fmt.Errorf("resolve event manifest failed: %w", err)
@@ -409,4 +442,12 @@ func PluginTenantDeleteHandler(deps *shared.Deps) gin.HandlerFunc {
 			"plugin_id":   id,
 		})
 	}
+}
+
+func configuredTenantPluginService(deps *shared.Deps) *pluginservice.TenantPluginInstanceService {
+	svc := pluginservice.NewTenantPluginInstanceService(deps.DB)
+	if cfg := coreconfig.GetGlobalConfig(); cfg != nil {
+		svc.WithEventFabricNamespaceOwners(cfg.Plugin.EventFabricNamespaceOwners)
+	}
+	return svc
 }

@@ -45,10 +45,18 @@ func (r *TaskHistoryRepository) WithRecord(ctx context.Context, tenant, subscrib
 	})
 }
 
-// Recoverable 只供统一任务驱动启动补投使用，不是业务模块的私有轮询队列。
+// Recoverable 只供统一任务驱动启动或传输恢复时补投使用，不是业务模块的私有轮询队列。
 func (r *TaskHistoryRepository) Recoverable(ctx context.Context, subscriber string, after uint64, limit int) ([]eventfabricmodel.TaskHistory, error) {
 	var rows []eventfabricmodel.TaskHistory
 	err := r.db.WithContext(ctx).Where("subscriber_id = ? AND id > ? AND status IN ?", subscriber, after, []string{eventfabricmodel.TaskHistoryStatusPending, eventfabricmodel.TaskHistoryStatusDeferred, eventfabricmodel.TaskHistoryStatusRunning}).Order("id").Limit(limit).Find(&rows).Error
+	return rows, err
+}
+
+// PendingBySource retrieves committed, undispatched work for a trusted consumer.
+func (r *TaskHistoryRepository) PendingBySource(ctx context.Context, tenant, subscriber, source string, limit int) ([]eventfabricmodel.TaskHistory, error) {
+	var rows []eventfabricmodel.TaskHistory
+	err := r.db.WithContext(ctx).Where("tenant_key = ? AND subscriber_id = ? AND source = ? AND status = ?",
+		tenant, subscriber, source, eventfabricmodel.TaskHistoryStatusPending).Order("id").Limit(limit).Find(&rows).Error
 	return rows, err
 }
 

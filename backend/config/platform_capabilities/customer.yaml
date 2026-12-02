@@ -1,6 +1,31 @@
 ---
 version: 1
 capabilities:
+- capability_id: com.corex.customer.memberships.service_read
+  module: customer
+  title: Customer Membership Verification
+  description: Verify one tenant customer, current membership and primary contact using an explicitly authorized service identity. This is not customer authentication or transaction authorization.
+  permission_code: corex.customer.memberships.service_read
+  agent_usable: false
+  risk_level: high
+  categories: [customer, authorization]
+  intents: [customer.memberships.service_read]
+  tool_scopes: [customer.memberships.service_read]
+  policy: {prefer: core_internal}
+  docs: [docs/contracts/customer-membership-service-verification.md]
+  protocols:
+  - channel: core_internal
+    endpoint: core://customer/memberships
+    method: INVOKE
+    schema_ref: docs/contracts/customer-membership-service-verification.openapi.yaml#/components/schemas/VerifyCustomerRequest
+    auth_type: api_key_or_sts
+    actor_context: service_actor
+    resource_scope: tenant
+    sts_direct: false
+    tool_scope: customer.memberships.service_read
+    api_key: {scope: _scope.customer.memberships.service_read, action: read, resource_type: capability, resource_pattern: customer_memberships_service_read}
+  title_i18n: {en: Customer Membership Verification, zh-CN: 客户成员关系服务核验}
+  description_i18n: {en: Verify a tenant customer and primary contact without granting customer identity., zh-CN: 按正式服务授权核验当前租户中的客户、成员关系和主联系人，不授予客户登录身份。}
 - capability_id: com.corex.customer.memberships.delegated_read
   module: customer
   title: Customer Membership Delegated Read
@@ -56,12 +81,35 @@ capabilities:
     tool_scope: customer.auth.validate
   title_i18n: {en: Customer Auth Validate, zh-CN: 客户认证校验}
   description_i18n: {en: Validate the current customer credential without accepting a customer identifier in the request., zh-CN: 校验当前客户凭证，不接受请求中指定客户标识。}
+- capability_id: com.corex.customer.phone.verify
+  module: customer
+  title: Customer Phone Verify
+  description: Verify the current customer's phone number with a one-time mini-program phone code (WeChat getPhoneNumber) exchanged by Core using the registered client app, and store it as the verified primary phone.
+  permission_code: corex.customer.phone:verify
+  agent_usable: false
+  risk_level: high
+  categories: [customer, authorization]
+  intents: [customer.phone.verify]
+  tool_scopes: [customer.phone.verify]
+  policy: {prefer: rest}
+  protocols:
+  - channel: rest
+    endpoint: "/api/v1/tenant/customer/phone:verify"
+    method: POST
+    schema_ref: specs/007-integration-gateway-and-mcp/contracts/http-openapi.yaml#/paths/~1tenant~1customer~1phone:verify/post
+    auth_type: sts_and_customer_jwt
+    actor_context: service_actor
+    resource_scope: customer_self
+    sts_direct: true
+    tool_scope: customer.phone.verify
+  title_i18n: {en: Customer Phone Verify, zh-CN: 客户手机号认证}
+  description_i18n: {en: Verify and bind the current customer's phone number from a mini-program phone code; plugins never see the raw number., zh-CN: 用小程序手机号 code 为当前客户认证并绑定手机号，插件只拿到脱敏号码。}
 - capability_id: com.corex.customer.auth.register
   title_i18n: {en: Customer Registration, zh-CN: 客户注册}
   description_i18n: {en: Verify the storefront credential in Core and register the tenant customer identity., zh-CN: 由底座验证店铺凭证并注册当前租户的客户身份。}
   module: customer
   title: Customer Auth Register
-  description: Verify a Shopify Storefront customer access token in Core and register its Core customer identity for the current tenant.
+  description: Verify a delegated customer credential in Core (Shopify Storefront customer access token or one-time mini-program login code such as WeChat wx.login, together with the registered client app_id) and register, idempotently, its Core customer identity for the current tenant.
   permission_code: corex.customer.auth:register
   agent_usable: false
   risk_level: high
@@ -83,7 +131,7 @@ capabilities:
   description_i18n: {en: Verify the storefront credential and issue a token for an existing tenant customer., zh-CN: 验证店铺凭证并为当前租户的已有客户签发令牌。}
   module: customer
   title: Customer Auth Login
-  description: Verify a Shopify Storefront customer access token in Core and issue a Core customer JWT for an existing tenant identity.
+  description: Verify a delegated customer credential in Core (Shopify Storefront customer access token or one-time mini-program login code such as WeChat wx.login, together with the registered client app_id) and issue a Core customer JWT for an existing tenant identity.
   permission_code: corex.customer.auth:login
   agent_usable: false
   risk_level: high
@@ -555,3 +603,72 @@ capabilities:
     api_key: {scope: _scope.customer.external_identities.service_manage, action: manage, resource_type: capability, resource_pattern: customer_external_identities_service_manage}
   title_i18n: {en: Customer External Identity Manage, zh-CN: 客户外部身份管理}
   description_i18n: {en: Explicitly bind a customer or atomically create and bind an external identity., zh-CN: 显式绑定已有客户，或原子创建客户及外部身份，不按邮箱自动合并。}
+
+- capability_id: com.corex.customer.client_apps.admin_manage
+  module: customer
+  title: Tenant Client Application Management
+  description: Manage only current-tenant client applications, encrypted provider credentials and grants to enabled plugins in the same tenant. Admin user sessions only.
+  permission_code: corex.customer.client_apps.admin_manage
+  agent_usable: false
+  risk_level: high
+  categories: [customer, admin, client_apps]
+  intents: [customer.client_apps.admin_manage]
+  tool_scopes: [customer.client_apps.admin_manage]
+  title_i18n: {en: Client Application Management, zh-CN: 客户端应用管理}
+  description_i18n: {en: Manage applications and write-only credentials for the current tenant., zh-CN: 管理本租户应用、只写凭证及本租户插件授权。}
+  policy: {prefer: rest}
+  protocols:
+  - channel: rest
+    endpoint: "/api/v1/admin/customers/client-apps"
+    method: GET
+    schema_ref: docs/contracts/client-applications.openapi.yaml#/paths/~1admin~1customers~1client-apps/get
+    auth_type: user_jwt
+    actor_context: admin_user
+    resource_scope: tenant
+    sts_direct: false
+    tool_scope: customer.client_apps.admin_manage
+  - channel: rest
+    endpoint: "/api/v1/admin/customers/client-apps"
+    method: POST
+    schema_ref: docs/contracts/client-applications.openapi.yaml#/paths/~1admin~1customers~1client-apps/post
+    auth_type: user_jwt
+    actor_context: admin_user
+    resource_scope: tenant
+    sts_direct: false
+    tool_scope: customer.client_apps.admin_manage
+  - channel: rest
+    endpoint: "/api/v1/admin/customers/client-apps/catalog"
+    method: GET
+    schema_ref: docs/contracts/client-applications.openapi.yaml#/paths/~1admin~1customers~1client-apps~1catalog/get
+    auth_type: user_jwt
+    actor_context: admin_user
+    resource_scope: tenant
+    sts_direct: false
+    tool_scope: customer.client_apps.admin_manage
+  - channel: rest
+    endpoint: "/api/v1/admin/customers/client-apps/import"
+    method: POST
+    schema_ref: docs/contracts/client-applications.openapi.yaml#/paths/~1admin~1customers~1client-apps~1import/post
+    auth_type: user_jwt
+    actor_context: admin_user
+    resource_scope: tenant
+    sts_direct: false
+    tool_scope: customer.client_apps.admin_manage
+  - channel: rest
+    endpoint: "/api/v1/admin/customers/client-apps/{app_uuid}"
+    method: GET
+    schema_ref: docs/contracts/client-applications.openapi.yaml#/paths/~1admin~1customers~1client-apps~1{app_uuid}/get
+    auth_type: user_jwt
+    actor_context: admin_user
+    resource_scope: tenant
+    sts_direct: false
+    tool_scope: customer.client_apps.admin_manage
+  - channel: rest
+    endpoint: "/api/v1/admin/customers/client-apps/{app_uuid}"
+    method: PATCH
+    schema_ref: docs/contracts/client-applications.openapi.yaml#/paths/~1admin~1customers~1client-apps~1{app_uuid}/patch
+    auth_type: user_jwt
+    actor_context: admin_user
+    resource_scope: tenant
+    sts_direct: false
+    tool_scope: customer.client_apps.admin_manage

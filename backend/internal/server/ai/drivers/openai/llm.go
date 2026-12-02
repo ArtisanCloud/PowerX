@@ -37,6 +37,7 @@ type openAIChatReq struct {
 	Model       string              `json:"model"`
 	Messages    []map[string]string `json:"messages"`
 	Temperature float32             `json:"temperature,omitempty"`
+	TopP        float32             `json:"top_p,omitempty"`
 	MaxTokens   int                 `json:"max_tokens,omitempty"`
 	Stream      bool                `json:"stream,omitempty"`
 	Stop        []string            `json:"stop,omitempty"`
@@ -75,8 +76,12 @@ type openAIStreamDelta struct {
 
 // 统一构造 URL 与头部
 func (c *openaiClient) buildEndpointAndHeaders(mc *config.ModelConfig, streaming bool) (string, http.Header, error) {
+	compatible := strings.EqualFold(c.rawProvider, "openai_compatible")
 	base := strings.TrimRight(mc.Endpoint, "/")
 	if base == "" {
+		if compatible {
+			return "", nil, errors.New("openai_compatible: missing endpoint")
+		}
 		base = "https://api.openai.com" // 默认
 	}
 	h := http.Header{}
@@ -100,11 +105,11 @@ func (c *openaiClient) buildEndpointAndHeaders(mc *config.ModelConfig, streaming
 		return url, h, nil
 	}
 
-	// 标准 OpenAI
-	if mc.APIKey == "" {
+	if mc.APIKey != "" {
+		h.Set("Authorization", "Bearer "+mc.APIKey)
+	} else if !compatible {
 		return "", nil, errors.New("openai: missing api_key")
 	}
-	h.Set("Authorization", "Bearer "+mc.APIKey)
 	h.Set("Content-Type", "application/json")
 	path := resolveAPIPath(mc)
 	url := joinEndpoint(base, path)
@@ -125,6 +130,7 @@ func (c *openaiClient) makeBody(mc *config.ModelConfig, userMessage string, stre
 			{"role": "user", "content": userMessage},
 		},
 		Temperature: float32(mc.Temperature),
+		TopP:        mc.TopP,
 		MaxTokens:   mc.MaxTokens,
 		Stream:      streaming,
 	}
@@ -151,11 +157,22 @@ func (c *openaiClient) makeBody(mc *config.ModelConfig, userMessage string, stre
 	m := map[string]any{}
 	b, _ := json.Marshal(alias(req))
 	_ = json.Unmarshal(b, &m)
+	if mc.TemperatureSet {
+		m["temperature"] = mc.Temperature
+	}
+	if mc.TopPSet {
+		m["top_p"] = mc.TopP
+	}
 	for k, v := range req.Extra {
 		if k == "response_format" && (mc.ResponseFormat != "" || len(mc.ResponseSchema) > 0) {
 			return nil, errors.New("AI_RESPONSE_FORMAT_CONFLICT")
 		}
 		m[k] = v
+	}
+	delete(m, "api_path")
+	delete(m, "base_url")
+	if err := applyChatParameterPolicy(m, c.chatPolicy(mc)); err != nil {
+		return nil, err
 	}
 	return json.Marshal(m)
 }
