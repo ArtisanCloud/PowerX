@@ -29,9 +29,12 @@ def request(mode="build", env=None, request_id="xdocker-request-0001"):
                                         "build_mode": mode}}, env, env["GITHUB_SHA"])
 
 
-def scenario(root, mode="build"):
-    env = environment()
-    ctx = request(mode, env)
+def scenario(root, mode="build", env=None):
+    env = env or environment()
+    if env["GITHUB_EVENT_NAME"] == "push":
+        ctx = contract.prepare({"ref": env["GITHUB_REF"], "after": env["GITHUB_SHA"]}, env, env["GITHUB_SHA"])
+    else:
+        ctx = request(mode, env)
     suffix = "-100-1"
 
     def store(artifact, name, data):
@@ -181,6 +184,19 @@ class RequestTests(unittest.TestCase):
 class ReceiptTests(unittest.TestCase):
     def schema(self):
         return contract.read(contract.ROOT / "docs/contracts/powerx-build-receipt.schema.json")
+
+    def test_stable_verify_push_validates_decision_and_receipt(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            env = environment(ref="refs/heads/release/v1.0.0")
+            env["GITHUB_EVENT_NAME"] = "push"
+            env, jobs = scenario(root, "verify", env)
+            decision = contract.read(next(root.rglob("request-decision.json")))
+            jsonschema.validate(decision, contract.read(contract.ROOT / "docs/contracts/powerx-build-decision.schema.json"))
+            receipt = contract.make_receipt(root, env, jobs)
+            jsonschema.validate(receipt, self.schema())
+            self.assertEqual(receipt["status"], "succeeded")
+            self.assertFalse(receipt["deployable"])
 
     def test_all_modes_schema_and_deployability(self):
         for mode in ("verify", "build", "release"):
