@@ -14,6 +14,28 @@ class PublishWorkflowTests(unittest.TestCase):
         self.workflow = yaml.load(self.text, Loader=yaml.BaseLoader)
         self.jobs = self.workflow["jobs"]
 
+    def test_push_branches_match_the_exact_build_allowlist(self):
+        expected = {"develop", "release/v1.0.0"}
+        self.assertEqual(set(self.workflow["on"]["push"]["branches"]), expected)
+        self.assertEqual(build_contract.CHANNELS, {
+            "refs/heads/develop": "development",
+            "refs/heads/release/v1.0.0": "stable",
+        })
+        for name in ("powerx-build-decision.schema.json", "powerx-build-receipt.schema.json"):
+            schema = build_contract.read(build_contract.ROOT / "docs/contracts" / name)
+            def check_refs(node):
+                if isinstance(node, dict):
+                    values = node.get("enum", [])
+                    if "refs/heads/develop" in values:
+                        self.assertEqual(set(values), set(build_contract.CHANNELS))
+                        yield 1
+                    for value in node.values():
+                        yield from check_refs(value)
+                elif isinstance(node, list):
+                    for value in node:
+                        yield from check_refs(value)
+            self.assertGreater(sum(check_refs(schema)), 0)
+
     def test_dispatch_contract_and_request_serialization(self):
         inputs = self.workflow["on"]["workflow_dispatch"]["inputs"]
         self.assertEqual(set(inputs), build_contract.INPUTS)
