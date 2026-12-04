@@ -64,12 +64,55 @@ func TestIncrementalWindowFollowsBudgetAndMeasuredReclaim(t *testing.T) {
 	require.EqualValues(t, 1024, incrementalPageLimit(32<<20, 1<<30))
 	require.EqualValues(t, 8192, incrementalPageLimit(20<<30, 256<<20))
 	require.EqualValues(t, 16384, incrementalPageLimit(20<<30, 384<<20))
+	require.EqualValues(t, 4096, incrementalPagesForWAL(64<<20))
+	require.EqualValues(t, 2048, incrementalPagesForWAL(32<<20))
+	require.EqualValues(t, 1024, incrementalPagesForWAL(8<<20))
 	net := int64(-64 << 20)
 	b := MaintenanceIncrementalBatch{VacuumAttempts: 1, HeapReclaimedBytes: 64 << 20, TableChangeBytes: &net}
 	require.EqualValues(t, 16384, growIncrementalWindow(8192, 16384, b))
 	require.EqualValues(t, 8192, growIncrementalWindow(8192, 8192, b))
 	b.VacuumAttempts = 2
 	require.EqualValues(t, 4096, growIncrementalWindow(8192, 16384, b))
+}
+
+func TestIncrementalResumesWithSmallerBatchAfterWALProtection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+	defer cancel()
+	resume := &MaintenanceIncrementalResume{pages: 4096}
+	stop := &IncrementalWALStop{Phase: "relocation", Metric: "wal_file_bytes"}
+	var attempted []int64
+	var reclaimed bool
+	targetReached := func(context.Context) (bool, error) { return reclaimed, nil }
+	runSlice := func(_ context.Context, batch *MaintenanceIncrementalBatch) error {
+		attempted = append(attempted, resume.pages)
+		batch.TailPages = resume.pages
+		if len(attempted) < 3 {
+			return stop
+		}
+		reclaimed = true
+		batch.HeapReclaimedBytes = batch.TailPages * incrementalBlockBytes
+		return nil
+	}
+	var reports []MaintenanceIncrementalReport
+	report := func(result MaintenanceIncrementalReport) error {
+		reports = append(reports, result)
+		return nil
+	}
+
+	for _, pages := range []int64{4096, 2048} {
+		err := runIncrementalRounds(ctx, 64, true, targetReached, runSlice, report, resume)
+		require.ErrorIs(t, err, stop)
+		var stopped *IncrementalBatchStop
+		require.ErrorAs(t, err, &stopped)
+		require.Equal(t, pages, stopped.Batch.TailPages)
+		require.Empty(t, reports)
+	}
+	require.NoError(t, runIncrementalRounds(ctx, 64, true, targetReached, runSlice, report, resume))
+	require.Equal(t, []int64{4096, 2048, 1024}, attempted)
+	require.Len(t, reports, 2)
+	require.EqualValues(t, 1024, reports[0].Batch.TailPages)
+	require.EqualValues(t, 8<<20, reports[0].Batch.HeapReclaimedBytes)
+	require.Equal(t, "target_reached", reports[1].StopReason)
 }
 
 func TestIncrementalTailExcludesProtectedPage(t *testing.T) {

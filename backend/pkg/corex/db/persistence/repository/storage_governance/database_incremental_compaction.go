@@ -248,7 +248,11 @@ func (r *DatabaseMaintenanceRepository) CheckIncremental(ctx context.Context, sn
 func incrementalPageLimit(heapBytes, peakBytes int64) int64 {
 	const maxPages = 16384
 	walBudget := max(int64(0), peakBytes-IncrementalMaintenanceNonWALBytes)
-	return max(int64(incrementalPages), min(int64(maxPages), heapBytes/(128*incrementalBlockBytes), walBudget/(2*incrementalBlockBytes)))
+	return max(int64(incrementalPages), min(int64(maxPages), heapBytes/(128*incrementalBlockBytes), incrementalPagesForWAL(walBudget)))
+}
+
+func incrementalPagesForWAL(remainingBytes int64) int64 {
+	return max(int64(incrementalPages), remainingBytes/(2*incrementalBlockBytes))
 }
 
 func growIncrementalWindow(pages, limit int64, batch MaintenanceIncrementalBatch) int64 {
@@ -388,9 +392,18 @@ WHERE to_regclass($2)=$1::oid`, table.OID, name).Scan(&table.filenode); e != nil
 		// Only verified net shrink can offset WAL growth. Recalculate using the
 		// current relation size so concurrent growth also consumes that credit.
 		walLimit = resume.walBaseline + walGrowthBudget + max(0, resume.tableBaseline-table.TotalBytes)
+		walBytes, err := incrementalWALFiles(ctx, c)
+		if err != nil {
+			return err
+		}
+		if err = checkIncrementalWALFiles("relocation", walBytes, walLimit); err != nil {
+			return err
+		}
+		// 批量先受当前 WAL 余量约束，每次写入仍执行原有保护检查。
+		resume.pages = min(resume.pages, pageLimit, incrementalPagesForWAL(walLimit-walBytes))
 		end := table.HeapBytes / incrementalBlockBytes
 		batch.StopPhase = "eligibility"
-		start, e := incrementalTailStart(ctx, c, name, fsm, table, max(1, end-min(resume.pages, pageLimit)), end)
+		start, e := incrementalTailStart(ctx, c, name, fsm, table, max(1, end-resume.pages), end)
 		if e != nil {
 			return e
 		}
@@ -432,7 +445,7 @@ WHERE to_regclass($2)=$1::oid`, table.OID, name).Scan(&table.filenode); e != nil
 	return runIncrementalRounds(ctx, slices, !plan.Until.IsZero(), targetReached,
 		runSlice, func(result MaintenanceIncrementalReport) error {
 			if result.Batch != nil {
-				resume.pages = growIncrementalWindow(min(resume.pages, pageLimit), pageLimit, *result.Batch)
+				resume.pages = growIncrementalWindow(resume.pages, pageLimit, *result.Batch)
 			}
 			return report(result)
 		}, resume)
@@ -528,6 +541,9 @@ func runIncrementalRounds(ctx context.Context, slices int64, continuous bool, ta
 			previousSliceDuration = time.Since(started)
 			batch.ElapsedMS = previousSliceDuration.Milliseconds()
 			if err != nil {
+				if errors.Is(err, ErrIncrementalWAL) {
+					progress.pages = max(int64(incrementalPages), progress.pages/2)
+				}
 				return &IncrementalBatchStop{Batch: batch, cause: err}
 			}
 			if err = report(MaintenanceIncrementalReport{Batch: &batch}); err != nil {
