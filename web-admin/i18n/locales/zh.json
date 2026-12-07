@@ -1,5 +1,28 @@
 {
-  "adminInterface": { "saved": "已更新默认管理界面", "label": "默认管理界面" },
+  "adminInterface": {
+    "saved": "已更新默认管理界面",
+    "label": "默认管理界面",
+    "current": "当前使用 {name}",
+    "directory": "客户后台项目目录",
+    "placeholder": "例如 ai-craft-powerx-admin",
+    "hint": "填写服务器上的项目目录，可使用工作区相对路径或绝对路径。留空使用 PowerX。",
+    "detect": "识别目录",
+    "use": "使用 {name}",
+    "standard": "使用标准 PowerX",
+    "enlarge": "放大界面预览",
+    "image": "{name} 界面预览",
+    "menus": "{count} 个菜单项",
+    "unbuilt": "已识别项目。请将该版本构建并部署到此实例后再启用。",
+    "close": "关闭",
+    "errors": {
+      "directory": "目录不可用，请检查服务器工作区和路径。",
+      "workspace": "此实例未配置可供识别的服务器工作区。",
+      "manifest": "未找到有效的 powerx-admin.json，请检查文件及清单格式。",
+      "preview": "请检查清单中的预览图，支持 2 MB 以内的 PNG 或 JPEG。",
+      "installed": "此实例已完成安装。",
+      "failed": "识别失败，请重试。"
+    }
+  },
   "clientApps": {
     "title": "客户端应用",
     "description": "登记本租户的客户端应用、平台凭证和插件授权。",
@@ -1937,6 +1960,7 @@
       }
     },
     "errors": {
+      "adminDirectoryChanged": "目录或已部署版本发生变化，请重新识别并选择界面。",
       "adminUsernameRequired": "请填写管理员用户名",
       "adminEmailInvalid": "请填写有效的管理员邮箱",
       "adminPasswordRequired": "请填写管理员密码",

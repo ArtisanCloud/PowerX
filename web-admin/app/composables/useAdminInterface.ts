@@ -6,6 +6,7 @@ export interface AdminMenuGroup {
 export interface AdminProfile {
   id: string
   name: string
+  manifestDigest: string
   groups: AdminMenuGroup[]
 }
 

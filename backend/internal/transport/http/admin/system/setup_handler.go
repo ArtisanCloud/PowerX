@@ -143,17 +143,19 @@ type setupDeploymentConfig struct {
 }
 
 type setupConfigPayload struct {
-	AdminInterface string                `json:"admin_interface,omitempty"`
-	Deployment     setupDeploymentConfig `json:"deployment"`
-	Domain         setupDomainConfig     `json:"domain"`
-	HTTPS          setupHTTPSConfig      `json:"https"`
-	Storage        setupStorageConfig    `json:"storage"`
-	Cache          setupCacheConfig      `json:"cache"`
-	Email          setupEmailConfig      `json:"email"`
-	Database       setupDatabaseConfig   `json:"database"`
-	Admin          setupAdminConfig      `json:"admin"`
-	LLM            setupLLMConfig        `json:"llm"`
-	Ports          setupPortsConfig      `json:"ports"`
+	AdminInterface          string                `json:"admin_interface,omitempty"`
+	AdminInterfaceDirectory string                `json:"admin_interface_directory,omitempty"`
+	AdminInterfaceDigest    string                `json:"admin_interface_digest,omitempty"`
+	Deployment              setupDeploymentConfig `json:"deployment"`
+	Domain                  setupDomainConfig     `json:"domain"`
+	HTTPS                   setupHTTPSConfig      `json:"https"`
+	Storage                 setupStorageConfig    `json:"storage"`
+	Cache                   setupCacheConfig      `json:"cache"`
+	Email                   setupEmailConfig      `json:"email"`
+	Database                setupDatabaseConfig   `json:"database"`
+	Admin                   setupAdminConfig      `json:"admin"`
+	LLM                     setupLLMConfig        `json:"llm"`
+	Ports                   setupPortsConfig      `json:"ports"`
 }
 
 type SetupHandler struct {
@@ -461,6 +463,8 @@ func (h *SetupHandler) Complete(c *gin.Context) {
 	if cfg := config.GetGlobalConfig(); cfg != nil {
 		cfg.Install.Status = "installed"
 		cfg.Install.AdminInterface = draft.AdminInterface
+		cfg.Install.AdminInterfaceDirectory = draft.AdminInterfaceDirectory
+		cfg.Install.AdminInterfaceDigest = draft.AdminInterfaceDigest
 	}
 
 	if h.s != nil {
@@ -1319,6 +1323,12 @@ func writeRuntimeConfig(path string, payload setupConfigPayload, installStatus s
 	install["status"] = installStatus
 	if payload.AdminInterface != "" {
 		install["admin_interface"] = payload.AdminInterface
+		delete(install, "admin_interface_directory")
+		delete(install, "admin_interface_digest")
+		if payload.AdminInterfaceDirectory != "" {
+			install["admin_interface_directory"] = payload.AdminInterfaceDirectory
+			install["admin_interface_digest"] = payload.AdminInterfaceDigest
+		}
 	}
 	if _, ok := install["lock_mode"]; !ok {
 		install["lock_mode"] = "strict"
@@ -2069,6 +2079,12 @@ func validateSetupConfig(in setupConfigPayload) error {
 }
 
 func validateSetupConfigInternal(in setupConfigPayload, requireDomain bool) error {
+	if in.AdminInterfaceDirectory != "" || in.AdminInterfaceDigest != "" {
+		profile, err := inspectAdminDirectory(in.AdminInterfaceDirectory, false)
+		if err != nil || !profile.Available || profile.ID != in.AdminInterface || profile.Digest != in.AdminInterfaceDigest {
+			return errors.New("setup.errors.adminDirectoryChanged")
+		}
+	}
 	if !validAdminInterface(in.AdminInterface) {
 		return errors.New("unknown admin interface")
 	}

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -17,7 +18,9 @@ export function readAdminOverlay(directory) {
   }
   if (!directory) return null
   const root = resolve(webRoot, '..', directory)
-  const manifest = JSON.parse(readFileSync(join(root, 'powerx-admin.json'), 'utf8'))
+  const manifestBytes = readFileSync(join(root, 'powerx-admin.json'))
+  const manifest = JSON.parse(manifestBytes.toString('utf8'))
+  const manifestDigest = createHash('sha256').update(manifestBytes).digest('hex')
   const { schemaVersion, id, name, menu } = manifest
   if (schemaVersion !== 1 || !/^[a-z][a-z0-9-]{0,63}$/.test(id) || id === 'standard'
       || typeof name !== 'string' || !name.trim() || menu?.mode !== 'explicit' || !Array.isArray(menu.groups)) {
@@ -54,7 +57,7 @@ export function readAdminOverlay(directory) {
   }
   collect('app/pages')
   collect('app/components')
-  return { root, files, profile: { id, name, groups } }
+  return { root, files, profile: { id, name, groups, manifestDigest } }
 }
 
 // Transform the compiled component so both alias imports and generated Nuxt

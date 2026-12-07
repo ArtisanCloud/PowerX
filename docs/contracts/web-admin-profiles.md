@@ -11,6 +11,7 @@ Workspace/
     web-admin/
   example-powerx-admin/
     powerx-admin.json
+    preview/accounts.png
     app/pages/settings/users/index.vue
     app/components/brand/PowerXBrand.vue
 ```
@@ -26,6 +27,7 @@ A view must match an existing `app/pages/**/*.vue` or `app/components/**/*.vue` 
   "schemaVersion": 1,
   "id": "example",
   "name": "Example",
+  "preview": "preview/accounts.png",
   "menu": {
     "mode": "explicit",
     "groups": [
@@ -37,9 +39,19 @@ A view must match an existing `app/pages/**/*.vue` or `app/components/**/*.vue` 
 
 Group and item arrays define the display order. Items reference a Core menu ID or `plugin:<plugin-id>:<menu-id>`. Plugin manifests should declare stable item IDs. An object can also supply a display title and icon. The frontend selects only visible targets in the backend menu for the current identity. It drops missing items and empty groups. The page guard and login destination use the same result. Menu customization grants no API permissions. Installing a plugin makes its entries eligible when the backend returns them.
 
+## Identify a customer directory in Setup
+
+Under **Domain & HTTPS → Customer admin project directory**, enter the server path and select **Identify directory**. The installer accepts an absolute path inside the configured workspace or a workspace-relative directory name. It reads the repository's `powerx-admin.json` on demand and displays the declared name, menu groups, item count, and optional screenshot. Select **Use** to make it the default, or **Use standard PowerX** to clear the selection. Selecting a profile persists its ID, normalized directory and manifest digest on completion. Setup rechecks the selection before saving and completing. Existing pathless installations remain valid.
+
+The optional `preview` is a repository-relative PNG or JPEG of up to 2 MiB and 8192 pixels per side. The installer reads it inside the repository and serves the image bytes. Profiles without an image display their menu summary. Identification is available only before installation. It never runs project code.
+
+Set `POWERX_ADMIN_WORKSPACE` to the server workspace visible to the backend. For containers, mount each approved customer repository read-only at its host path. For example, set the workspace to `/srv/craft` and mount `/srv/craft/example-powerx-admin:/srv/craft/example-powerx-admin:ro`. Other workspace contents can remain outside the container. A native checkout can also infer the workspace from its checkout root.
+
+The paired build reports `POWERX_ADMIN_PROFILE_ID` and `POWERX_ADMIN_MANIFEST_SHA256`. Pass both to the backend with the customer bundle from that build. Setup compares the manifest's SHA-256 to the backend pin and the fingerprint embedded in the customer bundle. An unshipped or outdated manifest can be identified and previewed. Enabling its pages requires publishing the matching build. Rebuild when changing Vue overrides, including changes that leave the manifest identical.
+
 ## Development and release
 
-Run from `PowerX/web-admin`. Development uses `npm run dev`; restart after changing the manifest or adding override files. The shared backend must receive `POWERX_ADMIN_PROFILE_ID` set to the manifest ID. Setup checks the published ID and the customer bundle before offering that interface.
+Run from `PowerX/web-admin`. Development uses `npm run dev`; restart after changing the manifest or adding override files. Use the workspace, profile ID and manifest digest above on the shared backend when testing directory selection.
 
 ```sh
 npm ci

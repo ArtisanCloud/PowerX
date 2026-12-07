@@ -10,6 +10,7 @@ import {
 } from "~/composables/api/services/settingsService";
 import { AISettingService } from "~/composables/api/services/aiSettingService";
 import TestPanel from "~/components/settings/ai/TestPanel.vue";
+import AdminDirectory, { type AdminDirectoryDraft } from "~/components/setup/AdminDirectory.vue";
 import SetupConnectionFeedback from "~/components/setup/ConnectionFeedback.vue";
 import { describeSetupConnectionError } from "~/utils/setup-connection-test";
 
@@ -214,9 +215,7 @@ const applyStep2SmartDefaults = () => {
   }
 };
 
-const adminInterface = ref("standard");
-const { profile: bundledProfile } = useAdminInterface();
-const interfaceStatus = useSetupStatus().status;
+const adminDirectory = ref<AdminDirectoryDraft>({ directory: "", id: "standard", digest: "", result: null });
 const step3Data = reactive({
   backendPort: 8080,
   webAdminPort: 3000,
@@ -709,7 +708,9 @@ const cachePayload = computed<SetupCacheConnection>(() => usesInstanceCache.valu
     });
 
 const setupPayload = computed(() => ({
-  admin_interface: adminInterface.value,
+  admin_interface: adminDirectory.value.id,
+  admin_interface_directory: adminDirectory.value.digest ? adminDirectory.value.directory : undefined,
+  admin_interface_digest: adminDirectory.value.digest || undefined,
   deployment: {
     env: step1Data.deploymentEnv,
   },
@@ -908,6 +909,7 @@ const validateCurrentStep = () => {
       );
     case 2:
       return (
+        (!adminDirectory.value.directory.trim() || !!adminDirectory.value.digest) &&
         step2Data.domain.trim() !== "" &&
         Number(step3Data.backendPort) > 0 &&
         Number(step3Data.backendPort) <= 65535 &&
@@ -1271,7 +1273,10 @@ const loadSetupConfig = async () => {
     step4Data.createDefaultDepartments = Boolean(cfg.admin?.create_default_departments ?? step4Data.createDefaultDepartments);
     step4Data.companyName = String(cfg.admin?.company_name || step4Data.companyName);
 
-    adminInterface.value = cfg.admin_interface || "standard";
+    adminDirectory.value = {
+      directory: cfg.admin_interface_directory || "", id: cfg.admin_interface || "standard",
+      digest: cfg.admin_interface_digest || "", result: null,
+    };
     step3Data.backendPort = Number(cfg.ports?.backend_port || step3Data.backendPort);
     step3Data.webAdminPort = Number(cfg.ports?.web_admin_port || step3Data.webAdminPort);
   } catch {
@@ -1716,12 +1721,7 @@ onMounted(async () => {
                   </div>
                 </div>
 
-                <UFormField v-if="bundledProfile && interfaceStatus?.available_admin_profile === bundledProfile.id" class="mb-8" :label="t('adminInterface.label')">
-                  <select v-model="adminInterface" data-testid="setup-admin-interface" class="w-full rounded border p-2">
-                    <option value="standard">PowerX</option>
-                    <option :value="bundledProfile.id">{{ bundledProfile.name }}</option>
-                  </select>
-                </UFormField>
+                <AdminDirectory v-model="adminDirectory" />
 
                 <!-- 服务端口 -->
                 <div class="mb-8">

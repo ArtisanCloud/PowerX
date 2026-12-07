@@ -18,4 +18,6 @@ for (const entry of ['ops', 'customer']) {
   if (result.error) throw result.error
   if (result.status !== 0) process.exit(result.status ?? 1)
 }
-console.log('Admin entries ready. Set POWERX_ADMIN_PROFILE_ID=' + overlay.profile.id + ' on the shared backend.')
+console.log('Admin entries ready. Configure the shared backend with:')
+console.log('POWERX_ADMIN_PROFILE_ID=' + overlay.profile.id)
+console.log('POWERX_ADMIN_MANIFEST_SHA256=' + overlay.profile.manifestDigest)

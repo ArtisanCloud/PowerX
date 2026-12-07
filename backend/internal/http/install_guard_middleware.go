@@ -59,6 +59,7 @@ func isInstallAllowedPath(cfg *config.Config, path string) bool {
 	}
 	if path == prefix+"/admin/setup/status" ||
 		path == prefix+"/admin/setup/config" ||
+		path == prefix+"/admin/setup/admin-directory" ||
 		path == prefix+"/admin/setup/provision" ||
 		path == prefix+"/admin/setup/complete" ||
 		path == prefix+"/admin/setup/test/database" ||
