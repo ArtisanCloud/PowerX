@@ -1,6 +1,8 @@
 import { readonly } from "vue";
 
 export type SetupStatus = {
+  admin_interface?: string;
+  available_admin_profile?: string;
   configured: boolean;
   requires_login: boolean;
   restart_required: boolean;
@@ -45,6 +47,8 @@ export function useSetupStatus() {
       });
       const payload = resp?.data ?? resp;
       return {
+        admin_interface: String(payload?.admin_interface || "standard"),
+        available_admin_profile: String(payload?.available_admin_profile || ""),
         configured: Boolean(payload?.configured),
         requires_login: Boolean(payload?.requires_login),
         restart_required: Boolean(payload?.restart_required),

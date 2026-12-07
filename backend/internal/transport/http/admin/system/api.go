@@ -35,6 +35,9 @@ func RegisterAPIRoutes(publicGroup *gin.RouterGroup, protectedGroup *gin.RouterG
 		}),
 	))
 
+	gSys.GET("/admin-interface", hSetup.GetAdminInterface)
+	gSys.PUT("/admin-interface", hSetup.SetAdminInterface)
+
 	hSTS := NewSTSHandler(cfg)
 	gSys.POST("/sts/:pluginId", hSTS.Mint)
 

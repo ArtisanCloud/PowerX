@@ -5,6 +5,7 @@ import { storeToRefs } from "pinia";
 import UsersRoot from "./UsersRoot.vue";
 import UsersTenantAdmin from "./UsersTenantAdmin.vue";
 import UsersTenantMember from "./UsersTenantMember.vue";
+import { isAuthSessionCurrent } from "~/utils/auth-session";
 import { useUserStore } from "~/stores/user";
 
 // 使用用户状态 Store
@@ -19,6 +20,7 @@ const {
   avatarUrl,
 } = storeToRefs(userStore);
 
+const loadingInitialContext = computed(() => isLoading.value && (!userStore.context || !isAuthSessionCurrent(userStore.contextSessionStamp)));
 const rootCrossTenantMode = ref(false);
 
 // 计算当前视图类型
@@ -53,7 +55,7 @@ onMounted(async () => {
 <template>
   <div>
     <!-- 加载状态 -->
-    <div v-if="isLoading" class="flex items-center justify-center py-12">
+    <div v-if="loadingInitialContext" class="flex items-center justify-center py-12">
       <UIcon
         name="i-heroicons-arrow-path"
         class="animate-spin h-8 w-8 text-blue-600"

@@ -1,4 +1,5 @@
 {
+  "adminInterface": { "saved": "既定の管理画面を更新しました", "label": "既定の管理画面" },
   "clientApps": {
     "title": "クライアントアプリ",
     "description": "このテナントのアプリ、認証情報、プラグイン権限を登録します。",

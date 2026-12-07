@@ -214,6 +214,9 @@ const applyStep2SmartDefaults = () => {
   }
 };
 
+const adminInterface = ref("standard");
+const { profile: bundledProfile } = useAdminInterface();
+const interfaceStatus = useSetupStatus().status;
 const step3Data = reactive({
   backendPort: 8080,
   webAdminPort: 3000,
@@ -706,6 +709,7 @@ const cachePayload = computed<SetupCacheConnection>(() => usesInstanceCache.valu
     });
 
 const setupPayload = computed(() => ({
+  admin_interface: adminInterface.value,
   deployment: {
     env: step1Data.deploymentEnv,
   },
@@ -1267,6 +1271,7 @@ const loadSetupConfig = async () => {
     step4Data.createDefaultDepartments = Boolean(cfg.admin?.create_default_departments ?? step4Data.createDefaultDepartments);
     step4Data.companyName = String(cfg.admin?.company_name || step4Data.companyName);
 
+    adminInterface.value = cfg.admin_interface || "standard";
     step3Data.backendPort = Number(cfg.ports?.backend_port || step3Data.backendPort);
     step3Data.webAdminPort = Number(cfg.ports?.web_admin_port || step3Data.webAdminPort);
   } catch {
@@ -1710,6 +1715,13 @@ onMounted(async () => {
                     />
                   </div>
                 </div>
+
+                <UFormField v-if="bundledProfile && interfaceStatus?.available_admin_profile === bundledProfile.id" class="mb-8" :label="t('adminInterface.label')">
+                  <select v-model="adminInterface" data-testid="setup-admin-interface" class="w-full rounded border p-2">
+                    <option value="standard">PowerX</option>
+                    <option :value="bundledProfile.id">{{ bundledProfile.name }}</option>
+                  </select>
+                </UFormField>
 
                 <!-- 服务端口 -->
                 <div class="mb-8">

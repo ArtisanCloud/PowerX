@@ -277,6 +277,7 @@ type TenantConfig struct {
 }
 
 type InstallConfig struct {
+	AdminInterface string `yaml:"admin_interface,omitempty"`
 	Status         string `yaml:"status"`
 	LockMode       string `yaml:"lock_mode"`
 	AllowWithoutDB bool   `yaml:"allow_without_db"`

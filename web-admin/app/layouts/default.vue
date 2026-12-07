@@ -9,6 +9,7 @@ import GuideButton from "~/components/ui/GuideButton.vue";
 
 // 获取当前路由
 const route = useRoute();
+const { active: customerProfile } = useAdminInterface();
 
 // 判断是否应该隐藏 FooterBar
 const shouldHideFooter = computed(() => {
@@ -107,10 +108,10 @@ const closeMobileSidebar = () => {
     </div>
 
     <!-- 欢迎引导组件 -->
-    <WelcomeGuide />
+    <WelcomeGuide v-if="!customerProfile" />
 
     <!-- 测试按钮 -->
-    <GuideButton />
+    <GuideButton v-if="!customerProfile" />
   </div>
 </template>
 

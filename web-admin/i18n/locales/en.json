@@ -1,4 +1,5 @@
 {
+  "adminInterface": { "saved": "Default interface updated", "label": "Default admin interface" },
   "clientApps": {
     "title": "Client applications",
     "description": "Register this tenant’s client applications, provider credentials and plugin grants.",

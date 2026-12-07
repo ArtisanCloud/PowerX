@@ -1,4 +1,5 @@
 {
+  "adminInterface": { "saved": "기본 관리 화면을 변경했습니다", "label": "기본 관리 화면" },
   "clientApps": {
     "title": "클라이언트 앱",
     "description": "현재 테넌트의 앱, 공급자 자격 증명 및 플러그인 권한을 등록합니다.",

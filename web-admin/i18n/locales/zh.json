@@ -1,4 +1,5 @@
 {
+  "adminInterface": { "saved": "已更新默认管理界面", "label": "默认管理界面" },
   "clientApps": {
     "title": "客户端应用",
     "description": "登记本租户的客户端应用、平台凭证和插件授权。",
