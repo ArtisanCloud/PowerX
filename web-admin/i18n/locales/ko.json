@@ -1457,6 +1457,11 @@
       "invalidTargetSize": "1에서 1,048,576 사이의 정수를 입력하세요.",
       "windowEndsAt": "유지 관리 종료 시각 {time}",
       "roundNumber": "{number}차",
+      "dailyWindow": "매일 시작 시간({zone}, 비워 두면 한 번 실행)",
+      "dailySchedule": "매일 자동 실행",
+      "dailyLockHint": "데이터베이스가 목표에 도달할 때까지 매일 지정한 시간에 선택한 테이블을 정리합니다. 실행 사이에는 작업 공간을 반환합니다. 다음 실행을 취소할 수 있습니다.",
+      "targetProgress": "최근 측정값 {current}, 목표 {target}",
+      "nextWindow": "다음 자동 시작 {time}",
       "incrementalLockHint": "한 번 확인하면 선택한 시간 내에 자동으로 계속합니다. 회차당 최대 12분, 배치당 테이블 끝부분은 최대 16,384페이지입니다. 디스크 또는 WAL 여유가 생길 때까지 대기하고, 목표에 도달하거나 시간이 끝나면 중지합니다.",
       "incrementalProgress": "{count}개 배치 완료. 확인된 힙 감소량 {space}바이트.",
       "batchDetails": {
@@ -1526,6 +1531,9 @@
         "capability-invocation-traces": "Capability invocation audits"
       },
       "states": {
+        "scheduled": "유지 관리 시간 대기 중",
+        "window_ended": "시간 종료, 다음 실행 예약됨",
+        "target_unmet": "시간 종료, 목표 미달",
         "preview": "Checked",
         "consumed": "Check consumed",
         "queued": "Queued",

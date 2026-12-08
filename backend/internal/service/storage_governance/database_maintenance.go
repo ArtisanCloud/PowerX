@@ -108,8 +108,8 @@ func decodeMaintenance(row *m.CleanupRun, scope string) (DatabaseMaintenanceRun,
 	if row == nil || json.Unmarshal(row.Document, &out) != nil || out.ID != row.RunID || out.Version != row.Version || out.State != row.State || out.Actor != row.ActorID || out.ScopeID != scope || !validTargetUUID(out.ID) || !repo.ValidMaintenanceRequest(out.Mode, out.Tables) || out.Version < 1 || out.Before.Fingerprint == "" || out.PeakBytes < 0 {
 		return out, ErrStateUnavailable
 	}
-	if !validMaintenanceWindow(out.Mode, out.WindowMinutes, out.TargetDatabaseBytes) ||
-		(out.WindowEndsAt != nil && (out.WindowMinutes == 0 || !out.WindowEndsAt.Equal(out.At.Add(time.Duration(out.WindowMinutes)*time.Minute)))) ||
+	if !validMaintenanceWindow(out.Mode, out.WindowMinutes, out.TargetDatabaseBytes) || !out.validSchedule() ||
+		(out.WindowEndsAt != nil && (out.WindowMinutes == 0 || !out.WindowEndsAt.Equal(out.windowStart().Add(time.Duration(out.WindowMinutes)*time.Minute)))) ||
 		(out.WindowMinutes > 0 && out.State != "preview" && out.State != "consumed" && out.WindowEndsAt == nil) {
 		return out, ErrStateUnavailable
 	}
@@ -131,7 +131,7 @@ func decodeMaintenance(row *m.CleanupRun, scope string) (DatabaseMaintenanceRun,
 		}
 	}
 	switch out.State {
-	case "preview", "consumed", "queued", "running", "cancel_requested", "cancelled", "completed", "failed", "unconfirmed", "reviewed":
+	case "preview", "consumed", "scheduled", "queued", "running", "cancel_requested", "cancelled", "completed", "window_ended", "target_unmet", "failed", "unconfirmed", "reviewed":
 		return out, nil
 	}
 	return out, ErrStateUnavailable
@@ -219,7 +219,7 @@ func (s *Service) DatabaseMaintenance(ctx context.Context) (DatabaseMaintenanceS
 			return out, nil
 		}
 		if v.State != "preview" && v.State != "consumed" {
-			out.Runs = append(out.Runs, v)
+			out.Runs = append(out.Runs, v.measuredOutcome())
 		}
 	}
 	row, e := s.maintenanceLedger().Active(run, s.opts.DB)
@@ -331,7 +331,7 @@ func (s *Service) PreviewDatabaseMaintenance(ctx context.Context, in DatabaseMai
 	if !auth.IsPlatformRootSession(ctx) {
 		return out, ErrRootRequired
 	}
-	if !validMaintenanceWindow(in.Mode, in.WindowMinutes, in.TargetDatabaseBytes) {
+	if !validMaintenanceWindow(in.Mode, in.WindowMinutes, in.TargetDatabaseBytes) || !validDailyMinute(in.DailyStartUTCMinute, in.TargetDatabaseBytes) {
 		return out, controlError(400, "DATABASE_MAINTENANCE_INPUT_INVALID")
 	}
 	if e := s.maintenanceReady(ctx); e != nil {
@@ -367,7 +367,7 @@ func (s *Service) PreviewDatabaseMaintenance(ctx context.Context, in DatabaseMai
 	now := s.opts.Now().UTC()
 	expiry := now.Add(5 * time.Minute)
 	out = DatabaseMaintenanceRun{ID: uuid.NewString(), Version: 1, ScopeID: s.opts.Control.opts.Scope.ID(), State: "preview", Mode: in.Mode, Actor: rootActor(ctx), At: now, UpdatedAt: now, ExpiresAt: &expiry, Tables: ids, Before: snapshot, PeakBytes: peak, Steps: []DatabaseMaintenanceStep{},
-		WindowMinutes: in.WindowMinutes, TargetDatabaseBytes: in.TargetDatabaseBytes}
+		WindowMinutes: in.WindowMinutes, TargetDatabaseBytes: in.TargetDatabaseBytes, DailyStartUTCMinute: in.DailyStartUTCMinute}
 	e = s.maintenanceLedger().Create(run, s.opts.DB, maintenanceRow(out))
 	return out, maintenanceError(e)
 }
@@ -448,6 +448,10 @@ func (s *Service) StartDatabaseMaintenanceRequest(ctx context.Context, in Databa
 				if out.WindowMinutes > 0 {
 					end := now.Add(time.Duration(out.WindowMinutes) * time.Minute)
 					out.WindowEndsAt = &end
+					if out.DailyStartUTCMinute != nil {
+						out.PlanID = out.ID
+						out.setDailyWindow(now)
+					}
 				}
 				preview.State = "consumed"
 				preview.Version++
@@ -465,20 +469,24 @@ func (s *Service) StartDatabaseMaintenanceRequest(ctx context.Context, in Databa
 	if e != nil {
 		return DatabaseMaintenanceRun{}, maintenanceError(e)
 	}
-	if out.State != "queued" {
+	if out.State != "queued" && out.State != "scheduled" {
 		return out, nil
 	}
 	// 数据库已登记即保留原请求身份；派发失败由正式 TaskBus 恢复，不重建第二项任务。
+	s.dispatchMaintenance(ctx, out)
+	s.PublishChange("database_maintenance_changed")
+	return out, nil
+}
+
+func (s *Service) dispatchMaintenance(ctx context.Context, out DatabaseMaintenanceRun) {
 	dispatch, stop := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer stop()
-	if e = s.maintenance.queue.Enqueue(dispatch, s.maintenanceMessage(out)); e != nil {
+	if e := s.maintenance.queue.Enqueue(dispatch, s.maintenanceMessage(out)); e != nil {
 		select {
 		case s.maintenance.wake <- struct{}{}:
 		default:
 		}
 	}
-	s.PublishChange("database_maintenance_changed")
-	return out, nil
 }
 func (s *Service) maintenanceMessage(run DatabaseMaintenanceRun) event_bus.TaskMessage {
 	payload, _ := json.Marshal(struct {
@@ -486,7 +494,11 @@ func (s *Service) maintenanceMessage(run DatabaseMaintenanceRun) event_bus.TaskM
 		RunID   string `json:"run_id"`
 	}{run.ScopeID, run.ID})
 	// 重投仅用于核对账本；running 永不退回 queued，不会重复执行 SQL。
-	return event_bus.TaskMessage{ID: run.ID, TenantKey: maintenanceTenant, SubscriberID: s.maintenanceSubscriber(), Topic: maintenanceTopic, Payload: payload, Metadata: map[string]string{"kind": "storage_database_maintenance", "max_attempts": "5"}}
+	var visibleAt time.Time
+	if run.WindowStartsAt != nil {
+		visibleAt = *run.WindowStartsAt
+	}
+	return event_bus.TaskMessage{VisibleAt: visibleAt, ID: run.ID, TenantKey: maintenanceTenant, SubscriberID: s.maintenanceSubscriber(), Topic: maintenanceTopic, Payload: payload, Metadata: map[string]string{"kind": "storage_database_maintenance", "max_attempts": "5"}}
 }
 func (s *Service) DatabaseMaintenanceRun(ctx context.Context, id string) (DatabaseMaintenanceRun, error) {
 	if !auth.IsPlatformRootSession(ctx) {
@@ -508,7 +520,8 @@ func (s *Service) DatabaseMaintenanceRun(ctx context.Context, id string) (Databa
 	if e != nil {
 		return DatabaseMaintenanceRun{}, maintenanceError(e)
 	}
-	return decodeMaintenance(row, s.opts.Control.opts.Scope.ID())
+	v, e := decodeMaintenance(row, s.opts.Control.opts.Scope.ID())
+	return v.measuredOutcome(), e
 }
 func (s *Service) CancelDatabaseMaintenance(ctx context.Context, id string, previewID ...string) (DatabaseMaintenanceRun, error) {
 	if _, e := s.DatabaseMaintenanceRun(ctx, id); e != nil {
@@ -525,7 +538,7 @@ func (s *Service) CancelDatabaseMaintenance(ctx context.Context, id string, prev
 	}
 	out, e := s.maintenanceChange(ctx, id, func(v *DatabaseMaintenanceRun) error {
 		switch v.State {
-		case "queued":
+		case "queued", "scheduled":
 			v.State = "cancelled"
 		case "running":
 			v.State = "cancel_requested"
@@ -586,6 +599,7 @@ func (s *Service) cancelUnregisteredMaintenance(ctx context.Context, id, preview
 		out.PreviewID = previewID
 		out.State = "cancelled"
 		out.CancelledBy = rootActor(ctx)
+		out.DailyStartUTCMinute = nil
 		out.WindowMinutes = 0
 		out.TargetDatabaseBytes = 0
 		out.At = now

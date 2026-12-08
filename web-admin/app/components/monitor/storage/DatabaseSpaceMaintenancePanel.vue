@@ -30,6 +30,9 @@
         <UFormField :label="t('storageGov.dbMaintenance.targetSize')" :error="invalidTarget ? t('storageGov.dbMaintenance.invalidTargetSize') : undefined">
           <UInput v-model="targetGiB" type="number" min="1" :max="2 ** 20" step="1" :disabled="planDisabled" class="w-full" data-testid="maintenance-target" />
         </UFormField>
+        <UFormField v-if="targetGiB !== ''" :label="t('storageGov.dbMaintenance.dailyWindow', { zone: localOffsetLabel })">
+          <input v-model="dailyStart" type="time" :disabled="planDisabled" data-testid="maintenance-daily-start" class="rounded-md border border-default bg-default px-3 py-2" />
+        </UFormField>
       </div>
       <p v-if="modeProblem" role="status" class="mt-3 text-sm text-warning">{{ problemText(modeProblem) }}</p>
       <div class="mt-5 flex flex-wrap items-center gap-3"><UButton :disabled="!canPreview" :loading="busy" data-testid="maintenance-preview" @click="check">{{ t('storageGov.dbMaintenance.start') }}</UButton></div>
@@ -42,8 +45,9 @@
         <dl v-if="preview.window_minutes" class="grid grid-cols-2 gap-3 text-sm">
           <dt>{{ t('storageGov.dbMaintenance.maintenanceWindow') }}</dt><dd>{{ t('storageGov.dbMaintenance.durationMinutes', { count: preview.window_minutes }) }}</dd>
           <template v-if="preview.target_database_bytes"><dt>{{ t('storageGov.dbMaintenance.targetSize') }}</dt><dd>{{ bytes(preview.target_database_bytes) }}</dd></template>
+          <template v-if="preview.daily_start_utc_minute !== undefined"><dt>{{ t('storageGov.dbMaintenance.dailySchedule') }}</dt><dd>{{ dailyTime(preview.daily_start_utc_minute) }}</dd></template>
         </dl>
-        <UAlert v-if="preview.mode !== 'reuse'" color="warning" :title="t('storageGov.dbMaintenance.' + (preview.mode === 'incremental' ? 'incrementalLockTitle' : 'lockTitle'))" :description="t('storageGov.dbMaintenance.' + (preview.mode === 'incremental' ? 'incrementalLockHint' : 'lockHint'))" />
+        <UAlert v-if="preview.mode !== 'reuse'" color="warning" :title="t('storageGov.dbMaintenance.' + (preview.mode === 'incremental' ? 'incrementalLockTitle' : 'lockTitle'))" :description="t('storageGov.dbMaintenance.' + (preview.daily_start_utc_minute !== undefined ? 'dailyLockHint' : preview.mode === 'incremental' ? 'incrementalLockHint' : 'lockHint'))" />
         <UCheckbox v-model="confirmed" :disabled="busy || !!pending" :label="t('storageGov.dbMaintenance.confirm')" data-testid="maintenance-confirm" />
         <UCheckbox v-if="preview.mode !== 'reuse'" v-model="exclusiveConfirmed" :disabled="busy || !!pending" :label="t('storageGov.dbMaintenance.confirmLock')" data-testid="maintenance-confirm-lock" />
         <p v-if="expired" role="alert" class="text-warning">{{ t('storageGov.dbMaintenance.expired') }}</p><p v-if="error" role="alert" class="text-error">{{ error }}</p>
@@ -87,6 +91,15 @@ const incremental = computed(() => mode.value === 'incremental');
 const incrementalTable = ref<MaintenanceTableID>(notificationTable);
 const windowMinutes = ref(60);
 const targetGiB = ref<string | number>('');
+const dailyStart = ref('02:00');
+const offsetMinutes = new Date().getTimezoneOffset();
+const localOffsetLabel = 'UTC' + (offsetMinutes <= 0 ? '+' : '−') + clockTime(Math.abs(offsetMinutes));
+function clockTime(minutes: number) {
+  return [Math.floor(minutes / 60), minutes % 60].map(n => String(n).padStart(2, '0')).join(':');
+}
+function dailyTime(utcMinute: number) {
+  return clockTime((utcMinute - offsetMinutes + 1440) % 1440) + ' ' + localOffsetLabel;
+}
 const windows = computed(() => [12, 60, 240, 480].map(value => ({
   value, label: t('storageGov.dbMaintenance.durationMinutes', { count: value }),
 })));
@@ -152,7 +165,9 @@ function action() { actionController?.abort(); actionController = new AbortContr
 async function check() {
   if (!canPreview.value) return; const signal = action();
   try {
+    const [hours, minutes] = dailyStart.value.split(':').map(Number);
     const plan = incremental.value ? {
+      ...(targetGiB.value !== '' && dailyStart.value ? { daily_start_utc_minute: (hours * 60 + minutes + offsetMinutes + 1440) % 1440 } : {}),
       window_minutes: windowMinutes.value,
       ...(targetGiB.value === '' ? {} : { target_database_bytes: Number(targetGiB.value) * 2 ** 30 }),
     } : undefined;

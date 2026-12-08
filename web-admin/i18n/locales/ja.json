@@ -1457,6 +1457,11 @@
       "invalidTargetSize": "1 から 1,048,576 の整数を入力してください。",
       "windowEndsAt": "メンテナンス終了時刻 {time}",
       "roundNumber": "第 {number} ラウンド",
+      "dailyWindow": "毎日の開始時刻（{zone}、空欄は今回のみ）",
+      "dailySchedule": "毎日自動実行",
+      "dailyLockHint": "データベースが目標に達するまで、毎日指定した時間帯に対象テーブルを整理します。時間外は作業領域を解放します。以降の実行はキャンセルできます。",
+      "targetProgress": "直近の実測 {current}、目標 {target}",
+      "nextWindow": "次回の自動開始 {time}",
       "incrementalLockHint": "一度確認すると選択した時間枠内で自動継続します。各ラウンドは最長 12 分、各バッチは末尾 16,384 ページまでです。一時的な空き容量不足や WAL 負荷の解消を待ち、目標到達または時間枠終了で停止します。",
       "incrementalProgress": "{count} バッチ完了。確認済みのヒープ削減量は {space} バイトです。",
       "batchDetails": {
@@ -1526,6 +1531,9 @@
         "capability-invocation-traces": "Capability invocation audits"
       },
       "states": {
+        "scheduled": "時間枠を待機中",
+        "window_ended": "時間枠終了、継続予約済み",
+        "target_unmet": "時間枠終了、目標未達",
         "preview": "Checked",
         "consumed": "Check consumed",
         "queued": "Queued",

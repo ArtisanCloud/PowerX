@@ -1744,6 +1744,11 @@
       "invalidTargetSize": "请输入 1 至 1,048,576 之间的整数。",
       "windowEndsAt": "维护窗口至 {time}",
       "roundNumber": "第 {number} 轮",
+      "dailyWindow": "每天开始时间（{zone}，留空仅执行一次）",
+      "dailySchedule": "每天自动续跑",
+      "dailyLockHint": "在每天选定的维护时段整理同一张表，直到整库达到目标。窗口外暂停并释放工作空间。你可以取消后续维护。",
+      "targetProgress": "最近实测 {current}，目标 {target}",
+      "nextWindow": "下次自动开始于 {time}",
       "incrementalLockHint": "一次确认后在所选窗口内自动续跑。每轮最多 12 分钟，每批最多处理 16,384 个尾部页。空间或 WAL 暂时不足时自动等待，达到目标或窗口结束时停止。",
       "incrementalProgress": "已完成 {count} 批，已验证主表文件共减少 {space} 字节",
       "batchDetails": {
@@ -1813,6 +1818,9 @@
         "capability-invocation-traces": "能力调用审计"
       },
       "states": {
+        "scheduled": "等待维护窗口",
+        "window_ended": "本窗口结束，已安排续跑",
+        "target_unmet": "本窗口结束，目标未达成",
         "preview": "检查已完成",
         "consumed": "检查已使用",
         "queued": "等待执行",
