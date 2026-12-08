@@ -17,7 +17,7 @@ func TestInspectSetupDirectoryAndPinSelection(t *testing.T) {
 	if err := os.Mkdir(repo, 0700); err != nil {
 		t.Fatal(err)
 	}
-	manifest := []byte(`{"schemaVersion":1,"id":"craft","name":"Craft","preview":"preview.png","menu":{"mode":"explicit","groups":[{"title":"Orders","items":["orders"]}]}}`)
+	manifest := []byte(`{"schemaVersion":1,"id":"craft","name":"Craft","preview":"preview.png","menu":{"mode":"explicit","groups":[{"title":"Orders","items":["orders",{"id":"samples","fallbackId":"tracks"}]}]}}`)
 	if err := os.WriteFile(filepath.Join(repo, "powerx-admin.json"), manifest, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func TestInspectSetupDirectoryAndPinSelection(t *testing.T) {
 	t.Setenv("POWERX_ADMIN_MANIFEST_SHA256", fmt.Sprintf("%x", sha256.Sum256(manifest)))
 	for _, path := range []string{repo, "my-admin"} {
 		p, err := inspectAdminDirectory(path, true)
-		if err != nil || p.Directory != repo || p.Name != "Craft" || !p.Available || p.MenuCount != 1 || p.Image == "" {
+		if err != nil || p.Directory != repo || p.Name != "Craft" || !p.Available || p.MenuCount != 2 || p.Image == "" {
 			t.Fatalf("unexpected profile on %s: %v, %v", path, p, err)
 		}
 	}
