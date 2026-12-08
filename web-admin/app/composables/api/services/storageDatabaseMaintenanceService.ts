@@ -4,7 +4,7 @@ import type { ApiRequestConfig } from '../types/types';
 export const databaseMaintenanceTables = ['capability-event-publications', 'capability-invocation-traces'] as const;
 export type MaintenanceTableID = typeof databaseMaintenanceTables[number];
 export type MaintenanceMode = 'reuse' | 'compact' | 'incremental';
-export type MaintenanceState = 'preview' | 'consumed' | 'queued' | 'running' | 'cancel_requested' | 'cancelled' | 'completed' | 'failed' | 'unconfirmed' | 'reviewed';
+export type MaintenanceState = 'preview' | 'consumed' | 'scheduled' | 'window_ended' | 'target_unmet' | 'queued' | 'running' | 'cancel_requested' | 'cancelled' | 'completed' | 'failed' | 'unconfirmed' | 'reviewed';
 export interface MaintenanceTable {
   id: MaintenanceTableID; oid: number; heap_bytes: number; index_bytes: number; total_bytes: number;
   live_rows_estimate: number; dead_rows_estimate: number; can_maintain: boolean; indexes_valid: boolean; default_tablespace: boolean; incremental_problem?: string;
@@ -29,6 +29,7 @@ export interface DatabaseMaintenanceRun {
   id: string; version: number; scope_id: string; state: MaintenanceState; mode: MaintenanceMode; actor: number;
   at: string; updated_at: string; expires_at?: string; preview_id?: string; tables: MaintenanceTableID[];
   before: MaintenanceSnapshot; after?: MaintenanceSnapshot; peak_bytes: number;
+  daily_start_utc_minute?: number; window_starts_at?: string; plan_id?: string;
   window_minutes?: number; window_ends_at?: string; target_database_bytes?: number;
   steps: {
     incremental?: { slices_completed: number; heap_reclaimed_bytes: number };
@@ -98,7 +99,7 @@ export function decodeMaintenanceSnapshot(raw: unknown): MaintenanceSnapshot {
 export function decodeDatabaseMaintenanceRun(raw: unknown, expectedID?: string): DatabaseMaintenanceRun {
   const d: any = unwrap(raw);
   if (!d || !uuid(d.id) || expectedID && d.id !== expectedID || !size(d.version) || !d.version || !digest(d.scope_id) ||
-      !['preview', 'consumed', 'queued', 'running', 'cancel_requested', 'cancelled', 'completed', 'failed', 'unconfirmed', 'reviewed'].includes(d.state) ||
+      !['preview', 'consumed', 'scheduled', 'window_ended', 'target_unmet', 'queued', 'running', 'cancel_requested', 'cancelled', 'completed', 'failed', 'unconfirmed', 'reviewed'].includes(d.state) ||
       !['reuse', 'compact', 'incremental'].includes(d.mode) || !size(d.actor) || !d.actor || !time(d.at) || !time(d.updated_at) || Date.parse(d.updated_at) < Date.parse(d.at) ||
       !Array.isArray(d.tables) || !d.tables.length || d.tables.length > 2 || !d.tables.every(table) || new Set(d.tables).size !== d.tables.length || !size(d.peak_bytes) ||
       d.expires_at !== undefined && (!time(d.expires_at) || Date.parse(d.expires_at) <= Date.parse(d.at)) || d.state === 'preview' && !d.expires_at ||
@@ -112,11 +113,22 @@ export function decodeDatabaseMaintenanceRun(raw: unknown, expectedID?: string):
         validIncrementalBatches(x, d.mode, d.window_minutes !== undefined)) ||
       ['filesystem_available_before', 'filesystem_available_after'].some(k => d[k] !== undefined && !size(d[k]))) invalid();
   if (d.mode === 'incremental' && d.tables.length !== 1) invalid();
+  const daily = d.daily_start_utc_minute !== undefined;
+  if (daily) {
+    if (!size(d.daily_start_utc_minute) || d.daily_start_utc_minute >= 1440 || !d.target_database_bytes || !d.window_minutes) invalid();
+    if (['preview', 'consumed'].includes(d.state)) {
+      if (d.plan_id !== undefined || d.window_starts_at !== undefined) invalid();
+    } else {
+      if (!uuid(d.plan_id) || !time(d.window_starts_at)) invalid();
+      const start = new Date(d.window_starts_at);
+      if (start.getUTCHours() * 60 + start.getUTCMinutes() !== d.daily_start_utc_minute || start.getUTCSeconds() || start.getUTCMilliseconds()) invalid();
+    }
+  } else if (d.plan_id !== undefined || d.window_starts_at !== undefined || ['scheduled', 'window_ended'].includes(d.state)) invalid();
   if (d.window_minutes !== undefined) {
     if (d.mode !== 'incremental' || !size(d.window_minutes) || d.window_minutes < 12 || d.window_minutes > 480 ||
         d.target_database_bytes !== undefined && (!size(d.target_database_bytes) || d.target_database_bytes > 2 ** 50)) invalid();
     if (['preview', 'consumed'].includes(d.state) ? d.window_ends_at !== undefined :
-      !time(d.window_ends_at) || Date.parse(d.window_ends_at) !== Date.parse(d.at) + d.window_minutes * 60_000) invalid();
+      !time(d.window_ends_at) || Date.parse(d.window_ends_at) !== Date.parse(d.window_starts_at ?? d.at) + d.window_minutes * 60_000) invalid();
   } else if (d.window_ends_at !== undefined || d.target_database_bytes !== undefined) invalid();
   if (d.wait !== undefined && (!d.wait || !d.window_ends_at || !['running', 'cancel_requested'].includes(d.state) ||
       !['DATABASE_MAINTENANCE_SPACE_INSUFFICIENT', 'DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET', 'DATABASE_MAINTENANCE_LOCK_TIMEOUT', 'DATABASE_MAINTENANCE_INCREMENTAL_LONG_TRANSACTION'].includes(d.wait.code))) invalid();
@@ -128,7 +140,9 @@ export function decodeDatabaseMaintenanceRun(raw: unknown, expectedID?: string):
         !size(stop.observed_bytes) || !size(stop.limit_bytes) || !stop.limit_bytes || stop.observed_bytes < stop.limit_bytes) invalid();
   }
   decodeMaintenanceSnapshot(d.before); if (d.after !== undefined) decodeMaintenanceSnapshot(d.after);
-  if (d.state === 'completed' && (d.steps.length !== d.tables.length || d.steps.some((x: any) => x.state !== 'completed'))) invalid();
+  const reached = d.target_database_bytes > 0 && d.after && d.after.database_bytes <= d.target_database_bytes;
+  if (d.state === 'completed' && !reached && (d.steps.length !== d.tables.length || d.steps.some((x: any) => x.state !== 'completed'))) invalid();
+  if (d.state === 'completed' && d.target_database_bytes > 0 && !reached) return { ...d, state: 'target_unmet' };
   return d;
 }
 export function decodeDatabaseMaintenanceStatus(raw: unknown): DatabaseMaintenanceStatus {
@@ -139,7 +153,7 @@ export function decodeDatabaseMaintenanceStatus(raw: unknown): DatabaseMaintenan
   if (d.snapshot) decodeMaintenanceSnapshot(d.snapshot);
   const runs = d.runs.map((x: unknown) => decodeDatabaseMaintenanceRun(x));
   if (new Set(runs.map((x: DatabaseMaintenanceRun) => x.id)).size !== runs.length || runs.some((x: DatabaseMaintenanceRun) => x.scope_id !== d.scope_id)) invalid();
-  if (d.active) { decodeDatabaseMaintenanceRun(d.active); if (d.active.scope_id !== d.scope_id || !['queued', 'running', 'cancel_requested', 'unconfirmed'].includes(d.active.state)) invalid(); }
+  if (d.active) { decodeDatabaseMaintenanceRun(d.active); if (d.active.scope_id !== d.scope_id || !['scheduled', 'queued', 'running', 'cancel_requested', 'unconfirmed'].includes(d.active.state)) invalid(); }
   return { ...d, runs };
 }
 export function useStorageDatabaseMaintenanceService() {
@@ -147,7 +161,7 @@ export function useStorageDatabaseMaintenanceService() {
   const config = (signal?: AbortSignal) => ({ signal, retry: 0, timeout: 15000, useGlobalLoading: false } as ApiRequestConfig);
   return {
     async status(signal?: AbortSignal) { return decodeDatabaseMaintenanceStatus(await api.get(path, config(signal))); },
-    async preview(mode: MaintenanceMode, tables: MaintenanceTableID[], signal?: AbortSignal, plan?: { window_minutes: number; target_database_bytes?: number }) {
+    async preview(mode: MaintenanceMode, tables: MaintenanceTableID[], signal?: AbortSignal, plan?: { window_minutes: number; target_database_bytes?: number; daily_start_utc_minute?: number }) {
       return decodeDatabaseMaintenanceRun(await api.post(path + '/previews', { mode, tables, ...plan }, config(signal)));
     },
     async start(request_id: string, preview_id: string, exclusive_lock_confirmed: boolean, signal?: AbortSignal) {

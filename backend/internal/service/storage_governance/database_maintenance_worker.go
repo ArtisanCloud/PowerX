@@ -119,7 +119,7 @@ func (s *Service) applyDatabaseMaintenance(ctx context.Context, item event_bus.S
 	}
 	x := json.NewDecoder(bytes.NewReader(item.Message.Payload))
 	x.DisallowUnknownFields()
-	if x.Decode(&in) != nil || x.Decode(new(any)) != io.EOF || in.ScopeID != s.opts.Control.opts.Scope.ID() || !validTargetUUID(in.RunID) || item.Message.ID != in.RunID || item.Message.TenantKey != maintenanceTenant || item.Message.SubscriberID != s.maintenanceSubscriber() || item.Message.Topic != maintenanceTopic {
+	if x.Decode(&in) != nil || x.Decode(new(any)) != io.EOF || in.ScopeID != s.opts.Control.opts.Scope.ID() || !validTargetUUID(in.RunID) || !maintenanceDeliveryMatches(item.Message, in.RunID) || item.Message.TenantKey != maintenanceTenant || item.Message.SubscriberID != s.maintenanceSubscriber() || item.Message.Topic != maintenanceTopic {
 		return controlError(400, "DATABASE_MAINTENANCE_DELIVERY_INVALID")
 	}
 	row, e := s.maintenanceLedger().Get(ctx, s.opts.DB, in.RunID)
@@ -151,11 +151,14 @@ func (s *Service) applyDatabaseMaintenance(ctx context.Context, item event_bus.S
 		}
 		return s.maintenance.queue.Ack(ctx, item)
 	}
-	if v.State != "queued" {
+	if v.State != "queued" && v.State != "scheduled" {
 		if e = s.maintenance.queue.Complete(ctx, item, func(*gorm.DB) error { return nil }); e != nil && !errors.Is(e, taskqueue.ErrTaskTerminal) {
 			return e
 		}
 		return s.maintenance.queue.Ack(ctx, item)
+	}
+	if v.WindowStartsAt != nil && s.opts.Now().Before(*v.WindowStartsAt) {
+		return controlError(409, "DATABASE_MAINTENANCE_WINDOW_NOT_OPEN")
 	}
 	if e = s.executeDatabaseMaintenance(ctx, item, v); e != nil {
 		return e
@@ -185,7 +188,7 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 	// running 在任何外部 SQL 之前持久化。队列重投只核对终态，不重复执行。
 	var e error
 	v, e = s.maintenanceDeliveryChange(ctx, item, v.ID, false, func(x *DatabaseMaintenanceRun) error {
-		if x.State != "queued" {
+		if x.State != "queued" && x.State != "scheduled" {
 			return repo.ErrRevisionConflict
 		}
 		x.State = "running"
@@ -229,6 +232,7 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 	finalState := "failed"
 	problem := ""
 	var lease *budget.Lease
+	retryWindow := false
 	finish := func(cause error) error {
 		if cause != nil && problem == "" {
 			problem = dto.CodeOf(maintenanceError(cause))
@@ -247,27 +251,44 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 		stopMeasure()
 		persist, stop := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
 		defer stop()
-		_, saveError := s.maintenanceDeliveryChange(persist, item, v.ID, true, func(x *DatabaseMaintenanceRun) error {
-			if x.State == "cancel_requested" && finalState != "unconfirmed" && finalState != "completed" {
-				finalState = "cancelled"
+		var successor *DatabaseMaintenanceRun
+		saveError := s.maintenance.queue.Complete(persist, item, func(tx *gorm.DB) error {
+			receipt, err := s.maintenanceChangeTx(persist, tx, v.ID, func(x *DatabaseMaintenanceRun) error {
+				cancelled := x.State == "cancel_requested"
+				x.State = finalState
+				x.Wait = nil
+				x.Problem = problem
+				var batchStop *repo.IncrementalBatchStop
+				if len(x.Steps) == 1 && errors.As(cause, &batchStop) {
+					x.Steps[0].recordIncrementalBatch(batchStop.Batch)
+				}
+				var walStop *repo.IncrementalWALStop
+				if problem == "DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET" && errors.As(cause, &walStop) {
+					x.WALStop = walStop
+				}
+				if measureError == nil && repo.SameMaintenanceTarget(x.Before, after, x.Tables) {
+					x.After = &after
+				}
+				x.FilesystemAvailableAfter = available
+				x.resolveWindowOutcome(retryWindow, cancelled)
+				return nil
+			})
+			if err != nil || receipt.State != "window_ended" {
+				return err
 			}
-			x.State = finalState
-			x.Wait = nil
-			x.Problem = problem
-			var batchStop *repo.IncrementalBatchStop
-			if len(x.Steps) == 1 && errors.As(cause, &batchStop) {
-				x.Steps[0].recordIncrementalBatch(batchStop.Batch)
+			next := receipt.nextDailyWindow(s.opts.Now().UTC())
+			if err = s.maintenanceLedger().Create(persist, tx, maintenanceRow(next)); err != nil {
+				return err
 			}
-			var walStop *repo.IncrementalWALStop
-			if problem == "DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET" && errors.As(cause, &walStop) {
-				x.WALStop = walStop
-			}
-			if measureError == nil && repo.SameMaintenanceTarget(x.Before, after, x.Tables) {
-				x.After = &after
-			}
-			x.FilesystemAvailableAfter = available
-			return nil
+			successor = &next
+			return s.maintenance.queue.Register(persist, tx, s.maintenanceMessage(next))
 		})
+		if saveError == nil {
+			if successor != nil {
+				s.dispatchMaintenance(persist, *successor)
+			}
+			s.PublishChange("database_maintenance_changed")
+		}
 		if lease != nil && finalState != "unconfirmed" && saveError == nil {
 			if releaseError := lease.Release(persist); releaseError != nil {
 				return releaseError
@@ -276,6 +297,7 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 		return saveError
 	}
 	if v.WindowEndsAt != nil && !time.Now().Before(*v.WindowEndsAt) {
+		retryWindow = true
 		return finish(controlError(409, "DATABASE_MAINTENANCE_WINDOW_EXPIRED"))
 	}
 	if e = s.maintenance.backend.RootActive(run, v.Actor); e != nil {
@@ -292,9 +314,23 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 	if !repo.SameMaintenanceTarget(v.Before, actual, v.Tables) {
 		return finish(repo.ErrMaintenanceTarget)
 	}
+	if v.TargetDatabaseBytes > 0 && actual.DatabaseBytes <= v.TargetDatabaseBytes {
+		finalState = "completed"
+		return finish(nil)
+	}
 	peak, e := maintenanceRequirement(v.Mode, actual, v.Tables, v.WindowEndsAt != nil)
 	if e != nil {
 		return finish(e)
+	}
+	if v.RecoveryWAL != nil {
+		ready, checkErr := s.maintenance.backend.IncrementalRecoveryReady(run, v.RecoveryWAL, v.PeakBytes)
+		if checkErr != nil {
+			return finish(checkErr)
+		}
+		if !ready {
+			retryWindow = true
+			return finish(v.RecoveryWAL)
+		}
 	}
 	if peak > v.PeakBytes {
 		return finish(controlError(409, "DATABASE_MAINTENANCE_PREVIEW_STALE"))
@@ -302,6 +338,7 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 	lease, e = s.opts.Budget.ReserveReclamation(run, maintenanceOperation(v.Mode), v.PeakBytes, reservationTTL)
 	if e != nil {
 		problem = "DATABASE_MAINTENANCE_SPACE_INSUFFICIENT"
+		retryWindow = errors.Is(e, budget.ErrInsufficient) || errors.Is(e, budget.ErrBusy)
 		return finish(e)
 	}
 	snapshot, e := s.opts.Budget.Status(run)
@@ -457,6 +494,7 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 			break
 		}
 		if !ready {
+			retryWindow = true
 			commandCause = nil
 			if pause.WAL != nil {
 				e = pause.WAL
@@ -494,6 +532,18 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 			finalState = "unconfirmed"
 			problem = "DATABASE_MAINTENANCE_RESULT_UNCONFIRMED"
 		}
+	}
+	if v.DailyStartUTCMinute != nil && ctx.Err() == nil && errors.Is(commandCause, context.DeadlineExceeded) && !s.opts.Now().Before(deadline) {
+		check, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		if lastSession != nil {
+			active, err := s.maintenance.backend.SessionActive(check, *lastSession, false)
+			if err != nil || active {
+				finalState, problem = "unconfirmed", "DATABASE_MAINTENANCE_RESULT_UNCONFIRMED"
+				return finish(e)
+			}
+		}
+		finalState, problem, retryWindow = "failed", "DATABASE_MAINTENANCE_WINDOW_EXPIRED", true
 	}
 	return finish(e)
 }

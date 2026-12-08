@@ -2,10 +2,12 @@
   <div class="space-y-4" data-testid="database-maintenance-run">
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div><p class="font-semibold">{{ t('storageGov.dbMaintenance.modes.' + run.mode) }} · {{ t('storageGov.dbMaintenance.states.' + run.state) }}</p><p class="mt-1 text-xs text-muted">{{ new Date(run.at).toLocaleString() }}</p></div>
-      <UButton v-if="['queued', 'running'].includes(run.state)" color="warning" variant="outline" :disabled="busy" data-testid="maintenance-cancel-run" @click="$emit('cancel', run)">{{ t('storageGov.dbMaintenance.cancelRun') }}</UButton>
+      <UButton v-if="['scheduled', 'queued', 'running'].includes(run.state)" color="warning" variant="outline" :disabled="busy" data-testid="maintenance-cancel-run" @click="$emit('cancel', run)">{{ t('storageGov.dbMaintenance.cancelRun') }}</UButton>
       <UButton v-if="run.state === 'unconfirmed'" color="warning" :disabled="busy" data-testid="maintenance-review-run" @click="$emit('review', run)">{{ t('storageGov.dbMaintenance.review') }}</UButton>
     </div>
     <UAlert v-if="run.state === 'unconfirmed'" color="warning" :title="t('storageGov.dbMaintenance.unknownResult')" :description="t('storageGov.dbMaintenance.unknownHint')" />
+    <p v-if="run.target_database_bytes" class="text-sm">{{ t('storageGov.dbMaintenance.targetProgress', { current: bytes((run.after ?? run.before).database_bytes), target: bytes(run.target_database_bytes) }) }}</p>
+    <p v-if="run.state === 'scheduled' && run.window_starts_at" role="status" class="text-sm">{{ t('storageGov.dbMaintenance.nextWindow', { time: new Date(run.window_starts_at).toLocaleString() }) }}</p>
     <p v-if="run.window_ends_at && ['queued', 'running'].includes(run.state)" class="text-xs text-muted">
       {{ t('storageGov.dbMaintenance.windowEndsAt', { time: new Date(run.window_ends_at).toLocaleTimeString() }) }}
     </p>
@@ -29,7 +31,7 @@
         <p v-if="step.incremental" class="mt-1 text-xs text-muted">
           {{ t('storageGov.dbMaintenance.incrementalProgress', { count: step.incremental.slices_completed, space: n(step.incremental.heap_reclaimed_bytes) }) }}
         </p>
-        <p v-if="run.state === 'completed' && step.incremental_stop_reason" class="mt-1 text-xs text-muted">
+        <p v-if="['completed', 'window_ended', 'target_unmet'].includes(run.state) && step.incremental_stop_reason" class="mt-1 text-xs text-muted">
           {{ t('storageGov.dbMaintenance.batchDetails.' + step.incremental_stop_reason) }}
         </p>
         <details v-if="step.incremental_batches?.length" class="mt-2 text-xs" data-testid="maintenance-batch-details">
@@ -49,7 +51,7 @@
       </li>
     </ol>
     <p v-else-if="['queued', 'running'].includes(run.state)" class="text-sm text-muted">{{ t('storageGov.dbMaintenance.' + (run.state === 'queued' ? 'waitingQueue' : 'preparing')) }}</p>
-    <template v-if="['completed', 'cancelled', 'failed', 'unconfirmed', 'reviewed'].includes(run.state)">
+    <template v-if="['completed', 'window_ended', 'target_unmet', 'cancelled', 'failed', 'unconfirmed', 'reviewed'].includes(run.state)">
       <div class="grid gap-3 sm:grid-cols-2">
         <div class="rounded-lg border border-default p-3"><p class="text-sm text-muted">{{ t('storageGov.dbMaintenance.tableChange') }}</p><p class="mt-1 font-semibold tabular-nums">{{ bytes(tableTotal(run.before)) }} → {{ bytes(run.after ? tableTotal(run.after) : undefined) }}</p><p v-if="run.mode === 'incremental' && run.after" class="mt-1 text-xs text-muted">{{ t('storageGov.dbMaintenance.tableNetChange', { bytes: netTableChange(run.before, run.after) }) }}</p></div>
         <div class="rounded-lg border border-default p-3"><p class="text-sm text-muted">{{ t('storageGov.dbMaintenance.databaseChange') }}</p><p class="mt-1 font-semibold tabular-nums">{{ bytes(run.before.database_bytes) }} → {{ bytes(run.after?.database_bytes) }}</p></div>

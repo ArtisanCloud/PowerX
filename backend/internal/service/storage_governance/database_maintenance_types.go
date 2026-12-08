@@ -78,6 +78,10 @@ type DatabaseMaintenanceWait struct {
 }
 
 type DatabaseMaintenanceRun struct {
+	DailyStartUTCMinute       *int                      `json:"daily_start_utc_minute,omitempty"`
+	RecoveryWAL               *repo.IncrementalWALStop  `json:"recovery_wal,omitempty"`
+	PlanID                    string                    `json:"plan_id,omitempty"`
+	WindowStartsAt            *time.Time                `json:"window_starts_at,omitempty"`
 	Wait                      *DatabaseMaintenanceWait  `json:"wait,omitempty"`
 	WindowMinutes             int                       `json:"window_minutes,omitempty"`
 	WindowEndsAt              *time.Time                `json:"window_ends_at,omitempty"`
@@ -117,6 +121,7 @@ type DatabaseMaintenanceStatus struct {
 	Runs          []DatabaseMaintenanceRun  `json:"runs"`
 }
 type DatabaseMaintenancePreview struct {
+	DailyStartUTCMinute *int     `json:"daily_start_utc_minute,omitempty"`
 	WindowMinutes       int      `json:"window_minutes,omitempty"`
 	TargetDatabaseBytes int64    `json:"target_database_bytes,omitempty"`
 	Mode                string   `json:"mode"`

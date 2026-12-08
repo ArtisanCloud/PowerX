@@ -1768,6 +1768,11 @@
       "invalidTargetSize": "Enter a whole number from 1 to 1,048,576.",
       "windowEndsAt": "Maintenance window ends at {time}",
       "roundNumber": "Round {number}",
+      "dailyWindow": "Daily start ({zone}, leave blank for one window)",
+      "dailySchedule": "Daily maintenance",
+      "dailyLockHint": "Maintain the selected table in the daily window until the database reaches the target. Workspace is released between windows. You can cancel future maintenance.",
+      "targetProgress": "Last measured {current}, target {target}",
+      "nextWindow": "Next automatic start at {time}",
       "incrementalLockHint": "Confirm once to continue within the selected window. Each round lasts at most 12 minutes and each batch covers up to 16,384 tail pages. Maintenance waits on temporary disk or WAL pressure and stops at the target or at the end of the window.",
       "incrementalProgress": "Slices completed: {count}. Verified heap reduction: {space} bytes.",
       "batchDetails": {
@@ -1837,6 +1842,9 @@
         "capability-invocation-traces": "Capability invocation audits"
       },
       "states": {
+        "scheduled": "Waiting for the maintenance window",
+        "window_ended": "Window ended, continuation scheduled",
+        "target_unmet": "Window ended, target unmet",
         "preview": "Checked",
         "consumed": "Check consumed",
         "queued": "Queued",

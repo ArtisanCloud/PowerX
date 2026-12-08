@@ -18,7 +18,7 @@ async function fixture(browser: Browser, baseURL: string, width: number) {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const address = server.address(); if (!address || typeof address === 'string') throw new Error('SSE fixture unavailable');
   const origin = `http://127.0.0.1:${address.port}`;
-  const context = await browser.newContext({ viewport: { width, height: 1000 }, colorScheme: width < 640 ? 'dark' : 'light', locale: 'zh-CN', storageState: { cookies: [], origins: [{ origin, localStorage: [{ name: 'powerx.session', value: JSON.stringify(session) }, { name: 'welcome_guide_completed', value: 'true' }, { name: 'powerx-color-mode', value: width < 640 ? 'dark' : 'light' }] }] } });
+  const context = await browser.newContext({ viewport: { width, height: 1000 }, colorScheme: width < 640 ? 'dark' : 'light', locale: 'zh-CN', timezoneId: 'Asia/Shanghai', storageState: { cookies: [], origins: [{ origin, localStorage: [{ name: 'powerx.session', value: JSON.stringify(session) }, { name: 'welcome_guide_completed', value: 'true' }, { name: 'powerx-color-mode', value: width < 640 ? 'dark' : 'light' }] }] } });
   const page = await context.newPage();
   const status = { scope_id: maintenanceScope, ready: true, worker_enabled: true, worker_running: true, snapshot: maintenanceSnapshot(), runs: [] as any[], active: undefined as any };
   const calls = { reads: 0, previews: [] as any[], starts: [] as any[], cancels: [] as any[], loseStart: false };
@@ -40,6 +40,12 @@ async function fixture(browser: Browser, baseURL: string, width: number) {
         run.window_minutes = preview.window_minutes;
         run.window_ends_at = new Date(Date.parse(run.at) + preview.window_minutes * 60_000).toISOString();
         run.target_database_bytes = preview.target_database_bytes;
+        if (preview.daily_start_utc_minute !== undefined) {
+          const start = new Date(run.at);
+          start.setUTCHours(Math.floor(preview.daily_start_utc_minute / 60), preview.daily_start_utc_minute % 60, 0, 0);
+          if (start.getTime() <= Date.parse(run.at)) start.setUTCDate(start.getUTCDate() + 1);
+          Object.assign(run, { state: 'scheduled', daily_start_utc_minute: preview.daily_start_utc_minute, plan_id: run.id, window_starts_at: start.toISOString(), window_ends_at: new Date(start.getTime() + preview.window_minutes * 60_000).toISOString() });
+        }
       }
       status.runs = [run]; status.active = run; data = run;
     } else if (path?.endsWith('/cancellations')) {
@@ -127,7 +133,7 @@ for (const width of [1440, 390, 320]) test(`native maintenance confirmation, pus
     }
     await expect(page.getByTestId('maintenance-mode')).toContainText(label);
     await page.getByTestId('maintenance-preview').click();
-    const plan = incremental ? { window_minutes: 240, target_database_bytes: 30 * 2 ** 30 } : {};
+    const plan = incremental ? { window_minutes: 240, target_database_bytes: 30 * 2 ** 30, daily_start_utc_minute: 18 * 60 } : {};
     await expect.poll(() => f.calls.previews).toEqual([{ mode, tables: [table], ...plan }]);
     if (incremental) await expect(page.getByTestId('maintenance-preview-detail')).toContainText('30 GiB');
     await expect(page.getByTestId('maintenance-start')).toBeDisabled();
@@ -136,13 +142,13 @@ for (const width of [1440, 390, 320]) test(`native maintenance confirmation, pus
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     await page.screenshot({ path: info.outputPath(`maintenance-confirm-${width}.png`), fullPage: true });
     await page.getByTestId('maintenance-start').click();
-    await expect(page.getByTestId('database-maintenance-run')).toContainText('等待执行');
+    await expect(page.getByTestId('database-maintenance-run')).toContainText(incremental ? '下次自动开始于' : '等待执行');
     expect(f.calls.starts).toHaveLength(1); expect(f.calls.starts[0].exclusive_lock_confirmed).toBe(true);
     await expect.poll(() => f.streams.size).toBe(1);
     if (width === 1440) {
       const beforeReconnect = f.calls.reads; f.disconnect();
       await expect.poll(() => f.calls.reads).toBe(beforeReconnect + 1);
-      await expect(page.getByTestId('database-maintenance-run')).toContainText('等待执行');
+      await expect(page.getByTestId('database-maintenance-run')).toContainText(incremental ? '下次自动开始于' : '等待执行');
     }
     const reads = f.calls.reads; await page.waitForTimeout(1600); expect(f.calls.reads).toBe(reads);
     if (incremental) {
@@ -170,7 +176,7 @@ for (const width of [1440, 390, 320]) test(`native maintenance confirmation, pus
     const partial = width === 390;
     const done = { ...maintenanceRun('completed', f.calls.starts[0].request_id), mode, tables: [table], version: 8, preview_id: f.calls.starts[0].preview_id };
     if (incremental) {
-      Object.assign(done, plan, { window_ends_at: new Date(Date.parse(done.at) + 240 * 60_000).toISOString() });
+      Object.assign(done, plan, { plan_id: done.id, window_starts_at: f.status.active!.window_starts_at, window_ends_at: f.status.active!.window_ends_at });
     }
     done.steps = done.steps.filter(row => done.tables.includes(row.table_id)).map(step => {
       const batches: NonNullable<typeof step.incremental_batches> = [{ round: 1, elapsed_ms: 8250, vacuum_attempts: 2, truncate_lock_waits: 1, heap_reclaimed_bytes: 8388608, table_change_bytes: -8388608 }];
