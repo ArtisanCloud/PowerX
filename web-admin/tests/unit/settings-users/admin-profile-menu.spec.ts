@@ -20,3 +20,11 @@ describe('customer navigation', () => {
     expect(projectAdminMenu(groups, [{ ...users, visible: false, children: [tracks] }])).toEqual([])
   })
 })
+
+it('prefers the new plugin route and uses only a visible fallback returned for this account', () => {
+  const groups = [{ title: 'Supply', items: [{ id: 'samples', fallbackId: tracks.id }] }]
+  const samples = { ...tracks, id: 'samples', path: '/supply-chain/samples' }
+  expect(projectAdminMenu(groups, [tracks, samples])[0].children[0].path).toBe(samples.path)
+  expect(projectAdminMenu(groups, [tracks])[0].children[0].path).toBe(tracks.path)
+  expect(projectAdminMenu(groups, [{ ...tracks, visible: false }])).toEqual([])
+})

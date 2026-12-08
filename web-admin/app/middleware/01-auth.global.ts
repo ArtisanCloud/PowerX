@@ -37,12 +37,12 @@ export default defineNuxtRouteMiddleware(async (to) => {
     !setup.configured &&
     !setup.requires_login,
   );
-  const { ops, active, profile } = useAdminInterface();
+  const { ops, pinned, active, profile } = useAdminInterface();
   if (profile && !ops && !setup) throw createError({ statusCode: 503, statusMessage: "Admin interface status unavailable" });
   if (ops && !setup?.configured && !withLocale("/users/login").test(to.path)) {
     throw createError({ statusCode: 503, statusMessage: "Complete Setup on the customer entry" });
   }
-  if (!ops && setup?.configured && setup.admin_interface && setup.admin_interface !== "standard" && setup.admin_interface !== profile?.id) {
+  if (!ops && !pinned && setup?.configured && setup.admin_interface && setup.admin_interface !== "standard" && setup.admin_interface !== profile?.id) {
     throw createError({ statusCode: 503, statusMessage: "Selected admin profile is missing from this build" });
   }
   if (to.path === "/") {

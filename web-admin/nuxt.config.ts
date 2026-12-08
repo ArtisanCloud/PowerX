@@ -104,6 +104,7 @@ export default defineNuxtConfig({
     upstream: upstreamOrigin,
     public: {
       adminProfile: overlay?.profile ?? null,
+      adminEntryPinned: process.env.POWERX_ADMIN_ENTRY_PINNED === "true",
       adminEntry: process.env.POWERX_ADMIN_BUILD === "ops" ? "ops" : "customer",
       upstreamOrigin, // 公开：用于拼接 presign 返回的相对 URL（如 /media/:uuid/resource）
       wsOrigin: WS_ORIGIN,

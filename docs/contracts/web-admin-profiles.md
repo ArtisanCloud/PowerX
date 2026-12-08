@@ -68,3 +68,10 @@ HOST=127.0.0.1 PORT=3101 POWERX_BACKEND=http://127.0.0.1:8080 node .output-ops/s
 Complete Setup through the customer entry. The default interface is stored in the instance installation config. Existing installations default to standard. On an installed instance, Root can change the default on the ops entry under System settings → basic settings. This persists an instance-wide override in system settings. Ops always serves standard views and checks the Root-only system endpoint before entering the authenticated UI. Plugin installation uses the existing Root-only API. Serve the original standard build for ops, and leave its entry role set to ops.
 
 For an upgrade, pin the new Core and overlay revisions, rebuild both entries, review changes to overridden files, and exercise each advertised customer menu, plugin iframe, and Root maintenance entry before publishing. Retain the paired UI bundles with their backend and customer revision. The existing official image-upgrade manifest does not independently describe customer overlay builds.
+
+For a dedicated customer hostname on an already configured instance, set
+`NUXT_PUBLIC_ADMIN_ENTRY_PINNED=true` on that customer frontend to always use
+its bundled profile. The default follows the instance setting. The Ops frontend
+always serves the standard view and verifies Root access with the backend.
+A menu rule may declare a `fallbackId` for an older installed plugin. Both IDs
+are resolved against the visible menu returned for the signed-in account.

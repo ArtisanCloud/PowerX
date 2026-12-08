@@ -15,7 +15,7 @@ export function projectAdminMenu(groups: AdminMenuGroup[], roots: MenuItem[]): M
     const id = 'profile-group-' + index
     const children = group.items.flatMap((entry, order) => {
       const rule = typeof entry === 'string' ? { id: entry } : entry
-      const item = byID.get(rule.id)
+      const item = byID.get(rule.id) ?? (rule.fallbackId ? byID.get(rule.fallbackId) : undefined)
       if (!item) return []
       return [{
         ...item, order, parentId: id, children: [],

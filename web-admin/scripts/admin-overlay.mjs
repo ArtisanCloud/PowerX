@@ -34,7 +34,7 @@ export function readAdminOverlay(directory) {
     for (const item of group.items) {
       const key = typeof item === 'string' ? item : item?.id
       if (typeof key !== 'string' || !key.trim() || menuIds.has(key)) throw new Error('Invalid or duplicate menu ID: ' + key)
-      if (typeof item === 'object' && Object.keys(item).some(field => !['id', 'title', 'icon'].includes(field) || typeof item[field] !== 'string')) {
+      if (typeof item === 'object' && Object.keys(item).some(field => !['id', 'title', 'icon', 'fallbackId'].includes(field) || typeof item[field] !== 'string')) {
         throw new Error('Unsupported menu presentation field on ' + key)
       }
       menuIds.add(key)
