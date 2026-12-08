@@ -73,3 +73,28 @@ func TestHostRedisNamespacePreservesManualBusinessCache(t *testing.T) {
 	require.Equal(t, runtimeBefore["cache"], doc["runtime"].(map[string]any)["cache"])
 	require.NotEmpty(t, env["POWERX_REDIS_KEY_PREFIX"])
 }
+
+func TestManagedDatabaseEnvironmentOverridesReplacementSeed(t *testing.T) {
+	m, root := newCredentialInstallManager(t)
+	m.opts.CoreConfig.EnvironmentID = "instance-a"
+	m.databaseSectionBuilder = func(string) (*databaseSection, error) {
+		return &databaseSection{
+			Managed: true, Driver: "postgres", Schema: "plugin_schema", User: "new_role",
+			Password: "new_password", DSN: "postgres://new_role:new_password@postgres/test",
+		}, nil
+	}
+	seed := &plugin_mgr.HostConfig{Values: map[string]string{
+		"POWERX_DB_DSN": "stale-dsn", "POWERX_DB_PASSWORD": "stale-password",
+		"POWERX_DB_USERNAME": "stale-role", "POWERX_DB_SCHEMA": "stale-schema",
+		"POWERX_PLUGIN_DB_SCHEMA": "stale-schema", "PLUGIN_CUSTOM_SETTING": "preserve",
+	}}
+	host, err := m.generateHostConfig(plugin_mgr.Manifest{ID: "com.powerx.plugins.test"}, root, seed)
+	require.NoError(t, err)
+	require.Equal(t, "postgres://new_role:new_password@postgres/test", host.Values["POWERX_DB_DSN"])
+	require.Equal(t, "new_password", host.Values["POWERX_DB_PASSWORD"])
+	require.Equal(t, "new_role", host.Values["POWERX_DB_USERNAME"])
+	require.Equal(t, "plugin_schema", host.Values["POWERX_DB_SCHEMA"])
+	require.Equal(t, "plugin_schema", host.Values["POWERX_PLUGIN_DB_SCHEMA"])
+	require.Equal(t, "preserve", host.Values["PLUGIN_CUSTOM_SETTING"])
+	require.Equal(t, "stale-dsn", seed.Values["POWERX_DB_DSN"])
+}
