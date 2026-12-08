@@ -165,7 +165,15 @@ func (m *managerImpl) generateHostConfigWithCredential(man plugin_mgr.Manifest, 
 	m.applyHostCORSContract(selected, structured)
 
 	if seed != nil {
-		selected = mergeStringMapOverride(selected, seed.Values)
+		seedValues := cloneStringMap(seed.Values)
+		if dbSection != nil && dbSection.Managed {
+			// The managed role has just been provisioned. A replacement seed
+			// contains the previous installation's connection credentials.
+			for _, key := range []string{"POWERX_DB_DSN", "POWERX_DB_PASSWORD", "POWERX_DB_USERNAME", "POWERX_DB_SCHEMA", "POWERX_PLUGIN_DB_SCHEMA"} {
+				delete(seedValues, key)
+			}
+		}
+		selected = mergeStringMapOverride(selected, seedValues)
 		structured = mergeHostSpecMissing(structured, seed.Spec)
 	}
 	if err := m.applyDelegatedHostContract(selected, structured, man.ID, runtimeCred); err != nil {

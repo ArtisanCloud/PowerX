@@ -277,9 +277,12 @@ type TenantConfig struct {
 }
 
 type InstallConfig struct {
-	Status         string `yaml:"status"`
-	LockMode       string `yaml:"lock_mode"`
-	AllowWithoutDB bool   `yaml:"allow_without_db"`
+	AdminInterface          string `yaml:"admin_interface,omitempty"`
+	AdminInterfaceDirectory string `yaml:"admin_interface_directory,omitempty"`
+	AdminInterfaceDigest    string `yaml:"admin_interface_digest,omitempty"`
+	Status                  string `yaml:"status"`
+	LockMode                string `yaml:"lock_mode"`
+	AllowWithoutDB          bool   `yaml:"allow_without_db"`
 }
 
 func (c InstallConfig) EffectiveStatus() string {

@@ -17,6 +17,7 @@ func RegisterAPIRoutes(publicGroup *gin.RouterGroup, protectedGroup *gin.RouterG
 	publicGroup.PUT("/admin/setup/config", hSetup.SaveConfig)
 	publicGroup.POST("/admin/setup/provision", hSetup.Provision)
 	publicGroup.POST("/admin/setup/complete", hSetup.Complete)
+	publicGroup.POST("/admin/setup/admin-directory", hSetup.InspectAdminDirectory)
 	publicGroup.POST("/admin/setup/test/database", hSetup.TestDatabaseConnection)
 	publicGroup.POST("/admin/setup/test/cache", hSetup.TestCacheConnection)
 	publicGroup.POST("/admin/setup/llm/test-connection", hSetup.TestLLMConnection)
@@ -34,6 +35,9 @@ func RegisterAPIRoutes(publicGroup *gin.RouterGroup, protectedGroup *gin.RouterG
 			RequireUUID: cfg.Tenants.RequireUUID,
 		}),
 	))
+
+	gSys.GET("/admin-interface", hSetup.GetAdminInterface)
+	gSys.PUT("/admin-interface", hSetup.SetAdminInterface)
 
 	hSTS := NewSTSHandler(cfg)
 	gSys.POST("/sts/:pluginId", hSTS.Mint)

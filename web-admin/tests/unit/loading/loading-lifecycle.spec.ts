@@ -5,6 +5,7 @@ const state = vi.hoisted(() => ({
   pending: { value: 0 }, auto: { value: false }, nav: { value: false },
   progress: vi.fn(), message: vi.fn(),
 }));
+vi.mock("~/composables/useAdminInterface", () => ({ useAdminInterface: () => ({ profile: null, active: { value: false } }) }));
 vi.mock("~/composables/useGlobalLoading", () => ({
   useGL_ReqPending: () => state.pending,
   useGL_AutoVisible: () => state.auto,

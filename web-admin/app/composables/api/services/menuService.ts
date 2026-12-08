@@ -1,3 +1,5 @@
+import { projectAdminMenu } from "~/utils/admin-profile-menu";
+import { useAdminInterface } from "~/composables/useAdminInterface";
 import { readAuthSession } from "~/utils/auth-session";
 import { useApiClient } from "../index";
 import type { ApiResponse } from "../types/types";
@@ -349,6 +351,7 @@ export const useMenuService = () => {
     i18n?.global?.mergeLocaleMessage?.bind(i18n.global) ??
     i18n?.mergeLocaleMessage?.bind(i18n);
   const baseUrl = "/admin/menus";
+  const { profile, active } = useAdminInterface();
 
   return {
     /** 获取用户菜单（根据权限过滤）——只返回顶层扁平 MenuItem[]，顺序符合后端规则 */
@@ -356,7 +359,8 @@ export const useMenuService = () => {
       const currentLocale = String(locale.value ?? "").trim();
       const resolvedLocale =
         (localeParamMap[currentLocale] ?? currentLocale) || "zh-CN";
-      const cacheKey = resolveMenuCacheKey(resolvedLocale);
+      const selected = active.value ? profile : null;
+      const cacheKey = resolveMenuCacheKey(resolvedLocale) + ":" + (selected?.id ?? "standard");
       const cache = useState<UserMenusCacheEntry | null>(
         "px-user-menus-cache",
         () => null
@@ -394,12 +398,13 @@ export const useMenuService = () => {
         deepFreezeDev(flatMenus);
         deepFreezeDev(categories);
 
+        const projected = selected ? projectAdminMenu(selected.groups, categories.length ? categories.flatMap(group => group.children) : flatMenus) : null;
         const normalized: UserMenusResult = {
           code: serverResp.code ?? 200,
           message: serverResp.message ?? "success",
-          data: flatMenus,
+          data: projected ? projected.flatMap(group => group.children) : flatMenus,
           timestamp: serverResp.timestamp,
-          categories,
+          categories: projected ?? categories,
         };
         cache.value = {
           key: cacheKey,

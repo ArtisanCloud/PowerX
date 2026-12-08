@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AdminInterfaceSetting from "~/components/settings/AdminInterfaceSetting.vue";
+const { ops: operationsEntry } = useAdminInterface();
 import type { FormSubmitEvent } from "#ui/types";
 import RegistrationPolicyPanel from "~/components/settings/RegistrationPolicyPanel.vue";
 
@@ -316,6 +318,7 @@ const testConnection = async (type: string) => {
             </div>
           </template>
 
+          <AdminInterfaceSetting v-if="operationsEntry" />
           <UForm :state="basicForm" class="space-y-6">
             <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
               <UFormField label="站点名称" name="siteName">

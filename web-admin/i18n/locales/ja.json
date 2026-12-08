@@ -1,4 +1,28 @@
 {
+  "adminInterface": {
+    "saved": "既定の管理画面を更新しました",
+    "label": "既定の管理画面",
+    "current": "現在の画面：{name}",
+    "directory": "カスタム管理画面のプロジェクトディレクトリ",
+    "placeholder": "例：example-powerx-admin",
+    "hint": "絶対パスまたはサーバーのワークスペースからの相対パスを入力します。空欄の場合は PowerX を使用します。",
+    "detect": "ディレクトリを確認",
+    "use": "{name} を使用",
+    "standard": "標準の PowerX を使用",
+    "enlarge": "プレビューを拡大",
+    "image": "{name} の画面プレビュー",
+    "menus": "メニュー {count} 件",
+    "unbuilt": "プロジェクトを確認しました。このバージョンをビルドし、インスタンスにデプロイすると使用できます。",
+    "close": "閉じる",
+    "errors": {
+      "directory": "ディレクトリを利用できません。ワークスペースとパスを確認してください。",
+      "workspace": "このインスタンスにはサーバーワークスペースが設定されていません。",
+      "manifest": "有効な powerx-admin.json が見つかりません。ファイルと形式を確認してください。",
+      "preview": "プレビューに 2 MB 以下の PNG または JPEG を指定してください。",
+      "installed": "セットアップは完了しています。",
+      "failed": "確認できませんでした。もう一度お試しください。"
+    }
+  },
   "clientApps": {
     "title": "クライアントアプリ",
     "description": "このテナントのアプリ、認証情報、プラグイン権限を登録します。",
@@ -1657,6 +1681,7 @@
       }
     },
     "errors": {
+      "adminDirectoryChanged": "ディレクトリまたはデプロイされたバージョンが変更されました。もう一度確認して選択してください。",
       "adminUsernameRequired": "管理者ユーザー名を入力してください",
       "adminEmailInvalid": "有効な管理者メールアドレスを入力してください",
       "adminPasswordRequired": "管理者パスワードを入力してください",

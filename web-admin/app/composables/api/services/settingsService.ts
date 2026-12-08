@@ -197,6 +197,9 @@ export interface SetupInstanceConnections {
 }
 
 export interface SetupConfig {
+  admin_interface?: string;
+  admin_interface_directory?: string;
+  admin_interface_digest?: string;
   deployment: {
     env: "dev" | "test" | "staging" | "prod";
   };

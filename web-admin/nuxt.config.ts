@@ -1,8 +1,11 @@
+import { readAdminOverlay, adminOverlayPlugin } from "./scripts/admin-overlay.mjs";
 import tailwindcss from "@tailwindcss/vite";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { generate as generateBuildFingerprint } from "./scripts/build-fingerprint.mjs";
 import { createGeneratedWatchIgnore, generatedSourceIgnores } from "./scripts/dev-watch-ignore.mjs";
+
+const overlay = readAdminOverlay(process.env.POWERX_ADMIN_OVERLAY_DIR);
 
 const ignoreGeneratedOutput = createGeneratedWatchIgnore(
   fileURLToPath(new URL(".", import.meta.url)),
@@ -100,6 +103,9 @@ export default defineNuxtConfig({
     // 仅服务端可见
     upstream: upstreamOrigin,
     public: {
+      adminProfile: overlay?.profile ?? null,
+      adminEntryPinned: process.env.POWERX_ADMIN_ENTRY_PINNED === "true",
+      adminEntry: process.env.POWERX_ADMIN_BUILD === "ops" ? "ops" : "customer",
       upstreamOrigin, // 公开：用于拼接 presign 返回的相对 URL（如 /media/:uuid/resource）
       wsOrigin: WS_ORIGIN,
       wsPath: WS_PATH,
@@ -217,7 +223,8 @@ export default defineNuxtConfig({
   },
 
   vite: {
-    plugins: [tailwindcss()], // ✅ 官方 v4 推荐做法
+    plugins: [...(overlay ? [adminOverlayPlugin(overlay)] : []), tailwindcss()],
+    resolve: { dedupe: ["vue", "vue-router"] }, // ✅ 官方 v4 推荐做法
     // dev 下浏览器请求会先打到 Vite dev server；加一层代理，避免 nitro.devProxy 在某些模式/版本下未生效导致 404。
     server: {
       watch: { ignored: ignoreGeneratedOutput },

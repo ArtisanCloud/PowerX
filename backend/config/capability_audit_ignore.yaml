@@ -1,4 +1,8 @@
 routes:
+  - method: POST
+    path: /api/v1/admin/setup/admin-directory
+    category: admin_configuration
+    reason: First-install wizard reads a local UI manifest and preview inside the configured workspace. The handler closes after installation and provides no delegated capability.
   - method: GET
     path: /api/v1/admin/monitor/host
     category: root_runtime_control

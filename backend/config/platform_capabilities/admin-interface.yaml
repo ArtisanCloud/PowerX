@@ -1,0 +1,35 @@
+version: 1
+capabilities:
+  - capability_id: com.corex.system.admin_interface.manage
+    module: system
+    title: Manage the default admin interface
+    description: Read and select the instance's default Web Admin interface through the Root maintenance surface.
+    title_i18n: {en: Manage the default admin interface, zh-CN: 管理默认后台界面}
+    description_i18n: {en: Select the default Web Admin interface for this instance., zh-CN: 通过 Root 维护入口查看并选择当前实例的默认后台界面。}
+    permission_code: corex.system.admin_interface:manage
+    agent_usable: false
+    risk_level: high
+    categories: [system, admin]
+    intents: [system.admin_interface.manage]
+    tool_scopes: [system.admin_interface.manage]
+    policy: {prefer: rest}
+    docs: [docs/contracts/web-admin-profiles.md]
+    protocols:
+      - channel: rest
+        endpoint: /api/v1/admin/system/admin-interface
+        method: GET
+        schema_ref: backend/internal/transport/http/admin/system/admin_interface.go#GetAdminInterface
+        auth_type: user_jwt
+        actor_context: admin_user
+        resource_scope: platform
+        sts_direct: false
+        tool_scope: system.admin_interface.manage
+      - channel: rest
+        endpoint: /api/v1/admin/system/admin-interface
+        method: PUT
+        schema_ref: backend/internal/transport/http/admin/system/admin_interface.go#SetAdminInterface
+        auth_type: user_jwt
+        actor_context: admin_user
+        resource_scope: platform
+        sts_direct: false
+        tool_scope: system.admin_interface.manage

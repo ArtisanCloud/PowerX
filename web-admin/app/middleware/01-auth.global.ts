@@ -1,3 +1,4 @@
+import { useApiClient } from "~/composables/api";
 import { readAuthSession, captureAuthSession, isAuthSessionCurrent, AuthSessionChangedError } from "~/utils/auth-session";
 
 // middleware/app.global.ts
@@ -36,6 +37,14 @@ export default defineNuxtRouteMiddleware(async (to) => {
     !setup.configured &&
     !setup.requires_login,
   );
+  const { ops, pinned, active, profile } = useAdminInterface();
+  if (profile && !ops && !setup) throw createError({ statusCode: 503, statusMessage: "Admin interface status unavailable" });
+  if (ops && !setup?.configured && !withLocale("/users/login").test(to.path)) {
+    throw createError({ statusCode: 503, statusMessage: "Complete Setup on the customer entry" });
+  }
+  if (!ops && !pinned && setup?.configured && setup.admin_interface && setup.admin_interface !== "standard" && setup.admin_interface !== profile?.id) {
+    throw createError({ statusCode: 503, statusMessage: "Selected admin profile is missing from this build" });
+  }
   if (to.path === "/") {
     if (shouldStayInSetup) {
       return navigateTo("/setup");
@@ -65,7 +74,7 @@ export default defineNuxtRouteMiddleware(async (to) => {
   const publicHit = PUBLIC_RULES.some((re) => re.test(to.path));
   console.info("🚦 publicHit:", publicHit);
 
-  if (skipAuth) return;
+  if (skipAuth && !ops && !profile) return;
   const clearAuthStorage = () => auth.clearAuth();
 
   const redirectToLogin = () => {
@@ -80,7 +89,9 @@ export default defineNuxtRouteMiddleware(async (to) => {
   const session = readAuthSession();
   let token = auth.getToken();
   let needRefresh = !token;
-  if (publicHit) return;
+  const profileHome = active.value && withLocale("/home").test(to.path);
+  if (ops && withLocale("/users/login").test(to.path)) return;
+  if (!ops && publicHit && !profileHome) return;
   if (needRefresh && session?.status === "active") {
     const stamp = captureAuthSession();
     try {
@@ -99,6 +110,20 @@ export default defineNuxtRouteMiddleware(async (to) => {
     return redirectToLogin();
   }
 
+  if (ops) {
+    try {
+      await useApiClient().get("/admin/system/admin-interface", { useGlobalLoading: false });
+    } catch (error) {
+      throw createError({ statusCode: Number((error as any)?.statusCode || (error as any)?.status || 403), statusMessage: "PowerX operations access required" });
+    }
+  }
+  if (profileHome) {
+    const target = await useDefaultMenuRoute().resolveDefaultRoute().catch(() => null);
+    if (!target) throw createError({ statusCode: 403, statusMessage: "No assigned customer menu" });
+    if (target !== to.path) return navigateTo(target, { replace: true });
+    return;
+  }
+  if (publicHit) return;
   const authenticatedNonMenuHit = AUTHENTICATED_NON_MENU_RULES.some((re) =>
     re.test(to.path)
   );
@@ -118,6 +143,7 @@ export default defineNuxtRouteMiddleware(async (to) => {
       }
     } catch {
       if (!isAuthSessionCurrent(stamp)) return;
+      if (active.value) throw createError({ statusCode: 403, statusMessage: "Customer menu unavailable" });
       return navigateTo("/home", { replace: true });
     }
   }

@@ -1,4 +1,28 @@
 {
+  "adminInterface": {
+    "saved": "Default interface updated",
+    "label": "Default admin interface",
+    "current": "Currently using {name}",
+    "directory": "Customer admin project directory",
+    "placeholder": "e.g. example-powerx-admin",
+    "hint": "Enter an absolute server path or a path relative to the workspace. Leave it empty to use PowerX.",
+    "detect": "Identify directory",
+    "use": "Use {name}",
+    "standard": "Use standard PowerX",
+    "enlarge": "Enlarge preview",
+    "image": "{name} interface preview",
+    "menus": "{count} menu items",
+    "unbuilt": "Project recognized. Build and deploy this version to the instance before enabling it.",
+    "close": "Close",
+    "errors": {
+      "directory": "Directory unavailable. Check the server workspace and path.",
+      "workspace": "No server workspace is available on this instance.",
+      "manifest": "A valid powerx-admin.json was not found. Check the file and manifest format.",
+      "preview": "Check the preview in the manifest. Use a PNG or JPEG up to 2 MB.",
+      "installed": "Setup has already completed on this instance.",
+      "failed": "Could not identify the project. Try again."
+    }
+  },
   "clientApps": {
     "title": "Client applications",
     "description": "Register this tenant’s client applications, provider credentials and plugin grants.",
@@ -1944,6 +1968,7 @@
       }
     },
     "errors": {
+      "adminDirectoryChanged": "The directory or deployed version changed. Identify and select the interface again.",
       "adminUsernameRequired": "Enter an administrator username",
       "adminEmailInvalid": "Enter a valid administrator email",
       "adminPasswordRequired": "Enter an administrator password",
