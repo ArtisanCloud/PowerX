@@ -141,7 +141,7 @@ func inspectAdminDirectory(input string, withImage bool) (*setupDirectoryPreview
 					return nil, errors.New("manifest")
 				}
 				for k := range fields {
-					if k != "id" && k != "title" && k != "icon" {
+					if k != "id" && k != "title" && k != "icon" && k != "fallbackId" {
 						return nil, errors.New("manifest")
 					}
 				}
