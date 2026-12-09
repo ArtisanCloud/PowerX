@@ -21,7 +21,6 @@ import (
 	"github.com/ArtisanCloud/PowerX/internal/service/event_fabric/autoseed"
 	"github.com/ArtisanCloud/PowerX/internal/service/event_fabric/manifest"
 	"github.com/ArtisanCloud/PowerX/internal/service/event_fabric/pluginbinding"
-	pluginservice "github.com/ArtisanCloud/PowerX/internal/service/plugin"
 	settingservice "github.com/ArtisanCloud/PowerX/internal/service/setting"
 	skillservice "github.com/ArtisanCloud/PowerX/internal/service/skills"
 	"github.com/ArtisanCloud/PowerX/pkg/auth/middleware"
@@ -80,8 +79,9 @@ func BootstrapPlugin(ctx context.Context, deps *shared.Deps, cfg *config.Config,
 	if deps.PluginRequestIdentity != nil {
 		dr.BindRequestIdentityIssuer(deps.PluginRequestIdentity)
 	}
-	tenantPluginSvc := pluginservice.NewTenantPluginInstanceService(deps.DB)
+	tenantPluginSvc := deps.TenantPluginService()
 	dr.BindTenantPluginGuard(tenantPluginSvc.RequireEnabled)
+	dr.BindPluginPurchasePolicy(deps.PluginPurchaseRequired)
 	dr.BindPluginUsageGuard(tenantPluginSvc.EnsurePluginAcceptsNewUsage)
 	sup := supervisor.New()
 	if cfg.Recovery.ReadOnly() {
@@ -144,6 +144,7 @@ func BootstrapPlugin(ctx context.Context, deps *shared.Deps, cfg *config.Config,
 		TenantInstanceCount: func(ctx context.Context, pluginID string) (int64, error) {
 			return tenantPluginSvc.CountActiveByPlugin(ctx, pluginID)
 		},
+		TenantAccess: tenantPluginSvc.RequireEnabled,
 		RuntimeCredential: func(ctx context.Context, pluginID string) (*pmimpl.PluginRuntimeCredential, error) {
 			return ensurePluginRuntimeCredential(ctx, deps, cfg, pluginID)
 		},

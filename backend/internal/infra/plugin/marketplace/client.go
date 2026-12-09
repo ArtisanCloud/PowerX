@@ -15,11 +15,22 @@ import (
 )
 
 type Plugin struct {
-	ID         string   `json:"id"`
-	Name       string   `json:"name"`
-	Summary    string   `json:"summary"`
-	Categories []string `json:"categories"`
-	OwnerDevID string   `json:"owner_dev_id"`
+	ID               string   `json:"id"`
+	Name             string   `json:"name"`
+	Summary          string   `json:"summary"`
+	Categories       []string `json:"categories"`
+	OwnerDevID       string   `json:"owner_dev_id"`
+	PurchaseRequired bool     `json:"purchase_required"`
+}
+
+type Entitlement struct {
+	Status string            `json:"status"`
+	Offer  *EntitlementOffer `json:"offer,omitempty"`
+}
+
+type EntitlementOffer struct {
+	AmountMinor int64  `json:"amount_minor"`
+	Currency    string `json:"currency"`
 }
 
 type Target struct {
@@ -127,6 +138,19 @@ func (c *Client) Versions(ctx context.Context, id, os, arch string, page, size i
 	}
 	return out, err
 }
+
+// Entitlement uses the registered installation credentials kept on this host.
+func (c *Client) Entitlement(ctx context.Context, id, tenantUUID string) (Entitlement, error) {
+	c.mu.RLock()
+	registered := c.token != "" && c.fingerprint != ""
+	c.mu.RUnlock()
+	if !registered {
+		return Entitlement{}, &Error{http.StatusServiceUnavailable, "installation_auth_required", "授权查询需要已登记的 Marketplace 宿主"}
+	}
+	var out Entitlement
+	err := c.request(ctx, http.MethodGet, "/host/commerce/entitlements/"+url.PathEscape(id), url.Values{"tenant_id": {tenantUUID}}, nil, &out)
+	return out, err
+}
 func (c *Client) Download(ctx context.Context, id, version, os, arch, tenant string) (Download, error) {
 	return c.DownloadWithKey(ctx, id, version, os, arch, tenant, "")
 }
@@ -208,16 +232,20 @@ func (c *Client) requestWithHeaders(ctx context.Context, method, suffix string, 
 		if resp.StatusCode == 404 {
 			failure = &Error{404, "MARKETPLACE_NOT_FOUND", "Marketplace 中不存在对应资源"}
 		}
-		// 只保留兼容协商需要的受控错误码，不保存市场错误正文或消息。
+		// 只保留合同约定的错误码，不把市场的原始错误正文送给浏览器。
 		var safeCode string
-		if resp.StatusCode == http.StatusBadRequest {
+		if resp.StatusCode == http.StatusBadRequest || suffix == "/downloads" {
 			var body struct {
 				Error string `json:"error"`
 			}
 			if json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&body) == nil {
-				switch body.Error {
-				case "invalid_input", "instance_extension_unsupported":
+				switch {
+				case resp.StatusCode == http.StatusBadRequest && (body.Error == "invalid_input" || body.Error == "instance_extension_unsupported"):
 					safeCode = body.Error
+				case suffix == "/downloads":
+					if commerce := downloadCommerceError(resp.StatusCode, body.Error); commerce != nil {
+						safeCode, failure = commerce.Code, commerce
+					}
 				}
 			}
 		}
@@ -235,4 +263,21 @@ func (c *Client) requestWithHeaders(ctx context.Context, method, suffix string, 
 		return &Error{502, "MARKETPLACE_INVALID_RESPONSE", "Marketplace 返回了无效响应"}
 	}
 	return nil
+}
+
+func downloadCommerceError(status int, code string) *Error {
+	switch {
+	case status == http.StatusPaymentRequired && code == "plugin_purchase_required":
+		return &Error{status, code, "当前租户须先购买此插件"}
+	case status == http.StatusForbidden && code == "plugin_entitlement_inactive":
+		return &Error{status, code, "当前租户的插件授权已失效"}
+	case status == http.StatusServiceUnavailable && code == "plugin_purchase_unavailable":
+		return &Error{status, code, "当前环境暂无法提供付费插件下载"}
+	case status == http.StatusBadRequest && code == "purchase_tenant_required":
+		return &Error{status, code, "下载付费插件需要有效的当前租户 UUID"}
+	case status == http.StatusUnauthorized && code == "installation_auth_required":
+		return &Error{status, code, "下载付费插件需要已登记的 Marketplace 宿主"}
+	default:
+		return nil
+	}
 }

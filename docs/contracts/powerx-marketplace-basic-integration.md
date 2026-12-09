@@ -143,9 +143,18 @@ sequenceDiagram
 | --- | --- |
 | `GET /admin/plugins/marketplace/catalog?page=1&size=12&installation=all` | 远端目录和连接状态；未配置时明确返回 `configured=false`，不冒充本地市场 |
 | `GET /admin/plugins/marketplace/catalog/{plugin_id}/versions?page=1&size=20` | 当前平台的已发布版本 |
+| `GET /admin/plugins/marketplace/entitlements/{plugin_id}` | Root 或当前租户管理员可查询该租户的授权。使用已登记宿主的凭证和指纹向 Marketplace 查询，返回状态及可用报价 |
 | `POST /admin/plugins/marketplace/install` | 接收 `plugin_id`、明确版本、`enable` 及替换确认字段，不接收 URL、SHA256、客户端 provider 或平台选择 |
 
-上述接口均限 Root 用户 JWT；它们在 `capability_audit_ignore.yaml` 中按 `root_runtime_control` 明确登记，不作为插件／Agent 的服务能力发布。
+目录、版本和安装接口使用 Root 用户 JWT。授权查询使用 Root 或当前租户管理员的用户 JWT，租户 UUID 取自登录上下文。这些管理入口在 `capability_audit_ignore.yaml` 登记，供管理页面使用。
+
+### 付费插件授权
+
+市场目录的 `purchase_required` 表示插件需要购买。PowerX 从市场详情读取该字段，与市场来源一同写入安装记录。后续替换保留原市场及其付费限制。首次接入付费分发前，已有同 ID 的历史安装需要通过市场替换补齐付费标记。
+
+目录上下架控制版本是否可下载。租户授权单独查询。付费插件仅在 Marketplace 返回 `entitled` 时允许该租户启用或继续访问。每次受保护请求和 WebSocket 业务复核都会核实授权，单次市场查询最多等待 2 秒。授权失效或市场不可用时阻断该租户的访问，保留宿主安装、租户配置和业务数据。匿名公开入口缺少可验证的租户上下文时，付费插件走正常认证入口。
+
+安装和升级仍由 `POST /downloads` 核发制品。它返回的 `plugin_purchase_required` 和 `plugin_entitlement_inactive` 分别表示当前租户未完成购买、授权已失效，后者属于租户级拒绝。付费沙箱付款由 Marketplace 管理端处理。PowerX 的市场详情和已安装插件订阅页提供授权查询及手动刷新。
 
 ## 插件身份与单安装替换规则
 
@@ -157,7 +166,7 @@ sequenceDiagram
 | --- | --- |
 | 尚未安装该身份的插件 | 首次安装 |
 | 已安装，市场或跨来源目标是其他版本／来源 | 明确显示“替换当前安装”；用户确认后替换，成功后仅保留目标安装记录；纯本地上传沿用原覆盖开关 |
-| 同版本、同制品，能够核对身份及校验和 | 返回已安装，无需重复安装，不重写原安装来源 |
+| 同版本、同制品，能够核对身份及校验和，付费标记一致 | 返回现有安装 |
 | 同版本、不同制品或无法比较制品 | 明确说明会覆盖当前代码，走替换流程，不能并列登记 |
 | provider 不同、plugin ID 相同 | 属于不同插件，禁止当作原插件替换 |
 | 市场／URL 替换中，旧安装缺少 provider、目标身份明确 | Root 核对显示的目标发布者后，分别确认身份绑定和替换；后台同时要求当前 `revision` |

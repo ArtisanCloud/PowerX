@@ -21,20 +21,21 @@ import (
 )
 
 type distributionFixture struct {
-	mu              sync.Mutex
-	server          *httptest.Server
-	registrations   int
-	heartbeats      int
-	credentials     map[string]string
-	tickets         map[string]market.Download
-	downloadKeys    []string
-	reports         [][]byte
-	accepted        []market.TransferReport
-	failReports     int
-	rejectReports   int
-	failDownloads   int
-	badRegistration bool
-	revoked         bool
+	mu               sync.Mutex
+	server           *httptest.Server
+	registrations    int
+	heartbeats       int
+	credentials      map[string]string
+	tickets          map[string]market.Download
+	downloadKeys     []string
+	reports          [][]byte
+	accepted         []market.TransferReport
+	failReports      int
+	rejectReports    int
+	failDownloads    int
+	inactiveDownload bool
+	badRegistration  bool
+	revoked          bool
 }
 
 func newDistributionFixture(t *testing.T) *distributionFixture {
@@ -75,6 +76,11 @@ func newDistributionFixture(t *testing.T) *distributionFixture {
 		case strings.HasSuffix(r.URL.Path, "/versions"):
 			respond(market.Page[market.Version]{Items: []market.Version{{PluginID: "com.test.demo", Semver: "1.2.0", MinCore: "1.0.0", Target: market.Target{OS: runtime.GOOS, Arch: runtime.GOARCH, SHA256: strings.Repeat("a", 64), Size: 123}}}, Total: 1})
 		case r.URL.Path == "/api/v1/downloads":
+			if f.inactiveDownload {
+				w.WriteHeader(http.StatusForbidden)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "plugin_entitlement_inactive"})
+				return
+			}
 			key := r.Header.Get("Idempotency-Key")
 			require.NotEmpty(t, key)
 			f.downloadKeys = append(f.downloadKeys, key)
@@ -178,6 +184,28 @@ func TestDistributionDistinctEnvironmentsAndRestartKeepIdentity(t *testing.T) {
 		require.NoError(t, err)
 		require.NotContains(t, string(data), "pxm_enroll_a")
 	}
+}
+
+func TestInactivePurchaseDoesNotRejectRegisteredHostCredential(t *testing.T) {
+	f := newDistributionFixture(t)
+	svc := distributionService(t, f, t.TempDir(), "paid-test", "pxm_enroll_paid", nil)
+	ctx := context.Background()
+	require.NoError(t, svc.ConnectInstance(ctx))
+	tenant := uuid.NewString()
+	attempt, err := svc.BeginInstall("com.test.demo", "1.2.0", tenant, false, "")
+	require.NoError(t, err)
+	f.mu.Lock()
+	f.inactiveDownload = true
+	f.mu.Unlock()
+
+	_, err = svc.ResolveDownload(ctx, "com.test.demo", "1.2.0", tenant, attempt)
+	var rejected *market.Error
+	require.ErrorAs(t, err, &rejected)
+	require.Equal(t, "plugin_entitlement_inactive", rejected.Code)
+	require.Equal(t, http.StatusForbidden, rejected.Status)
+	require.True(t, svc.Status().DownloadReady)
+	require.False(t, svc.distribution.store.Snapshot().AuthRejected)
+	require.NoError(t, svc.HeartbeatInstance(ctx))
 }
 
 func TestDistributionOutboxSurvivesOfflineRestartAndKeepsPayload(t *testing.T) {

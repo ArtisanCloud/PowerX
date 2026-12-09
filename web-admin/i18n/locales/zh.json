@@ -5636,6 +5636,20 @@
         "source_conflict": "来源冲突"
       }
     },
+    "purchase": {
+      "paid": "付费插件",
+      "view": "查看购买授权",
+      "tenantStatus": "当前租户授权",
+      "loading": "正在核实授权",
+      "not_purchased": "当前租户尚未购买",
+      "pending_payment": "当前租户待付款",
+      "entitled": "当前租户授权有效",
+      "inactive": "当前租户授权已失效",
+      "unavailable": "暂时无法核实授权，请重试",
+      "price": "价格 {price}",
+      "refresh": "刷新授权",
+      "enable": "订阅启用"
+    },
     "remoteMarket": {
       "installedUnknown": "已安装状态待确认",
       "title": "在线插件目录",

@@ -353,7 +353,9 @@ func NewDeps(db *gorm.DB, opts *DepsOptions) *Deps {
 
 	// --- AuthService ---
 	meSvc := authsvc.NewMeService(db)
-	requestIdentitySvc := requestidentity.NewService(db, cache.GetCache(), opts.PluginRequestIdentity)
+	requestIdentityOptions := opts.PluginRequestIdentity
+	requestIdentityOptions.CheckEntitlement = result.RequirePluginEntitlement
+	requestIdentitySvc := requestidentity.NewService(db, cache.GetCache(), requestIdentityOptions)
 
 	// --- TenantService ---
 	tenantSvc := tenantsvc.NewTenantService(db, authUser)

@@ -9,6 +9,7 @@ export interface PluginInstallOrigin {
   source_id?: string;
   channel?: string;
   sha256?: string;
+  purchase_required?: boolean;
 }
 
 export type AdminPluginItem = {
@@ -29,6 +30,7 @@ export type AdminPluginItem = {
   systemStatus?: string;
   tenantEnabled?: boolean;
   tenantStatus?: string;
+  purchase_required?: boolean;
   tenantInstance?: TenantPluginInstance | null;
 };
 

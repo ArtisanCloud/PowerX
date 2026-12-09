@@ -8,13 +8,15 @@ const tenant = '00000000-0000-4000-8000-000000000001';
 const plugin = { id: 'com.powerx.market.acceptance', name: 'Marketplace Acceptance', summary: 'Marketplace integration test package', categories: ['开发者工具'], owner_dev_id: 'test-developer' };
 const version = { id: 'version-test', plugin_id: plugin.id, semver: '1.2.0', channel: 'stable', min_core: '1.0.0', os: 'darwin', arch: 'arm64', sha256: 'a'.repeat(64), size: 1048576 };
 
-async function prepare(page: Page, options: { auth?: boolean; versionError?: boolean; origin?: 'local' | 'marketplace' | 'unknown'; theme?: string; locale?: 'zh' | 'en'; otherProvider?: boolean; unconfirmed?: number; instanceState?: string } = {}) {
+async function prepare(page: Page, options: { auth?: boolean; versionError?: boolean; origin?: 'local' | 'marketplace' | 'unknown'; theme?: string; locale?: 'zh' | 'en'; otherProvider?: boolean; unconfirmed?: number; instanceState?: string; paid?: boolean; root?: boolean } = {}) {
   const requests: string[] = [];
   let installedMarketVersion = '';
   let unconfirmed = options.unconfirmed ?? 0;
+  let entitlement = 'not_purchased';
   const provider = { id: 'test-developer', authority: 'http://market.test/api/v1' };
   const localPlugins = [{ id: 'com.test.local', name: 'Local Plugin', version: '2.0.0', state: 'installed', install_origin: { type: 'local', source_id: 'local' } }, { id: 'com.test.legacy', name: 'Legacy Plugin', version: '0.1.0', state: 'disabled', install_origin: { type: 'unknown' } }];
   const installs: unknown[] = [];
+  const enables: string[] = [];
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', message => { if (['error', 'warning'].includes(message.type()) && /resolve component|hydration|invalid prop/i.test(message.text())) errors.push(message.text()); });
@@ -35,15 +37,19 @@ async function prepare(page: Page, options: { auth?: boolean; versionError?: boo
     if (path.includes('/marketplace/')) requests.push(path);
     if (path.endsWith('/setup/status')) data = { configured: true, requires_login: true, version: '1.0.0' };
     else if (path.endsWith('/me/context')) data = {
-      is_root: true, current_tenant_uuid: tenant, current_member_id: 1,
+      is_root: options.root !== false, current_tenant_uuid: tenant, current_member_id: 1,
       user: { id: 1, display_name: 'Marketplace Tester', email: 'market-test@example.invalid', status: 1 },
       members: [{ tenant_uuid: tenant, tenant_name: 'Test tenant', member_id: 1, is_admin: true }],
     };
     else if (path.endsWith('/marketplace/catalog')) {
       const installation = installedMarketVersion ? { status: 'installed', version: installedMarketVersion, origin: { type: 'marketplace', source_id: provider.authority }, provider, installed_provider: provider, revision: 'new-revision', can_replace: true } : options.origin ? { status: options.otherProvider || options.origin === 'unknown' ? 'source_conflict' : 'installed', version: '1.0.0', origin: { type: options.origin }, provider, installed_provider: options.origin === 'unknown' ? {} : options.otherProvider ? { ...provider, id: 'other-developer' } : provider, revision: 'old-revision', can_replace: !options.otherProvider, reason: options.otherProvider ? 'provider_mismatch' : options.origin === 'unknown' ? 'provider_unconfirmed' : undefined } : { status: 'not_installed', origin: { type: 'unknown' }, provider };
       const filter = url.searchParams.get('installation');
-      const items = !filter || filter === 'all' || filter === installation.status ? [{ ...plugin, installation }] : [];
+      const items = !filter || filter === 'all' || filter === installation.status ? [{ ...plugin, installation, purchase_required: options.paid }] : [];
       data = { inventory_ready: true, connection: { configured: true, download_ready: options.auth !== false, os: 'darwin', arch: 'arm64', core_version: '1.0.0', source_id: 'http://market.test/api/v1', instance: { state: options.instanceState || 'registered', pending_reports: 0, blocked_reports: 0, unconfirmed_installs: unconfirmed } }, items, total: items.length, page: 1, size: 12 };
+    }
+    else if (path.includes('/marketplace/entitlements/')) {
+      expect(url.search).toBe('');
+      data = { status: entitlement, ...(entitlement === 'not_purchased' ? { offer: { amount_minor: 12345, currency: 'CNY' } } : {}) };
     }
     else if (path.endsWith('/versions') && path.includes('/marketplace/')) {
       if (options.versionError) { status = 502; data = null; }
@@ -58,11 +64,73 @@ async function prepare(page: Page, options: { auth?: boolean; versionError?: boo
       { id: 'local', title: '本地插件', path: '/plugins/local', visible: true, origin: 'system' },
       { id: 'installed', title: '已安装', path: '/plugins/installed', visible: true, origin: 'system' },
     ] };
-    else if (path.endsWith('/marketplace/plugins')) data = { items: [] };
+    else if (path.endsWith('/marketplace/plugins')) data = { items: options.paid ? [{
+      ...plugin, purchase_required: true, description: plugin.summary, version: version.semver,
+      isSystemInstalled: true, isSystemEnabled: true, tenantEnabled: enables.length > 0,
+    }] : [] };
+    else if (path.endsWith(`/tenant-instances/${plugin.id}/enable`)) {
+      enables.push(path);
+      data = { enabled: true };
+    }
     await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ code: status, message: status === 502 ? 'Marketplace 接口返回 HTTP 500' : 'success', data }) });
   });
-  return { requests, installs, errors, resolveResults: () => { unconfirmed = 0; } };
+  return { requests, installs, enables, errors, resolveResults: () => { unconfirmed = 0; }, changeEntitlement: (state: string) => { entitlement = state; } };
 }
+
+for (const width of [1440, 390]) {
+  test(`paid plugin purchase status and install action at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const result = await prepare(page, { paid: true });
+    await page.goto('/plugins/market');
+    await expect(page.getByRole('heading', { name: plugin.name })).toBeVisible();
+    if (width === 390) await page.getByRole('button', { name: '收起', exact: true }).first().click();
+    expect(result.requests.filter(path => path.includes('/entitlements/'))).toHaveLength(0);
+    await page.getByRole('button', { name: '查看购买授权' }).click();
+    const dialog = page.getByRole('dialog');
+    const status = dialog.getByTestId('plugin-purchase-status');
+    const install = dialog.getByRole('button', { name: '安装此版本' });
+    await expect(status).toContainText('当前租户尚未购买');
+    await expect(status).toContainText('123.45');
+    await expect(install).toBeDisabled();
+    const bounds = await dialog.boundingBox();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
+    result.changeEntitlement('pending_payment');
+    await dialog.getByRole('button', { name: '刷新授权' }).click();
+    await expect(status).toContainText('当前租户待付款');
+    await expect(install).toBeDisabled();
+    result.changeEntitlement('entitled');
+    await dialog.getByRole('button', { name: '刷新授权' }).click();
+    await expect(dialog.getByRole('combobox')).toContainText(version.semver);
+    await expect(install).toBeEnabled();
+    await install.click();
+    await expect(dialog).toBeHidden();
+    expect(result.installs).toHaveLength(1);
+    expect(result.errors).toEqual([]);
+  });
+}
+
+test('tenant admin sees the shared paid installation and can enable only after purchase', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const result = await prepare(page, { paid: true, root: false });
+  await page.goto('/plugins/market');
+  await expect(page.getByRole('heading', { name: '插件订阅' })).toBeVisible();
+  await page.getByRole('button', { name: '收起', exact: true }).first().click();
+  await page.getByRole('button', { name: '查看购买授权' }).click();
+  const dialog = page.getByRole('dialog');
+  const action = dialog.getByRole('button', { name: '订阅启用' });
+  await expect(action).toBeDisabled();
+  await expect(dialog.getByTestId('plugin-purchase-status')).toContainText('当前租户尚未购买');
+  result.changeEntitlement('entitled');
+  await dialog.getByRole('button', { name: '刷新授权' }).click();
+  await expect(action).toBeEnabled();
+  await action.click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText('本租户已启用')).toBeVisible();
+  expect(result.enables).toHaveLength(1);
+  expect(result.installs).toHaveLength(0);
+  expect(result.errors).toEqual([]);
+});
 
 for (const scenario of [{width:1440,theme:'light',locale:'zh',state:'connecting'}, {width:390,theme:'dark',locale:'zh',state:'credential_rejected'}, {width:1440,theme:'dark',locale:'en',state:'connecting'}] as const) {
   test(`automatic registration notice at ${scenario.width}px in ${scenario.locale}`, async ({page},testInfo)=>{

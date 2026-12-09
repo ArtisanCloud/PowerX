@@ -65,6 +65,13 @@ func TestWSRevalidationRejectsCurrentRevocation(t *testing.T) {
 		{"permission withdrawn", func(t *testing.T, f fixture) {
 			require.NoError(t, f.db.Model(&f.permission).Update("status", im.PermissionStatusDeprecated).Error)
 		}, 403, "IAM_CONTEXT_REQUEST_FORBIDDEN"},
+		{"plugin purchase revoked", func(t *testing.T, f fixture) {
+			f.s.opts.CheckEntitlement = func(_ context.Context, tenant, plugin string) error {
+				require.Equal(t, f.user.TenantUUID, tenant)
+				require.Equal(t, f.plugin, plugin)
+				return dto.NewErrorWithCode(403, "plugin_entitlement_inactive", "plugin entitlement inactive", nil)
+			}
+		}, 403, "plugin_entitlement_inactive"},
 		{"role binding withdrawn", func(t *testing.T, f fixture) {
 			require.NoError(t, f.db.Where("subject_uuid=?", f.user.MemberUUID).Delete(&im.RoleBinding{}).Error)
 		}, 403, "IAM_CONTEXT_REQUEST_FORBIDDEN"},

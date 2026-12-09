@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RemoteMarketplace from '~/components/plugins/RemoteMarketplace.vue';
 
-const api = vi.hoisted(() => ({ catalog: vi.fn(), versions: vi.fn(), install: vi.fn(), list: vi.fn() }));
+const api = vi.hoisted(() => ({ catalog: vi.fn(), versions: vi.fn(), entitlement: vi.fn(), install: vi.fn(), list: vi.fn() }));
 vi.mock('~/composables/api/services/marketplaceService', () => ({ useMarketplaceService: () => api }));
 vi.mock('~/composables/api/services/adminPluginsService', () => ({ useAdminPluginsService: () => ({ list: api.list }) }));
 const plugin = { id: 'com.test.market', name: 'Remote Plugin', summary: 'Published remotely', categories: [], owner_dev_id: 'developer', installation: { status: 'not_installed', origin: { type: 'unknown' } } };
@@ -138,5 +138,37 @@ describe('remote marketplace', () => {
     const w = mount(RemoteMarketplace, { global }); await flushPromises();
     await vi.advanceTimersByTimeAsync(60000); await flushPromises();
     expect(api.catalog).toHaveBeenCalledTimes(1); expect(api.versions).not.toHaveBeenCalled(); w.unmount();
+  });
+
+  it('requires the new tenant authorization after switching tenants in an open paid plugin detail', async () => {
+    api.catalog.mockResolvedValue({ ...catalog, items: [{ ...plugin, purchase_required: true }] });
+    let finishA!: (value: { status: string }) => void;
+    api.entitlement
+      .mockImplementationOnce(() => new Promise(resolve => { finishA = resolve; }))
+      .mockResolvedValueOnce({ status: 'not_purchased' })
+      .mockResolvedValueOnce({ status: 'entitled' })
+      .mockResolvedValueOnce({ status: 'inactive' });
+    api.install.mockRejectedValueOnce(Object.assign(new Error('raw market error'), { details: { code: 'plugin_entitlement_inactive' } }));
+    const w = mount(RemoteMarketplace, { global, props: { tenantUuid: 'tenant-a' } });
+    await flushPromises();
+    await w.findAll('button').find(b => b.text() === 'plugins.purchase.view')!.trigger('click');
+    await flushPromises();
+    expect(button(w, 'installVersion').attributes('disabled')).toBeDefined();
+    const signalA = api.entitlement.mock.calls[0]![1] as AbortSignal;
+    await w.setProps({ tenantUuid: 'tenant-b' });
+    await flushPromises();
+    expect(signalA.aborted).toBe(true);
+    finishA({ status: 'entitled' });
+    await flushPromises();
+    expect(w.text()).toContain('plugins.purchase.not_purchased');
+    expect(button(w, 'installVersion').attributes('disabled')).toBeDefined();
+    await w.findAll('button').find(b => b.text() === 'plugins.purchase.refresh')!.trigger('click');
+    await flushPromises();
+    expect(button(w, 'installVersion').attributes('disabled')).toBeUndefined();
+    await button(w, 'installVersion').trigger('click');
+    await flushPromises();
+    expect(w.text()).toContain('plugins.purchase.inactive');
+    expect(button(w, 'installVersion').attributes('disabled')).toBeDefined();
+    w.unmount();
   });
 });

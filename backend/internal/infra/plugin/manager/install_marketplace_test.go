@@ -128,6 +128,7 @@ func TestMarketplaceContractThroughInstaller(t *testing.T) {
 			require.NoError(t, reg.Load(ctx))
 			mgr := &managerImpl{opts: Options{InstalledRoot: filepath.Join(root, "installed"), Registry: reg, Loader: NewFSLoader(), CoreConfig: &coreconfig.Config{Deployment: coreconfig.DeploymentConfig{Env: coreconfig.DeploymentEnvDev}, EnvironmentID: "existing-environment-test"}}, databaseSectionBuilder: testDatabaseSection}
 			opts := plugin_mgr.InstallOptions{Origin: svc.Origin(), VerifyChecksum: true, ExpectedPluginID: "com.powerx.plugins.replace-test", ExpectedVersion: "0.1.0", ExpectedSize: download.Size}
+			opts.Origin.PurchaseRequired = format == "pxp"
 			// 校验失败与身份不符均不能登记插件或写入安装目录。
 			_, err = mgr.InstallFromURL(ctx, download.SignedURL, strings.Repeat("0", 64), "", opts)
 			require.Error(t, err)
@@ -147,6 +148,24 @@ func TestMarketplaceContractThroughInstaller(t *testing.T) {
 			require.Len(t, reg.List(ctx), 1)
 			require.Equal(t, svc.Origin().SourceID, installed.InstallOrigin.SourceID)
 			require.Equal(t, sum, installed.InstallOrigin.SHA256)
+			if opts.Origin.PurchaseRequired {
+				require.True(t, installed.InstallOrigin.PurchaseRequired)
+				_, err := mgr.InstallFromFile(ctx, src, plugin_mgr.InstallOptions{Force: true, ExpectedRevision: installed.Revision})
+				require.ErrorContains(t, err, "PLUGIN_MARKETPLACE_PURCHASE_SOURCE_REQUIRED")
+				upgrade := writeReplaceTestPluginVersion(t, filepath.Join(root, "upgrade"), "0.2.0", "paid market upgrade")
+				replaced, err := mgr.InstallFromFile(ctx, upgrade, plugin_mgr.InstallOptions{
+					Origin: opts.Origin, Force: true, ExpectedRevision: installed.Revision,
+				})
+				require.NoError(t, err)
+				require.True(t, replaced.InstallOrigin.PurchaseRequired)
+				require.NoError(t, reg.Load(ctx))
+				stored, ok := reg.Get(ctx, installed.ID)
+				require.True(t, ok)
+				require.Equal(t, "0.2.0", stored.Version)
+				require.True(t, stored.InstallOrigin.PurchaseRequired)
+				require.Len(t, reg.ListVersions(ctx, installed.ID), 1)
+				return
+			}
 			// 同一发布者允许通过显式替换改为本地来源；始终只有一份已安装版本。
 			replaced, err := mgr.InstallFromFile(ctx, src, plugin_mgr.InstallOptions{Force: true, ExpectedRevision: installed.Revision})
 			require.NoError(t, err)

@@ -47,6 +47,7 @@ type Options struct {
 	PostEnablePlugin     PostEnablePluginHook
 	PostUninstall        PostUninstallHook
 	TenantInstanceCount  TenantPluginInstanceChecker
+	TenantAccess         router.TenantPluginGuard
 	RuntimeCredential    PluginRuntimeCredentialProvider
 	PrepareEventFabric   func(context.Context, plugin_mgr.Plugin, string, string, bool, func(map[string]string) error) error
 	PrepareRuntimeEnable func(context.Context, string) (func(context.Context) error, error)

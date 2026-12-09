@@ -381,6 +381,9 @@ func ensureTenantEventFabricTopics(c *gin.Context, deps *shared.Deps, tenantUUID
 		logger.DebugF(c.Request.Context(), "[plugin-tenant-enable] no event_fabric manifest found plugin=%s tenant=%s", pluginID, tenantUUID)
 		return nil
 	}
+	if err := deps.PluginMarketplace.RequireEntitlement(c.Request.Context(), tenantUUID, plugin); err != nil {
+		return err
+	}
 
 	file, err := os.Open(manifestPath)
 	if err != nil {
@@ -445,7 +448,7 @@ func PluginTenantDeleteHandler(deps *shared.Deps) gin.HandlerFunc {
 }
 
 func configuredTenantPluginService(deps *shared.Deps) *pluginservice.TenantPluginInstanceService {
-	svc := pluginservice.NewTenantPluginInstanceService(deps.DB)
+	svc := deps.TenantPluginService()
 	if cfg := coreconfig.GetGlobalConfig(); cfg != nil {
 		svc.WithEventFabricNamespaceOwners(cfg.Plugin.EventFabricNamespaceOwners)
 	}

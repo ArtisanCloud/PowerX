@@ -3441,6 +3441,20 @@
     "reconnect": "재연결"
   },
   "plugins": {
+    "purchase": {
+      "paid": "유료 플러그인",
+      "view": "구매 권한 보기",
+      "tenantStatus": "현재 테넌트의 이용 권한",
+      "loading": "이용 권한 확인 중",
+      "not_purchased": "이 테넌트는 아직 구매하지 않았습니다",
+      "pending_payment": "이 테넌트는 결제 대기 중입니다",
+      "entitled": "이 테넌트의 이용 권한이 유효합니다",
+      "inactive": "이 테넌트의 이용 권한이 만료되었습니다",
+      "unavailable": "이용 권한을 확인할 수 없습니다. 다시 시도하세요",
+      "price": "가격 {price}",
+      "refresh": "이용 권한 새로고침",
+      "enable": "이 테넌트에서 활성화"
+    },
     "installDialog": {
       "selectedDirectoryFallback": "선택한 디렉터리",
       "drain": {

@@ -17,7 +17,7 @@
       </div>
     </div>
 
-    <RemoteMarketplace v-if="isRoot" ref="remoteMarket" />
+    <RemoteMarketplace v-if="isRoot" ref="remoteMarket" :tenant-uuid="userStore.currentTenantUuid" />
     <template v-else>
     <!-- 筛选区 -->
     <div
@@ -80,6 +80,7 @@
           :can-manage-detail="isRoot || Boolean((p as any).__tenant?.enabled)"
           @install="openInstall"
           @toggle-tenant="toggleTenant"
+          @view-entitlement="viewEntitlement"
         />
       </div>
 
@@ -130,6 +131,18 @@
     </div>
 
     </template>
+    <UModal v-model:open="purchaseDialogOpen" :title="purchasePlugin?.name || t('plugins.purchase.view')" :description="t('plugins.purchase.tenantStatus')" :dismissible="!enablingPaid" :close="!enablingPaid">
+      <template #body>
+        <PluginPurchaseStatus :entitlement="entitlement" :loading="entitlementLoading" :disabled="enablingPaid" @refresh="refreshEntitlement" />
+        <UAlert v-if="purchaseActionError" class="mt-3" color="error" :title="purchaseActionError" />
+      </template>
+      <template #footer>
+        <UButton color="neutral" variant="ghost" :disabled="enablingPaid" @click="purchaseDialogOpen = false">{{ t('plugins.remoteMarket.close') }}</UButton>
+        <UButton v-if="purchasePlugin && !purchasePlugin.__tenant.enabled" :disabled="entitlement?.status !== 'entitled'" :loading="enablingPaid" @click="enablePaidPlugin">
+          {{ t('plugins.purchase.enable') }}
+        </UButton>
+      </template>
+    </UModal>
     <!-- 安装对话框 -->
     <InstallDialog
       v-model="installOpen"
@@ -145,7 +158,10 @@ import PluginCard, {
 } from "~/components/plugins/PluginCard.vue";
 import InstallDialog from "~/components/plugins/InstallDialog.vue";
 import RemoteMarketplace from "~/components/plugins/RemoteMarketplace.vue";
+import PluginPurchaseStatus from "~/components/plugins/PluginPurchaseStatus.vue";
 import PluginSourceNav from "~/components/plugins/PluginSourceNav.vue";
+import { useAdminPluginsService } from "~/composables/api/services/adminPluginsService";
+import { marketplacePurchaseErrorKey, useMarketplaceEntitlement } from "~/composables/useMarketplaceEntitlement";
 import { useUserStore } from "~/stores/user";
 
 definePageMeta({
@@ -173,6 +189,8 @@ const categoryOptions = [
 const sortOptions = ["默认排序", "安装量", "更新时间", "名称"];
 // 用户角色（用于权限控制)
 const userStore = useUserStore();
+const { t } = useI18n();
+const adminPlugins = useAdminPluginsService();
 const isRoot = computed(() => userStore.isRoot);
 const isTenantAdmin = computed(() => userStore.isCurrentTenantAdmin);
 const menuRefreshToken = useState<number>("px-menu-refresh-token", () => 0);
@@ -183,17 +201,55 @@ const statusOptions = computed(() =>
 );
 
 // 后端数据（不使用本地 mock）
-const all = ref<MarketplacePlugin[]>([]);
+type SubscriptionPlugin = MarketplacePlugin & {
+  __sys: { isSystemInstalled: boolean; isSystemEnabled: boolean; systemStatus: string };
+  __tenant: { enabled: boolean; status: string };
+};
+const all = ref<SubscriptionPlugin[]>([]);
 const remoteMarket = ref<InstanceType<typeof RemoteMarketplace>>();
+const purchaseDialogOpen = ref(false);
+const purchasePlugin = ref<SubscriptionPlugin>();
+const purchaseActionError = ref("");
+const enablingPaid = ref(false);
+const { entitlement, loading: entitlementLoading, refresh: refreshEntitlement } = useMarketplaceEntitlement(
+  () => purchaseDialogOpen.value ? purchasePlugin.value?.id : undefined,
+  () => userStore.currentTenantUuid,
+);
+
+function viewEntitlement(p: MarketplacePlugin) {
+  purchasePlugin.value = all.value.find(row => row.id === p.id);
+  purchaseActionError.value = "";
+  purchaseDialogOpen.value = !!purchasePlugin.value;
+}
+
+async function enablePaidPlugin() {
+  const plugin = purchasePlugin.value;
+  if (!plugin || entitlement.value?.status !== "entitled" || enablingPaid.value) return;
+  const tenant = userStore.currentTenantUuid;
+  enablingPaid.value = true;
+  purchaseActionError.value = "";
+  try {
+    await adminPlugins.setTenantEnabled(plugin.id, true);
+    if (tenant !== userStore.currentTenantUuid) return;
+    purchaseDialogOpen.value = false;
+    menuRefreshToken.value += 1;
+    await fetchMarketplace();
+  } catch (error) {
+    if (tenant !== userStore.currentTenantUuid) return;
+    const key = marketplacePurchaseErrorKey(error);
+    purchaseActionError.value = key ? t(key) : error instanceof Error ? error.message : t("plugins.remoteMarket.unknownError");
+    await refreshEntitlement();
+  } finally {
+    enablingPaid.value = false;
+  }
+}
 
 async function fetchMarketplace() {
   if (isRoot.value) return;
+  const tenant = userStore.currentTenantUuid;
   try {
-    const { useAdminPluginsService } = await import(
-      "~/composables/api/services/adminPluginsService"
-    );
-    const svc = useAdminPluginsService();
-    const list = await svc.getMarketplace();
+    const list = await adminPlugins.getMarketplace();
+    if (tenant !== userStore.currentTenantUuid) return;
     if (Array.isArray(list)) {
       all.value = (list as any[]).map((p: any) => ({
         id: String(p.id || p.slug || p.name || ""),
@@ -205,6 +261,7 @@ async function fetchMarketplace() {
         installs: Number(p.installs || p.downloadCount || 0),
         icon: p.icon,
         tags: Array.isArray(p.tags) ? p.tags : [],
+        purchaseRequired: p.purchase_required === true,
         __sys: {
           isSystemInstalled: !!p.isSystemInstalled,
           isSystemEnabled: !!p.isSystemEnabled,
@@ -226,6 +283,12 @@ async function fetchMarketplace() {
 }
 
 onMounted(fetchMarketplace);
+watch(() => userStore.currentTenantUuid, () => {
+  purchaseDialogOpen.value = false;
+  purchasePlugin.value = undefined;
+  all.value = [];
+  void fetchMarketplace();
+});
 
 // 过滤 & 排序
 const filtered = computed(() => {
@@ -366,10 +429,7 @@ async function toggleTenant(p: MarketplacePlugin) {
   if (!item) return;
   const tenant = (item as any).__tenant || ((item as any).__tenant = {});
   const enabled = !!tenant.enabled;
-  const { useAdminPluginsService } = await import(
-    "~/composables/api/services/adminPluginsService"
-  );
-  const svc = useAdminPluginsService();
+  const activeTenant = userStore.currentTenantUuid;
 
   if (enabled) {
     const { useConfirm } = await import("~/composables/useConfirm");
@@ -384,7 +444,9 @@ async function toggleTenant(p: MarketplacePlugin) {
     if (!ok) return;
   }
 
-  await svc.setTenantEnabled(item.id, !enabled);
+  if (activeTenant !== userStore.currentTenantUuid) return;
+  await adminPlugins.setTenantEnabled(item.id, !enabled);
+  if (activeTenant !== userStore.currentTenantUuid) return;
   tenant.enabled = !enabled;
   tenant.status = !enabled ? "enabled" : "disabled";
   menuRefreshToken.value += 1;

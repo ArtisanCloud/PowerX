@@ -57,23 +57,25 @@ func (s *Service) List(ctx context.Context, page, size int) (market.Page[market.
 	return result, err
 }
 
-// Provider 以当前配置市场为签发域，使用目录返回的开发者 ID 固定发布者身份。
-func (s *Service) Provider(ctx context.Context, id string) (plugin_mgr.ProviderIdentity, error) {
+// InstallSource reads the publisher and commercial policy directly from the configured market.
+func (s *Service) InstallSource(ctx context.Context, id string) (plugin_mgr.ProviderIdentity, plugin_mgr.InstallOrigin, error) {
 	if !validID.MatchString(id) {
-		return plugin_mgr.ProviderIdentity{}, invalid("插件 ID 无效")
+		return plugin_mgr.ProviderIdentity{}, plugin_mgr.InstallOrigin{}, invalid("插件 ID 无效")
 	}
 	p, err := s.client.Plugin(ctx, id, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		if s.distribution != nil {
 			s.distribution.authenticationError(err)
 		}
-		return plugin_mgr.ProviderIdentity{}, err
+		return plugin_mgr.ProviderIdentity{}, plugin_mgr.InstallOrigin{}, err
 	}
 	provider := plugin_mgr.ProviderIdentity{ID: p.OwnerDevID, Authority: s.client.SourceID()}.Normalized()
 	if p.ID != id || !provider.Known() {
-		return plugin_mgr.ProviderIdentity{}, &market.Error{Status: 502, Code: "MARKETPLACE_PROVIDER_INVALID", Message: "市场目录缺少有效的发布者身份"}
+		return plugin_mgr.ProviderIdentity{}, plugin_mgr.InstallOrigin{}, &market.Error{Status: 502, Code: "MARKETPLACE_PROVIDER_INVALID", Message: "市场目录缺少有效的发布者身份"}
 	}
-	return provider, nil
+	origin := s.Origin()
+	origin.PurchaseRequired = p.PurchaseRequired
+	return provider, origin, nil
 }
 func (s *Service) Versions(ctx context.Context, id string, page, size int) (market.Page[market.Version], error) {
 	if !validID.MatchString(id) {

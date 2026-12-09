@@ -10,7 +10,6 @@ import (
 	"github.com/ArtisanCloud/PowerX/internal/app/shared"
 	pmimpl "github.com/ArtisanCloud/PowerX/internal/infra/plugin/manager"
 	capabilityregistry "github.com/ArtisanCloud/PowerX/internal/service/capability_registry"
-	pluginservice "github.com/ArtisanCloud/PowerX/internal/service/plugin"
 	pluginbootstrap "github.com/ArtisanCloud/PowerX/internal/service/plugin_bootstrap"
 	plugindiag "github.com/ArtisanCloud/PowerX/internal/service/plugin_debug/diagnostics"
 	plugindebughost "github.com/ArtisanCloud/PowerX/internal/service/plugin_debug/host"
@@ -218,7 +217,7 @@ func (h *handler) registerDebugHost(c *gin.Context) {
 		dto.ResponseError(c, http.StatusServiceUnavailable, "database dependency missing", nil)
 		return
 	}
-	if _, _, _, err := pluginservice.NewTenantPluginInstanceService(h.deps.DB).Enable(c.Request.Context(), tenantUUID, pm.Plugin{
+	if _, _, _, err := h.deps.TenantPluginService().Enable(c.Request.Context(), tenantUUID, pm.Plugin{
 		ID:      pluginID,
 		Version: "local",
 		State:   pm.StateEnabled,

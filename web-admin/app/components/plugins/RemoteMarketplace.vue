@@ -35,13 +35,16 @@
               </div>
             </div>
             <p class="mt-4 line-clamp-2 min-h-10 text-sm leading-5 text-[var(--text-secondary)]">{{ plugin.summary || t('plugins.remoteMarket.noSummary') }}</p>
-            <div v-if="plugin.categories.length" class="mt-3 flex flex-wrap gap-1.5"><UBadge v-for="tag in plugin.categories" :key="tag" color="neutral" variant="subtle" size="xs">{{ tag }}</UBadge></div>
+            <div v-if="plugin.purchase_required || plugin.categories.length" class="mt-3 flex flex-wrap gap-1.5">
+              <UBadge v-if="plugin.purchase_required" color="neutral" variant="subtle" size="xs">{{ t('plugins.purchase.paid') }}</UBadge>
+              <UBadge v-for="tag in plugin.categories" :key="tag" color="neutral" variant="subtle" size="xs">{{ tag }}</UBadge>
+            </div>
           </div>
           <div class="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-color)] bg-[#f8fafc] px-5 py-3.5 dark:bg-[#131e30]">
             <span class="inline-flex items-center gap-1.5 text-xs" :class="plugin.installation.status === 'source_conflict' ? 'text-amber-700 dark:text-amber-300' : 'text-[var(--text-secondary)]'">
               <span class="size-1.5 shrink-0 rounded-full" :class="plugin.installation.status === 'installed' ? 'bg-primary-500' : plugin.installation.status === 'source_conflict' ? 'bg-amber-500' : 'bg-slate-400'" />{{ installationLabel(plugin) }}
             </span>
-            <UButton size="sm" color="neutral" variant="outline" trailing-icon="i-heroicons-chevron-right" :disabled="installing" @click="openVersions(plugin)">{{ t('plugins.remoteMarket.viewVersions') }}</UButton>
+            <UButton size="sm" color="neutral" variant="outline" trailing-icon="i-heroicons-chevron-right" :disabled="installing" @click="openVersions(plugin)">{{ t(plugin.purchase_required ? 'plugins.purchase.view' : 'plugins.remoteMarket.viewVersions') }}</UButton>
           </div>
         </article>
       </div>
@@ -57,6 +60,7 @@
       <template #body>
         <div class="space-y-4">
           <p class="break-all text-xs text-[var(--text-secondary)]">{{ selectedPlugin?.id }}</p>
+          <PluginPurchaseStatus v-if="requiresPurchase" :entitlement="entitlement" :loading="entitlementLoading" :disabled="installing" @refresh="refreshEntitlement" />
           <UAlert v-if="catalog && !catalog.connection.download_ready" :color="registrationNotice.color" variant="soft" :title="registrationNotice.title" :description="registrationNotice.description" />
           <UAlert v-if="catalog && !catalog.inventory_ready" color="warning" variant="soft" :title="t('plugins.remoteMarket.installedFailed')" :description="t('plugins.sources.inventoryHelp')" />
           <UAlert v-if="selectedPlugin?.installation.status === 'source_conflict'" color="warning" variant="soft" :title="t('plugins.installFlow.identityBlocked')" :description="t(selectedPlugin.installation.reason === 'provider_mismatch' ? 'plugins.installFlow.providerMismatch' : 'plugins.installFlow.providerUnknown')" />
@@ -97,7 +101,7 @@
         <div class="flex w-full flex-wrap justify-end gap-2">
           <UButton color="neutral" variant="ghost" :disabled="installing" @click="detailOpen = false">{{ t('plugins.remoteMarket.close') }}</UButton>
           <UButton v-if="selectedPlugin && selectedPlugin.installation.status === 'source_conflict' && !selectedPlugin.installation.can_replace" to="/plugins/installed">{{ t('plugins.remoteMarket.manageInstalled') }}</UButton>
-          <UButton v-else icon="i-heroicons-arrow-down-tray" :loading="installing" :disabled="!selectedVersion || versionsLoading || !!versionError || (!['not_installed', 'installed'].includes(selectedPlugin?.installation.status || '') && !isReplacement) || (isReplacement && (!replacementConfirmed || !selectedPlugin?.installation.can_replace || (needsProviderBinding && !providerBindingConfirmed))) || !catalog?.inventory_ready || !catalog?.connection.download_ready" @click="installSelected">{{ t(isReplacement ? 'plugins.installFlow.replaceInstall' : 'plugins.remoteMarket.installVersion') }}</UButton>
+          <UButton v-else icon="i-heroicons-arrow-down-tray" :loading="installing" :disabled="!canInstallSelection" @click="installSelected">{{ t(isReplacement ? 'plugins.installFlow.replaceInstall' : 'plugins.remoteMarket.installVersion') }}</UButton>
         </div>
       </template>
     </UModal>
@@ -105,10 +109,14 @@
 </template>
 
 <script setup lang="ts">
+import { watch } from 'vue';
 import PluginPageHeader from './PluginPageHeader.vue';
+import PluginPurchaseStatus from './PluginPurchaseStatus.vue';
 import PluginViewLayout from './PluginViewLayout.vue';
 import { useMarketplaceService, type MarketCatalog, type MarketPage, type MarketPlugin, type MarketVersion } from '~/composables/api/services/marketplaceService';
+import { marketplacePurchaseErrorKey, useMarketplaceEntitlement } from '~/composables/useMarketplaceEntitlement';
 
+const props = defineProps<{ tenantUuid?: string | null }>();
 const { t } = useI18n();
 const api = useMarketplaceService();
 const catalog = ref<MarketCatalog>();
@@ -143,6 +151,11 @@ const error = ref('');
 const success = ref('');
 const detailOpen = ref(false);
 const selectedPlugin = ref<MarketPlugin>();
+const requiresPurchase = computed(() => !!(selectedPlugin.value?.purchase_required || selectedPlugin.value?.installation.origin?.purchase_required));
+const { entitlement, loading: entitlementLoading, refresh: refreshEntitlement } = useMarketplaceEntitlement(
+  () => detailOpen.value && requiresPurchase.value ? selectedPlugin.value?.id : undefined,
+  () => props.tenantUuid,
+);
 const versions = ref<MarketPage<MarketVersion>>();
 const versionPage = ref(1);
 const selectedSemver = ref('');
@@ -157,6 +170,19 @@ const replacementConfirmed = ref(false);
 const isReplacement = computed(() => selectedPlugin.value?.installation.status === 'installed' || (selectedPlugin.value?.installation.status === 'source_conflict' && selectedPlugin.value.installation.can_replace));
 const needsProviderBinding = computed(() => selectedPlugin.value?.installation.reason === 'provider_unconfirmed');
 const providerBindingConfirmed = ref(false);
+watch(() => props.tenantUuid, () => {
+  success.value = '';
+  installError.value = '';
+  installRequiresDrain.value = false;
+});
+const canInstallSelection = computed(() => {
+  if (!selectedVersion.value || versionsLoading.value || versionError.value || !catalog.value?.inventory_ready || !catalog.value.connection.download_ready) return false;
+  if (requiresPurchase.value && entitlement.value?.status !== 'entitled') return false;
+  if (isReplacement.value) {
+    return !!(replacementConfirmed.value && selectedPlugin.value?.installation.can_replace && (!needsProviderBinding.value || providerBindingConfirmed.value));
+  }
+  return selectedPlugin.value?.installation.status === 'not_installed';
+});
 let catalogSequence = 0;
 let versionSequence = 0;
 let disposed = false;
@@ -200,25 +226,33 @@ async function loadVersions() {
   finally { if (!disposed && sequence === versionSequence) versionsLoading.value = false; }
 }
 async function installSelected() {
-  if (!selectedPlugin.value || !selectedVersion.value || installing.value) return;
+  if (!selectedPlugin.value || !selectedVersion.value || installing.value || !canInstallSelection.value) return;
+  const tenant = props.tenantUuid;
+  const plugin = selectedPlugin.value;
   installing.value = true;
   installError.value = '';
   installRequiresDrain.value = false;
   success.value = '';
   try {
-    if (isReplacement.value && (!replacementConfirmed.value || !selectedPlugin.value.installation.can_replace || (needsProviderBinding.value && !providerBindingConfirmed.value))) return;
-    const options = { enable: enableAfterInstall.value, ...(isReplacement.value ? { replace: true, expected_revision: selectedPlugin.value.installation.revision, ...(needsProviderBinding.value ? { confirm_legacy_provider: providerBindingConfirmed.value } : {}) } : {}) };
-    const result = await api.install(selectedPlugin.value.id, selectedVersion.value.semver, options);
+    const options = { enable: enableAfterInstall.value, ...(isReplacement.value ? { replace: true, expected_revision: plugin.installation.revision, ...(needsProviderBinding.value ? { confirm_legacy_provider: providerBindingConfirmed.value } : {}) } : {}) };
+    const result = await api.install(plugin.id, selectedVersion.value.semver, options);
     if (disposed) return;
-    selectedPlugin.value.installation = { status: 'installed', version: result.installed.version, origin: result.installed.install_origin, provider: result.installed.provider, revision: result.installed.revision, can_replace: true };
-    success.value = t(result.enabled ? 'plugins.installFlow.installedEnabled' : 'plugins.remoteMarket.installed', { name: selectedPlugin.value.name, version: result.installed.version });
+    plugin.installation = { status: 'installed', version: result.installed.version, origin: result.installed.install_origin, provider: result.installed.provider, revision: result.installed.revision, can_replace: true };
+    if (tenant === props.tenantUuid) {
+      success.value = t(result.enabled ? 'plugins.installFlow.installedEnabled' : 'plugins.remoteMarket.installed', { name: plugin.name, version: result.installed.version });
+    }
     detailOpen.value = false;
     await loadCatalog();
   } catch (e) {
-    if (!disposed) {
+    if (!disposed && tenant === props.tenantUuid) {
       const details = e && typeof e === 'object' && 'details' in e ? e.details as { code?: string } : undefined;
+      const purchaseError = marketplacePurchaseErrorKey(e);
       installRequiresDrain.value = details?.code === 'PLUGIN_DRAIN_REQUIRED';
-      installError.value = installRequiresDrain.value ? t('plugins.installDialog.drain.noticeRequired') : message(e);
+      installError.value = purchaseError ? t(purchaseError) : installRequiresDrain.value ? t('plugins.installDialog.drain.noticeRequired') : message(e);
+      if (purchaseError) {
+        plugin.purchase_required = true;
+        await refreshEntitlement();
+      }
     }
   }
   finally { if (!disposed) installing.value = false; }

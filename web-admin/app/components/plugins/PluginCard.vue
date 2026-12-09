@@ -68,14 +68,14 @@
       </div>
     </div>
     <div
-      class="px-4 py-3 border-t border-[var(--border-color)] flex items-center justify-between"
+      class="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-color)] px-4 py-3"
     >
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         <UBadge v-for="t in plugin.tags" :key="t" variant="soft" size="xs">{{
           t
         }}</UBadge>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         <UBadge
           v-if="isSystemEnabled"
           :color="isTenantEnabled ? 'success' : 'neutral'"
@@ -92,7 +92,14 @@
           >管理</UButton
         >
         <UButton
-          v-if="canManageTenant && isSystemEnabled"
+          v-if="plugin.purchaseRequired && canManageTenant"
+          size="xs"
+          color="neutral"
+          variant="outline"
+          @click="$emit('view-entitlement', plugin)"
+        >{{ t('plugins.purchase.view') }}</UButton>
+        <UButton
+          v-if="canManageTenant && isSystemEnabled && (!plugin.purchaseRequired || isTenantEnabled)"
           size="xs"
           :variant="isTenantEnabled ? 'outline' : 'solid'"
           :color="isTenantEnabled ? 'error' : 'primary'"
@@ -127,6 +134,7 @@ export type MarketplacePlugin = {
   installs: number;
   icon?: string;
   tags: string[];
+  purchaseRequired?: boolean;
 };
 
 const props = defineProps<{
@@ -145,7 +153,9 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: "install", plugin: MarketplacePlugin): void;
   (e: "toggle-tenant", plugin: MarketplacePlugin): void;
+  (e: "view-entitlement", plugin: MarketplacePlugin): void;
 }>();
+const { t } = useI18n();
 
 // 图片加载错误状态
 const imageError = ref(false);

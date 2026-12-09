@@ -158,7 +158,7 @@ func (p *pluginToolRuntime) prepare(ctx context.Context, id evidence.ToolRunIden
 			return nil
 		},
 		Invoke: func(ctx context.Context, raw []byte) ([]byte, error) {
-			callCtx, cancel := context.WithTimeout(ctx, bound.timeout)
+			callCtx, cancel := context.WithTimeout(reqctx.WithTenantUUID(ctx, id.TenantUUID), bound.timeout)
 			defer cancel()
 			return bound.runtime.InvokePinnedHTTP(callCtx, bound.proof, plugin_mgr.PinnedHTTPRequest{Method: bound.protocol.Method, Path: bound.protocol.Endpoint, Body: raw, Headers: map[string]string{"X-PowerX-Tool-Tenant-UUID": id.TenantUUID, "X-PowerX-Tool-Subject-UUID": reqctx.GetUserUUID(ctx), "X-PowerX-Tool-Capability": tool.ToolKey, "X-PowerX-Trace-ID": id.TraceID}})
 		},

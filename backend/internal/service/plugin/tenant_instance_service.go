@@ -41,8 +41,9 @@ type TenantPluginInstance struct {
 }
 
 type TenantPluginInstanceService struct {
-	repo            *reposetting.PluginInstanceConfigRepository
-	namespaceOwners map[string]string
+	repo             *reposetting.PluginInstanceConfigRepository
+	namespaceOwners  map[string]string
+	checkEntitlement func(context.Context, string, string) error
 }
 
 func NewTenantPluginInstanceService(db *gorm.DB) *TenantPluginInstanceService {
@@ -51,6 +52,12 @@ func NewTenantPluginInstanceService(db *gorm.DB) *TenantPluginInstanceService {
 
 func NewTenantPluginInstanceServiceWithRepository(repo *reposetting.PluginInstanceConfigRepository) *TenantPluginInstanceService {
 	return &TenantPluginInstanceService{repo: repo}
+}
+
+// WithEntitlementCheck installs the same commercial policy for enable and runtime access.
+func (s *TenantPluginInstanceService) WithEntitlementCheck(check func(context.Context, string, string) error) *TenantPluginInstanceService {
+	s.checkEntitlement = check
+	return s
 }
 
 // WithEventFabricNamespaceOwners 接受 Core 注入的归属配置，不读取插件或请求体中的命名空间授权。
@@ -144,6 +151,13 @@ func (s *TenantPluginInstanceService) Enable(ctx context.Context, tenantUUID str
 	}
 	if err := s.EnsurePluginAcceptsNewUsage(ctx, pluginID); err != nil {
 		return nil, "", "", err
+	}
+	if s.checkEntitlement != nil {
+		if err := s.checkEntitlement(ctx, tenantUUID, pluginID); err != nil {
+			return nil, "", "", err
+		}
+	} else if p.InstallOrigin.PurchaseRequired {
+		return nil, "", "", dto.NewErrorWithCode(http.StatusServiceUnavailable, "plugin_purchase_unavailable", "暂时无法核实插件授权", nil)
 	}
 
 	clientID, clientSecret, err := s.ensureCredentials(ctx, tenantUUID, pluginID)
@@ -377,6 +391,9 @@ func (s *TenantPluginInstanceService) RequireEnabled(ctx context.Context, tenant
 	}
 	if !enabled {
 		return dto.NewErrorWithCode(http.StatusForbidden, ErrCodeTenantPluginDisabled, "当前租户未启用该插件", errors.New("tenant plugin instance disabled"))
+	}
+	if s.checkEntitlement != nil {
+		return s.checkEntitlement(ctx, tenantUUID, pluginID)
 	}
 	return nil
 }

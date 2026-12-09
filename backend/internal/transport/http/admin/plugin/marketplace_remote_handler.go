@@ -64,6 +64,22 @@ func MarketplaceVersionsHandler(deps *shared.Deps) gin.HandlerFunc {
 	}
 }
 
+func MarketplaceEntitlementHandler(deps *shared.Deps) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		tenantUUID, ok := tenantUUIDFromGin(c)
+		if !ok {
+			return
+		}
+		c.Header("Cache-Control", "private, no-store")
+		result, err := deps.PluginMarketplace.Entitlement(c.Request.Context(), c.Param("plugin_id"), tenantUUID)
+		if err != nil {
+			respondMarketError(c, err)
+			return
+		}
+		dto.ResponseSuccess(c, result)
+	}
+}
+
 // MarketplaceInstallHandler 只接受目录 ID 和明确版本，不接受客户端下载 URL/校验和。
 // 下载后复用本地安装器及同一个租户启用收尾流程。
 func MarketplaceInstallHandler(deps *shared.Deps) gin.HandlerFunc {
@@ -109,7 +125,12 @@ func MarketplaceInstallHandler(deps *shared.Deps) gin.HandlerFunc {
 			respondPluginRuntimeUnavailable(c, err)
 			return
 		}
-		provider, err := deps.PluginMarketplace.Provider(c.Request.Context(), req.PluginID)
+		tenantUUID, err := reqctx.CanonicalTenantUUID(reqctx.GetTenantUUID(c.Request.Context()))
+		if err != nil {
+			dto.ResponseError(c, 400, "PLUGIN_INSTALL_TENANT_CONTEXT_REQUIRED", err)
+			return
+		}
+		provider, origin, err := deps.PluginMarketplace.InstallSource(c.Request.Context(), req.PluginID)
 		if err != nil {
 			respondMarketError(c, err)
 			return
@@ -141,19 +162,19 @@ func MarketplaceInstallHandler(deps *shared.Deps) gin.HandlerFunc {
 			return
 		}
 
-		attempt, err := deps.PluginMarketplace.BeginInstall(req.PluginID, req.Version, reqctx.GetTenantUUID(c.Request.Context()), req.Enable, priorRevision)
+		attempt, err := deps.PluginMarketplace.BeginInstall(req.PluginID, req.Version, tenantUUID, req.Enable, priorRevision)
 		if err != nil {
 			respondMarketError(c, err)
 			return
 		}
-		download, err := deps.PluginMarketplace.ResolveDownload(c.Request.Context(), req.PluginID, req.Version, reqctx.GetTenantUUID(c.Request.Context()), attempt)
+		download, err := deps.PluginMarketplace.ResolveDownload(c.Request.Context(), req.PluginID, req.Version, tenantUUID, attempt)
 		if err != nil {
 			logMarketplaceReportError(c.Request.Context(), deps.PluginMarketplace.RecordOperationFailed(attempt, err, "POWERX_DOWNLOAD_FAILED"))
 			respondMarketError(c, err)
 			return
 		}
 		p, err := mgr.InstallFromURL(c.Request.Context(), download.SignedURL, download.SHA256, "", plugin_mgr.InstallOptions{
-			Origin:   deps.PluginMarketplace.Origin(),
+			Origin:   origin,
 			Provider: provider, Force: req.Replace, ExpectedRevision: req.ExpectedRevision, AutoEnable: req.Enable, ConfirmLegacyProvider: req.ConfirmLegacyProvider,
 			VerifyChecksum: true, ExpectedPluginID: req.PluginID, ExpectedVersion: req.Version, ExpectedSize: download.Size,
 			DownloadVerified: func(_ context.Context, verified plugin_mgr.DownloadVerification) error {

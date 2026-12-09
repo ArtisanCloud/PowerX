@@ -32,9 +32,10 @@ import (
 )
 
 type Options struct {
-	Namespace    string
-	UserIssuer   string
-	UserAudience string
+	Namespace        string
+	UserIssuer       string
+	UserAudience     string
+	CheckEntitlement func(context.Context, string, string) error
 }
 type Service struct {
 	db              *gorm.DB
@@ -67,6 +68,10 @@ var pluginPattern = regexp.MustCompile(`^[a-zA-Z0-9]+(?:[._-][a-zA-Z0-9]+)+$`)
 
 func NewService(db *gorm.DB, store cache.ICache, opts Options) *Service {
 	return &Service{db: db, repo: iamrepo.NewPluginIdentityRepository(db), store: store, opts: opts, clock: time.Now}
+}
+
+func (s *Service) requireTenantPlugin(ctx context.Context, tenantUUID, pluginID string) error {
+	return plugin.NewTenantPluginInstanceService(s.db).WithEntitlementCheck(s.opts.CheckEntitlement).RequireEnabled(ctx, tenantUUID, pluginID)
 }
 func hash(value string) string {
 	sum := sha256.Sum256([]byte(value))
@@ -211,7 +216,11 @@ func (s *Service) subject(ctx context.Context, p proof) (models.User, models.Mem
 			return user, member, rejected(403, "IAM_CONTEXT_USER_FORBIDDEN", "member_disabled")
 		}
 	}
-	if err := plugin.NewTenantPluginInstanceService(s.db).RequireEnabled(ctx, p.TenantUUID, p.PluginID); err != nil {
+	if err := s.requireTenantPlugin(ctx, p.TenantUUID, p.PluginID); err != nil {
+		switch dto.CodeOf(err) {
+		case "plugin_purchase_required", "plugin_entitlement_inactive", "plugin_purchase_unavailable":
+			return user, member, rejected(dto.StatusCode(err), dto.CodeOf(err), dto.CodeOf(err))
+		}
 		if dto.StatusCode(err) == 403 {
 			return user, member, rejected(403, "IAM_CONTEXT_PLUGIN_FORBIDDEN", "plugin_not_enabled")
 		}
