@@ -36,10 +36,10 @@ const hostValuesFileName = "host-values.yaml"
 var pluginDatabaseBindingNamespace = uuid.MustParse("28943ca2-58c5-5f53-8df5-a20a162f4452")
 
 func (m *managerImpl) generateHostConfig(man plugin_mgr.Manifest, destRoot string, seed *plugin_mgr.HostConfig) (*plugin_mgr.HostConfig, error) {
-	return m.generateHostConfigWithCredential(man, destRoot, seed, nil)
+	return m.generateHostConfigWithCredential(man, destRoot, seed, nil, nil)
 }
 
-func (m *managerImpl) generateHostConfigWithCredential(man plugin_mgr.Manifest, destRoot string, seed *plugin_mgr.HostConfig, runtimeCred *PluginRuntimeCredential) (*plugin_mgr.HostConfig, error) {
+func (m *managerImpl) generateHostConfigWithCredential(man plugin_mgr.Manifest, destRoot string, seed *plugin_mgr.HostConfig, runtimeCred *PluginRuntimeCredential, dbSection *databaseSection) (*plugin_mgr.HostConfig, error) {
 	deploymentEnv, err := m.requireDeploymentEnv()
 	if err != nil {
 		return nil, err
@@ -80,64 +80,6 @@ func (m *managerImpl) generateHostConfigWithCredential(man plugin_mgr.Manifest, 
 	structured["generated_at"] = now.Format(time.RFC3339)
 	setNestedValue(structured, []string{"deployment", "env"}, deploymentEnv)
 
-	// 注入数据库 DSN + Schema（若宿主配置可用）
-	dbSection, err := m.provisionDatabaseSection(man.ID)
-	if err != nil {
-		return nil, err
-	}
-	if dbSection != nil {
-		logger.InfoF(logger.WithLogFields(context.Background(), map[string]interface{}{
-			"module":         "plugin.database_binding",
-			"plugin_id":      dbSection.PluginKey,
-			"plugin_uuid":    dbSection.PluginUUID,
-			"binding_uuid":   dbSection.BindingUUID,
-			"deployment_env": dbSection.DeploymentEnv,
-			"schema":         dbSection.Schema,
-			"database_user":  dbSection.User,
-		}), "[plugin-database-binding] created")
-		if dbSection.DSN != "" {
-			setNestedValue(structured, []string{"database", "dsn"}, dbSection.DSN)
-			selected["POWERX_DB_DSN"] = dbSection.DSN
-		}
-		if dbSection.Schema != "" {
-			setNestedValue(structured, []string{"database", "schema"}, dbSection.Schema)
-			selected["POWERX_PLUGIN_DB_SCHEMA"] = dbSection.Schema
-			selected["POWERX_DB_SCHEMA"] = dbSection.Schema
-		}
-		if dbSection.User != "" {
-			setNestedValue(structured, []string{"database", "user"}, dbSection.User)
-			selected["POWERX_DB_USERNAME"] = dbSection.User
-		}
-		if dbSection.Password != "" {
-			setNestedValue(structured, []string{"database", "password"}, dbSection.Password)
-			selected["POWERX_DB_PASSWORD"] = dbSection.Password
-		}
-		if dbSection.Driver != "" {
-			setNestedValue(structured, []string{"database", "driver"}, dbSection.Driver)
-		}
-		if dbSection.SearchPath != "" {
-			setNestedValue(structured, []string{"database", "search_path"}, dbSection.SearchPath)
-		}
-		if dbSection.UserHost != "" {
-			setNestedValue(structured, []string{"database", "user_host"}, dbSection.UserHost)
-		}
-		setNestedValue(structured, []string{"database", "managed"}, dbSection.Managed)
-		setNestedValue(structured, []string{"database", "deployment_env"}, dbSection.DeploymentEnv)
-		setNestedValue(structured, []string{"database", "plugin_key"}, dbSection.PluginKey)
-		setNestedValue(structured, []string{"database", "plugin_uuid"}, dbSection.PluginUUID)
-		setNestedValue(structured, []string{"database", "binding_uuid"}, dbSection.BindingUUID)
-		// 共享库回退模式必须显式剔除隔离字段，避免 values.example 里的默认值（例如 public）被误带入清理流程。
-		if !dbSection.Managed {
-			deleteNestedValue(structured, []string{"database", "schema"})
-			deleteNestedValue(structured, []string{"database", "search_path"})
-			deleteNestedValue(structured, []string{"database", "user"})
-			deleteNestedValue(structured, []string{"database", "password"})
-			deleteNestedValue(structured, []string{"database", "user_host"})
-			delete(selected, "POWERX_PLUGIN_DB_SCHEMA")
-			delete(selected, "POWERX_DB_SCHEMA")
-		}
-	}
-
 	// Server 部分：仅在宿主显式指定时覆盖 bind_addr，避免固定端口
 	if bindOverride != "" {
 		setNestedValue(structured, []string{"server", "bind_addr"}, bindOverride)
@@ -168,6 +110,67 @@ func (m *managerImpl) generateHostConfigWithCredential(man plugin_mgr.Manifest, 
 		selected = mergeStringMapOverride(selected, seed.Values)
 		structured = mergeHostSpecMissing(structured, seed.Spec)
 	}
+	// 替换沿用已验证的宿主绑定。首次安装才创建数据库凭据。
+	if dbSection == nil {
+		dbSection, err = m.provisionDatabaseSection(man.ID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if dbSection != nil {
+		logger.InfoF(logger.WithLogFields(context.Background(), map[string]interface{}{
+			"module":         "plugin.database_binding",
+			"plugin_id":      dbSection.PluginKey,
+			"plugin_uuid":    dbSection.PluginUUID,
+			"binding_uuid":   dbSection.BindingUUID,
+			"deployment_env": dbSection.DeploymentEnv,
+			"schema":         dbSection.Schema,
+			"database_user":  dbSection.User,
+		}), "[plugin-database-binding] configured")
+		if dbSection.DSN != "" {
+			setNestedValue(structured, []string{"database", "dsn"}, dbSection.DSN)
+			selected["POWERX_DB_DSN"] = dbSection.DSN
+		}
+		if dbSection.Schema != "" {
+			setNestedValue(structured, []string{"database", "schema"}, dbSection.Schema)
+			selected["POWERX_PLUGIN_DB_SCHEMA"] = dbSection.Schema
+			selected["POWERX_DB_SCHEMA"] = dbSection.Schema
+		}
+		if dbSection.User != "" {
+			setNestedValue(structured, []string{"database", "user"}, dbSection.User)
+			selected["POWERX_DB_USERNAME"] = dbSection.User
+		}
+		if dbSection.Password != "" {
+			setNestedValue(structured, []string{"database", "password"}, dbSection.Password)
+			selected["POWERX_DB_PASSWORD"] = dbSection.Password
+		}
+		if dbSection.Driver != "" {
+			selected["POWERX_DB_DRIVER"] = dbSection.Driver
+			setNestedValue(structured, []string{"database", "driver"}, dbSection.Driver)
+		}
+		if dbSection.SearchPath != "" {
+			setNestedValue(structured, []string{"database", "search_path"}, dbSection.SearchPath)
+		}
+		if dbSection.UserHost != "" {
+			setNestedValue(structured, []string{"database", "user_host"}, dbSection.UserHost)
+		}
+		setNestedValue(structured, []string{"database", "managed"}, dbSection.Managed)
+		setNestedValue(structured, []string{"database", "deployment_env"}, dbSection.DeploymentEnv)
+		setNestedValue(structured, []string{"database", "plugin_key"}, dbSection.PluginKey)
+		setNestedValue(structured, []string{"database", "plugin_uuid"}, dbSection.PluginUUID)
+		setNestedValue(structured, []string{"database", "binding_uuid"}, dbSection.BindingUUID)
+		// 共享库回退模式必须显式剔除隔离字段，避免 values.example 里的默认值（例如 public）被误带入清理流程。
+		if !dbSection.Managed {
+			deleteNestedValue(structured, []string{"database", "schema"})
+			deleteNestedValue(structured, []string{"database", "search_path"})
+			deleteNestedValue(structured, []string{"database", "user"})
+			deleteNestedValue(structured, []string{"database", "password"})
+			deleteNestedValue(structured, []string{"database", "user_host"})
+			delete(selected, "POWERX_PLUGIN_DB_SCHEMA")
+			delete(selected, "POWERX_DB_SCHEMA")
+		}
+	}
+
 	if err := m.applyDelegatedHostContract(selected, structured, man.ID, runtimeCred); err != nil {
 		return nil, err
 	}
@@ -980,6 +983,33 @@ func (m *managerImpl) validatePluginDatabaseBinding(pluginID string, hostCfg *pl
 		}
 	}
 	return nil
+}
+
+func (m *managerImpl) installedDatabaseSection(pluginID string, hostCfg *plugin_mgr.HostConfig) (*databaseSection, error) {
+	if err := m.validatePluginDatabaseBinding(pluginID, hostCfg); err != nil {
+		return nil, err
+	}
+	spec := hostCfg.Spec["database"].(map[string]any)
+	driver := normalizeDriver(getStringFromMap(spec, "driver"))
+	dsn, password := getStringFromMap(spec, "dsn"), getStringFromMap(spec, "password")
+	managed, _ := boolFromMap(spec, "managed")
+	if !managed || (driver != "postgres" && driver != "mysql") || dsn == "" || password == "" {
+		return nil, fmt.Errorf("plugin %s managed database configuration is incomplete; run explicit repair before replacement", pluginID)
+	}
+	return &databaseSection{
+		Driver:        driver,
+		DSN:           dsn,
+		Password:      password,
+		Managed:       true,
+		Schema:        getStringFromMap(spec, "schema"),
+		User:          getStringFromMap(spec, "user"),
+		UserHost:      getStringFromMap(spec, "user_host"),
+		SearchPath:    getStringFromMap(spec, "search_path"),
+		DeploymentEnv: getStringFromMap(spec, "deployment_env"),
+		PluginKey:     getStringFromMap(spec, "plugin_key"),
+		PluginUUID:    getStringFromMap(spec, "plugin_uuid"),
+		BindingUUID:   getStringFromMap(spec, "binding_uuid"),
+	}, nil
 }
 
 func pluginSlug(id string) string {

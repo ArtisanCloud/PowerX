@@ -28,13 +28,21 @@ func TestSingleInstallReplacesSourceAndVersionPreservingConfig(t *testing.T) {
 	var preview *plugin_mgr.ReplacementRequiredError
 	require.ErrorAs(t, err, &preview)
 	require.Equal(t, old.Revision, preview.Current.Revision)
-	installed, err := m.InstallFromFile(ctx, target, replacementOptions(old))
+	m.databaseSectionBuilder = func(string) (*databaseSection, error) {
+		t.Error("replacement tried to provision database credentials again")
+		return nil, errors.New("unexpected database provisioning")
+	}
+	opts := replacementOptions(old)
+	opts.HostConfigSeed = &plugin_mgr.HostConfig{Values: map[string]string{"POWERX_DB_DSN": "invalid-override"}}
+	installed, err := m.InstallFromFile(ctx, target, opts)
 	require.NoError(t, err)
 	require.Equal(t, []string{"0.2.0"}, m.opts.Registry.ListVersions(ctx, installed.ID))
 	require.NotEqual(t, old.Revision, installed.Revision)
 	require.Equal(t, "marketplace", installed.InstallOrigin.Type)
 	require.Equal(t, "preserve-me", installed.HostConfig.Values["BUSINESS_SETTING"])
 	require.Equal(t, "keep-me", installed.HostConfig.Spec["business"].(map[string]any)["setting"])
+	require.Equal(t, old.HostConfig.Spec["database"], installed.HostConfig.Spec["database"])
+	require.Equal(t, old.HostConfig.Values["POWERX_DB_DSN"], installed.HostConfig.Values["POWERX_DB_DSN"])
 	_, err = os.Stat(old.Paths.Root)
 	require.True(t, os.IsNotExist(err))
 	backups, err := filepath.Glob(filepath.Join(root, ".powerx-install-backups", "replace-*", "previous", "backend", "bin", "plugin"))
