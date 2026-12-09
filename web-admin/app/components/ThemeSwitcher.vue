@@ -1,48 +1,34 @@
 <script setup lang="ts">
-import { computed } from "vue";
-import { useColorMode } from "#imports";
 import { usePluginBridge } from "~/composables/usePluginBridge";
 
-type ThemeKey = "system" | "light" | "dark";
-
+const { t } = useI18n();
 const colorMode = useColorMode();
-usePluginBridge(); // ensure bridge watchers stay active for theme sync
+const { public: config } = useRuntimeConfig();
+usePluginBridge();
 
-const normalizePreference = (value?: string | null): ThemeKey => {
-  const v = String(value ?? "").trim().toLowerCase();
-  if (v === "dark" || v === "light") return v;
-  return "system";
-};
-
-const current = computed<ThemeKey>(() =>
-  normalizePreference(colorMode.preference)
-);
-
-function apply(t: ThemeKey) {
-  colorMode.preference = t;
-}
+const themes = [
+  { key: "light", icon: "i-heroicons-sun" },
+  { key: "dark", icon: "i-heroicons-moon" },
+  { key: "system", icon: "i-heroicons-computer-desktop" },
+] as const;
+const active = computed(() => themes.find(theme => theme.key === colorMode.preference) ?? themes[2]);
+const items = computed(() => themes.map(theme => ({
+  label: t(`header.theme.${theme.key}`),
+  icon: theme.icon,
+  type: "checkbox" as const,
+  checked: active.value.key === theme.key,
+  onSelect: () => { colorMode.preference = theme.key; },
+})));
 </script>
 
 <template>
-  <!-- 你可以把这段替换成你原来的 UI 组件；关键是 onSelect/@click 调用 apply(...) -->
-  <UDropdownMenu
-    :items="[[
-      { label: 'System', onSelect: () => apply('system') },
-      { label: 'Light',  onSelect: () => apply('light')  },
-      { label: 'Dark',   onSelect: () => apply('dark')   },
-    ]]"
-  >
-    <UButton variant="ghost" size="sm" class="flex items-center gap-2">
-      <UIcon
-        class="w-5 h-5"
-        :name="current==='dark'
-          ? 'i-heroicons-moon-20-solid'
-          : current==='light'
-          ? 'i-heroicons-sun-20-solid'
-          : 'i-heroicons-computer-desktop-20-solid'"
-      />
-      <span class="hidden sm:inline">{{ current }}</span>
-      <UIcon name="i-heroicons-chevron-down-20-solid" class="w-4 h-4" />
-    </UButton>
+  <UDropdownMenu v-if="config.enableThemeSwitch && !config.forceTheme" :items="items" :content="{ align: 'end' }">
+    <UButton
+      variant="ghost"
+      size="sm"
+      :icon="active.icon"
+      :aria-label="t('header.theme.label')"
+      :title="t('header.theme.label')"
+    />
   </UDropdownMenu>
 </template>

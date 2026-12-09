@@ -2089,6 +2089,7 @@
     }
   },
   "header": {
+    "theme": {"label": "테마 변경", "light": "라이트", "dark": "다크", "system": "시스템 설정"},
     "profile": "프로필",
     "settings": "설정",
     "logout": "로그아웃",

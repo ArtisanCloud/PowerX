@@ -55,6 +55,7 @@ export function readAdminOverlay(directory) {
       }
     }
   }
+  collect('app/layouts')
   collect('app/pages')
   collect('app/components')
   return { root, files, profile: { id, name, groups, manifestDigest } }
