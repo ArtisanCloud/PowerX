@@ -2089,6 +2089,7 @@
     }
   },
   "header": {
+    "theme": {"label": "テーマを切り替える", "light": "ライト", "dark": "ダーク", "system": "システム設定に従う"},
     "profile": "プロフィール",
     "settings": "設定",
     "logout": "ログアウト",

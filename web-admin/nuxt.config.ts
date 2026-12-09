@@ -6,6 +6,8 @@ import { generate as generateBuildFingerprint } from "./scripts/build-fingerprin
 import { createGeneratedWatchIgnore, generatedSourceIgnores } from "./scripts/dev-watch-ignore.mjs";
 
 const overlay = readAdminOverlay(process.env.POWERX_ADMIN_OVERLAY_DIR);
+const defaultTheme = process.env.NUXT_DEFAULT_THEME || (overlay ? "light" : "auto");
+const initialTheme = process.env.NUXT_FORCE_THEME || defaultTheme;
 
 const ignoreGeneratedOutput = createGeneratedWatchIgnore(
   fileURLToPath(new URL(".", import.meta.url)),
@@ -94,7 +96,7 @@ export default defineNuxtConfig({
   },
 
   colorMode: {
-    preference: "dark",
+    preference: initialTheme === "auto" ? "system" : initialTheme,
     fallback: "light",
     storageKey: "powerx-color-mode",
   },
@@ -120,7 +122,7 @@ export default defineNuxtConfig({
       enableLanguageSwitch: process.env.NUXT_ENABLE_LANGUAGE_SWITCH !== "false",
 
       // 主题配置
-      defaultTheme: process.env.NUXT_DEFAULT_THEME || "auto",
+      defaultTheme,
       availableThemes: process.env.NUXT_AVAILABLE_THEMES || "light,dark,auto",
       forceTheme: process.env.NUXT_FORCE_THEME || undefined,
       enableThemeSwitch: process.env.NUXT_ENABLE_THEME_SWITCH !== "false",

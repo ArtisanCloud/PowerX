@@ -4366,6 +4366,7 @@
   "privacyPolicy": "隐私政策",
   "termsOfService": "服务条款",
   "header": {
+    "theme": {"label": "切换主题", "light": "浅色", "dark": "深色", "system": "跟随系统"},
     "searchPlaceholder": "搜索…",
     "profile": "个人中心",
     "settings": "设置",

@@ -4221,6 +4221,7 @@
   "privacyPolicy": "Privacy Policy",
   "termsOfService": "Terms of Service",
   "header": {
+    "theme": {"label": "Switch theme", "light": "Light", "dark": "Dark", "system": "System"},
     "searchPlaceholder": "Search…",
     "profile": "Profile",
     "settings": "Settings",

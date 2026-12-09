@@ -8,9 +8,8 @@
         <span class="text-gray-500">{{ $t("home.footer") }}</span>
       </div>
       <div class="flex items-center gap-4">
-        <!-- 语言/主题切换器 -->
+        <!-- 语言切换器 -->
         <LanguageSwitcher />
-        <ThemeSwitcher />
         <!-- 原有链接 -->
         <NuxtLink :to="$localePath('/about')" class="hover:text-gray-900">{{
           $t("intro.footer.aboutUs")
@@ -31,5 +30,4 @@
 <script setup lang="ts">
 // 依赖已有的切换器组件
 import LanguageSwitcher from "@/components/LanguageSwitcher.vue";
-import ThemeSwitcher from "@/components/ThemeSwitcher.vue";
 </script>

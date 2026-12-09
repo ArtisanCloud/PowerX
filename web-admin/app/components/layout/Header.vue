@@ -461,7 +461,7 @@ const getSearchResultTypeIcon = (type: string) => {
     </div>
 
     <!-- 中间：搜索框 -->
-    <div class="flex-1 max-w-lg mx-8">
+    <div class="mx-1 min-w-0 max-w-lg flex-1 sm:mx-8">
       <div class="relative">
         <UInput
           v-model="searchQuery"
@@ -509,7 +509,8 @@ const getSearchResultTypeIcon = (type: string) => {
     </div>
 
     <!-- 右侧：操作按钮 -->
-    <div class="flex items-center space-x-4">
+    <div class="flex shrink-0 items-center gap-1 sm:gap-4">
+      <ThemeSwitcher />
       <!-- 通知 -->
       <UPopover v-model:open="bellOpen" :content="{ align: 'end' }">
         <UButton variant="ghost" size="sm" class="relative" :aria-label="t('header.notifications.viewAll')">
