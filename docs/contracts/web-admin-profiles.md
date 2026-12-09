@@ -12,13 +12,14 @@ Workspace/
   example-powerx-admin/
     powerx-admin.json
     preview/accounts.png
+    app/layouts/default.vue
     app/pages/settings/users/index.vue
     app/components/brand/PowerXBrand.vue
 ```
 
 The build discovers a single sibling directory ending in `-powerx-admin` with a manifest. Set `POWERX_ADMIN_OVERLAY_DIR` to select an explicit directory, relative to the PowerX repository or absolute. A missing explicit manifest or multiple candidates fails the build. Use `POWERX_ADMIN_BUILD=ops` for a standalone official ops bundle. Only build trusted source repositories.
 
-A view must match an existing `app/pages/**/*.vue` or `app/components/**/*.vue` path. The standard router owns the URL, page metadata, layout and middleware. Override Vue views can import Core components and composables with `~/`. Component boundaries forward attributes, events and slots. A React application requires its own integration boundary. The v1 loader accepts Vue single-file components.
+A view must match an existing `app/layouts/**/*.vue`, `app/pages/**/*.vue` or `app/components/**/*.vue` path. The standard router owns the URL, page metadata, layout selection and middleware. A customer layout renders the page through its default slot. Override Vue views can import Core components and composables with `~/`. Component boundaries forward attributes, events and slots. A React application requires its own integration boundary. The v1 loader accepts Vue single-file components.
 
 ## Manifest
 
