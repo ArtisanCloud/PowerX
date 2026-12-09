@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strconv"
 	"testing"
 
@@ -42,7 +43,20 @@ func TestInstallationMatchesPublisherRegardlessOfSource(t *testing.T) {
 
 func TestCatalogFiltersAcrossRemotePages(t *testing.T) {
 	var pages []int
+	var lookups [][]string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/plugins/catalog/version-availability" {
+			query := r.URL.Query()
+			lookups = append(lookups, query["plugin"])
+			if query.Get("os") != runtime.GOOS || query.Get("arch") != runtime.GOARCH || query.Get("core_version") != "1.0.0" {
+				http.Error(w, "wrong host", http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]market.VersionAvailability{
+				"com.test.100": {OwnerDevID: "developer", CompatibleVersion: "0.9.0", InstalledDelisted: true},
+			}})
+			return
+		}
 		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 		pages = append(pages, page)
 		items := []market.Plugin{}
@@ -66,6 +80,10 @@ func TestCatalogFiltersAcrossRemotePages(t *testing.T) {
 	require.Len(t, result.Items, 1)
 	require.Equal(t, "com.test.100", result.Items[0].ID)
 	require.Equal(t, "installed", result.Items[0].Installation.Status)
+	require.Equal(t, [][]string{{"com.test.100@1.0.0"}}, lookups)
+	require.Equal(t, "1.0.0", result.Items[0].Installation.Version)
+	require.Equal(t, &market.VersionAvailability{OwnerDevID: "developer", CompatibleVersion: "0.9.0", InstalledDelisted: true}, result.Items[0].Availability)
+	require.Empty(t, result.Items[0].UpgradeVersion)
 	result, err = s.Catalog(context.Background(), 2, 12, "installed")
 	require.NoError(t, err)
 	require.Empty(t, result.Items)
@@ -75,7 +93,11 @@ func TestCatalogFiltersAcrossRemotePages(t *testing.T) {
 }
 
 func TestUnavailableInventoryNeverReportsNotInstalled(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/plugins" {
+			http.NotFound(w, r)
+			return
+		}
 		_, _ = w.Write([]byte(`{"code":0,"data":{"items":[{"id":"com.test.demo"}],"total":1,"page":1,"size":12}}`))
 	}))
 	defer server.Close()
@@ -84,7 +106,27 @@ func TestUnavailableInventoryNeverReportsNotInstalled(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, result.InventoryReady)
 	require.Equal(t, "unknown", result.Items[0].Installation.Status)
+	require.Nil(t, result.Items[0].Availability)
 	_, err = s.Catalog(context.Background(), 1, 12, "installed")
 	require.ErrorContains(t, err, "无法读取")
 	require.NotContains(t, err.Error(), "private")
+}
+
+func TestNewerMarketplaceVersionRequiresHigherSemVer(t *testing.T) {
+	for _, tc := range []struct {
+		candidate, installed string
+		newer                bool
+	}{
+		{"1.10.0", "v1.9.0", true},
+		{"0.1.8", "0.1.8-rc.1", true},
+		{"0.1.8-rc.2", "0.1.8", false},
+		{"0.1.8+rebuild", "0.1.8", false},
+		{"0.1.6", "0.1.7", false},
+		{"", "0.1.7", false},
+		{"0.1.8", "unknown", false},
+	} {
+		t.Run(tc.candidate+"/"+tc.installed, func(t *testing.T) {
+			require.Equal(t, tc.newer, isNewerMarketplaceVersion(tc.candidate, tc.installed))
+		})
+	}
 }

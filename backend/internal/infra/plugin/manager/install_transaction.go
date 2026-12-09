@@ -73,7 +73,7 @@ func (m *managerImpl) InstallFromFile(ctx context.Context, src string, opts plug
 			return result, installConflict("PLUGIN_INSTALL_CHANGED", "原安装已变化，请刷新后重试")
 		}
 		opts.Force = false
-		return m.installDirectory(ctx, src, opts, installRevision(opts.InstallationRevision), nil, nil)
+		return m.installDirectory(ctx, src, opts, installRevision(opts.InstallationRevision), nil, nil, nil)
 	}
 	if opts.ExpectedRevision != "" && old.Revision != opts.ExpectedRevision {
 		return result, installConflict("PLUGIN_INSTALL_CHANGED", "当前安装已变化，请刷新后重新确认替换")
@@ -143,7 +143,8 @@ func (m *managerImpl) InstallFromFile(ctx context.Context, src string, opts plug
 			return result, plugin_mgr.Wrap(plugin_mgr.CodeLifecycleError, err, plugin_mgr.WithOp("install_file.runtime_credential_preflight"))
 		}
 	}
-	if err := m.validatePluginDatabaseBinding(old.ID, old.HostConfig); err != nil {
+	database, err := m.installedDatabaseSection(old.ID, old.HostConfig)
+	if err != nil {
 		return result, err
 	}
 	targetRoot := filepath.Join(m.opts.InstalledRoot, man.ID, man.Version)
@@ -254,7 +255,7 @@ func (m *managerImpl) InstallFromFile(ctx context.Context, src string, opts plug
 	if !localUpload {
 		opts.Metadata = old.InstallMetadata
 	}
-	result, installErr = m.installDirectory(ctx, stage, opts, revision, credential, func(desc Descriptor) error {
+	result, installErr = m.installDirectory(ctx, stage, opts, revision, credential, database, func(desc Descriptor) error {
 		return registry.commitSingleInstall(desc, old.Revision)
 	})
 	return result, installErr

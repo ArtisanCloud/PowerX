@@ -54,6 +54,15 @@ func MarketplaceCatalogHandler(deps *shared.Deps) gin.HandlerFunc {
 }
 func MarketplaceVersionsHandler(deps *shared.Deps) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if exact := c.Query("version"); exact != "" {
+			item, err := deps.PluginMarketplace.Version(c.Request.Context(), c.Param("plugin_id"), exact)
+			if err != nil {
+				respondMarketError(c, err)
+				return
+			}
+			dto.ResponseSuccess(c, market.Page[market.Version]{Items: []market.Version{item}, Total: 1, Page: 1, Size: 1})
+			return
+		}
 		page, size := marketPage(c)
 		result, err := deps.PluginMarketplace.Versions(c.Request.Context(), c.Param("plugin_id"), page, size)
 		if err != nil {

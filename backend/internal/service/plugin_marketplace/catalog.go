@@ -3,9 +3,12 @@ package plugin_marketplace
 import (
 	"context"
 	"runtime"
+	"strings"
+	"time"
 
 	market "github.com/ArtisanCloud/PowerX/internal/infra/plugin/marketplace"
 	"github.com/ArtisanCloud/PowerX/pkg/plugin_mgr"
+	"golang.org/x/mod/semver"
 )
 
 type Installation struct {
@@ -21,7 +24,9 @@ type Installation struct {
 
 type CatalogPlugin struct {
 	market.Plugin
-	Installation Installation `json:"installation"`
+	Installation   Installation                `json:"installation"`
+	Availability   *market.VersionAvailability `json:"availability,omitempty"`
+	UpgradeVersion string                      `json:"upgrade_version,omitempty"`
 }
 
 type Catalog struct {
@@ -106,6 +111,7 @@ func (s *Service) Catalog(ctx context.Context, page, size int, filter string) (C
 		}
 		if filter == "all" {
 			out.Total = remote.Total
+			s.loadCatalogAvailability(ctx, out.Items)
 			return out, nil
 		}
 		if int64(remotePage*remoteSize) >= remote.Total || len(remote.Items) == 0 {
@@ -127,5 +133,54 @@ func (s *Service) Catalog(ctx context.Context, page, size int, filter string) (C
 		end = out.Total
 	}
 	out.Items = out.Items[start:end]
+	s.loadCatalogAvailability(ctx, out.Items)
 	return out, nil
+}
+
+func (s *Service) loadCatalogAvailability(ctx context.Context, items []CatalogPlugin) {
+	if len(items) == 0 {
+		return
+	}
+	selections := make([]string, 0, len(items))
+	for _, item := range items {
+		if !validID.MatchString(item.ID) {
+			continue
+		}
+		selection := item.ID
+		version := item.Installation.Version
+		if item.Installation.Status == "installed" && len(version) <= 50 &&
+			semver.IsValid("v"+strings.TrimPrefix(version, "v")) {
+			selection += "@" + version
+		}
+		selections = append(selections, selection)
+	}
+	if len(selections) == 0 {
+		return
+	}
+	// Older marketplaces lack this read endpoint. Keep the catalogue and leave
+	// availability unknown if the optional summary is unavailable.
+	lookup, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	summaries, err := s.client.Availability(lookup, runtime.GOOS, runtime.GOARCH, s.coreVersion, selections)
+	if err != nil {
+		return
+	}
+	for i := range items {
+		item := &items[i]
+		summary, ok := summaries[item.ID]
+		if ok && item.OwnerDevID != "" && summary.OwnerDevID == item.OwnerDevID {
+			summary.InstalledDelisted = summary.InstalledDelisted && item.Installation.Status == "installed"
+			item.Availability = &summary
+			if item.Installation.Status == "installed" && item.Installation.CanReplace && item.Installation.Revision != "" &&
+				isNewerMarketplaceVersion(summary.CompatibleVersion, item.Installation.Version) {
+				item.UpgradeVersion = summary.CompatibleVersion
+			}
+		}
+	}
+}
+
+func isNewerMarketplaceVersion(candidate, installed string) bool {
+	candidate = "v" + strings.TrimPrefix(candidate, "v")
+	installed = "v" + strings.TrimPrefix(installed, "v")
+	return semver.IsValid(candidate) && semver.IsValid(installed) && semver.Compare(candidate, installed) > 0
 }

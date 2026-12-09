@@ -109,6 +109,23 @@ describe('remote marketplace', () => {
     expect(api.install).toHaveBeenCalledExactlyOnceWith(plugin.id, '1.2.0', { enable: true, replace: true, expected_revision: 'old-revision' });
     w.unmount();
   });
+  it('opens the exact higher version and preserves replacement confirmation', async () => {
+    api.catalog.mockResolvedValue({ ...catalog, items: [{ ...plugin, upgrade_version: "1.2.1", installation: {
+      status: 'installed', version: '1.2.0', origin: { type: 'marketplace' }, revision: 'old-revision', can_replace: true,
+    } }] });
+    api.versions.mockResolvedValue({ items: [version, { ...version, semver: '1.2.1' }], total: 2, page: 1, size: 2 });
+    const w = mount(RemoteMarketplace, { global }); await flushPromises();
+    await w.get('[data-testid="market-upgrade"]').trigger('click'); await flushPromises();
+    expect(api.versions).toHaveBeenCalledExactlyOnceWith(plugin.id, 1, '1.2.1');
+    expect(w.find('select').exists()).toBe(false);
+    const dialog = w.get('[role="dialog"]');
+    const submit = dialog.findAll('button').find(b => b.text() === 'plugins.remoteMarket.upgradeTo')!;
+    expect(submit.attributes('disabled')).toBeDefined();
+    await dialog.findAll('input[type="checkbox"]').at(-1)!.setValue(true);
+    await submit.trigger('click'); await flushPromises();
+    expect(api.install).toHaveBeenCalledExactlyOnceWith(plugin.id, '1.2.1', { enable: true, replace: true, expected_revision: 'old-revision' });
+    w.unmount();
+  });
   it('requires separate publisher binding and replacement confirmation for legacy installations', async () => {
     api.catalog.mockResolvedValue({ ...catalog, items: [{ ...plugin, installation: { status: 'source_conflict', version: '1.0.0', origin: { type: 'local' }, provider: { id: 'developer', authority: 'http://market.test/api/v1' }, revision: 'legacy-revision', can_replace: true, reason: 'provider_unconfirmed' } }] });
     const w = mount(RemoteMarketplace, { global }); await flushPromises();

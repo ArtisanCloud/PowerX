@@ -7,6 +7,11 @@ export interface MarketPlugin {
   summary: string;
   categories: string[];
   owner_dev_id: string;
+  upgrade_version?: string;
+  availability?: {
+    compatible_version?: string;
+    installed_delisted?: boolean;
+  };
   installation: {
     status: 'installed' | 'not_installed' | 'source_conflict' | 'unknown';
     version?: string;
@@ -62,8 +67,8 @@ export function useMarketplaceService() {
         ...plugin, installation: plugin.installation || { status: 'unknown' as const, origin: { type: 'unknown' as const } },
       })) };
     },
-    versions: async (id: string, page = 1) => unwrap<MarketPage<MarketVersion>>(await api.get(
-      `${base}/catalog/${encodeURIComponent(id)}/versions`, { params: { page, size: 20 } },
+    versions: async (id: string, page = 1, version?: string) => unwrap<MarketPage<MarketVersion>>(await api.get(
+      `${base}/catalog/${encodeURIComponent(id)}/versions`, { params: { page, size: 20, ...(version ? { version } : {}) } },
     )),
     install: async (id: string, version: string, options: { enable: boolean; replace?: boolean; expected_revision?: string; confirm_legacy_provider?: boolean }) => unwrap<{ installed: { id: string; version: string; state: string; revision: string; provider: PluginProviderIdentity; install_origin: PluginInstallOrigin }; enabled: boolean }>(await api.post(
       `${base}/install`, { plugin_id: id, version, ...options }, { timeout: 120000 },

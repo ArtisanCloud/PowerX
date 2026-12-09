@@ -22,6 +22,13 @@ type Plugin struct {
 	OwnerDevID string   `json:"owner_dev_id"`
 }
 
+// VersionAvailability is the public market's version summary for the target host.
+type VersionAvailability struct {
+	OwnerDevID        string `json:"owner_dev_id"`
+	CompatibleVersion string `json:"compatible_version,omitempty"`
+	InstalledDelisted bool   `json:"installed_delisted,omitempty"`
+}
+
 type Target struct {
 	OS     string `json:"os"`
 	Arch   string `json:"arch"`
@@ -127,6 +134,15 @@ func (c *Client) Versions(ctx context.Context, id, os, arch string, page, size i
 	}
 	return out, err
 }
+
+// Availability fetches one batch for the current catalogue page.
+func (c *Client) Availability(ctx context.Context, os, arch, coreVersion string, selections []string) (map[string]VersionAvailability, error) {
+	var out map[string]VersionAvailability
+	err := c.request(ctx, http.MethodGet, "/plugins/catalog/version-availability",
+		url.Values{"os": {os}, "arch": {arch}, "core_version": {coreVersion}, "plugin": selections}, nil, &out)
+	return out, err
+}
+
 func (c *Client) Download(ctx context.Context, id, version, os, arch, tenant string) (Download, error) {
 	return c.DownloadWithKey(ctx, id, version, os, arch, tenant, "")
 }

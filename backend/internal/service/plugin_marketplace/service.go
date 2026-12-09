@@ -86,6 +86,28 @@ func (s *Service) Versions(ctx context.Context, id string, page, size int) (mark
 	return result, err
 }
 
+// Version reads a single currently published package for the host platform.
+func (s *Service) Version(ctx context.Context, id, version string) (market.Version, error) {
+	if !validID.MatchString(id) || !semver.IsValid("v"+strings.TrimPrefix(version, "v")) {
+		return market.Version{}, invalid("请选择明确的插件版本")
+	}
+	for page := 1; page <= 100; page++ {
+		versions, err := s.Versions(ctx, id, page, 100)
+		if err != nil {
+			return market.Version{}, err
+		}
+		for _, v := range versions.Items {
+			if v.Semver == version && v.PluginID == id {
+				return v, nil
+			}
+		}
+		if len(versions.Items) == 0 || int64(page*100) >= versions.Total {
+			break
+		}
+	}
+	return market.Version{}, &market.Error{Status: 404, Code: "MARKETPLACE_VERSION_NOT_FOUND", Message: "该版本没有适用于当前 PowerX 平台的已发布安装包"}
+}
+
 var validID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
 
 func invalid(message string) error {
@@ -105,25 +127,9 @@ func (s *Service) ResolveDownload(ctx context.Context, id, version, tenant strin
 	if !s.Status().DownloadReady {
 		return empty, &market.Error{Status: 503, Code: "MARKETPLACE_DOWNLOAD_AUTH_REQUIRED", Message: "Marketplace 下载凭证未配置"}
 	}
-	var selected *market.Version
-	for page := 1; page <= 100; page++ {
-		versions, err := s.Versions(ctx, id, page, 100)
-		if err != nil {
-			return empty, err
-		}
-		for _, v := range versions.Items {
-			if v.Semver == version && v.PluginID == id {
-				copy := v
-				selected = &copy
-				break
-			}
-		}
-		if selected != nil || len(versions.Items) == 0 || int64(page*100) >= versions.Total {
-			break
-		}
-	}
-	if selected == nil {
-		return empty, &market.Error{Status: 404, Code: "MARKETPLACE_VERSION_NOT_FOUND", Message: "该版本没有适用于当前 PowerX 平台的已发布安装包"}
+	selected, err := s.Version(ctx, id, version)
+	if err != nil {
+		return empty, err
 	}
 	if selected.OS != runtime.GOOS || selected.Arch != runtime.GOARCH || !validHash(selected.SHA256) || selected.Size <= 0 || selected.Size > 2<<30 {
 		return empty, invalid("Marketplace 版本缺少有效的平台、SHA256 或安装包大小")

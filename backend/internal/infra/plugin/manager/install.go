@@ -15,7 +15,7 @@ import (
 
 // installDirectory 执行各来源共用的目录安装流程，由外层事务控制替换。
 // 约定 srcDir 下包含 plugin.yaml，可能还包含 backend/bin/*、frontend/* 等
-func (m *managerImpl) installDirectory(ctx context.Context, srcDir string, opts plugin_mgr.InstallOptions, revision string, suppliedCredential *PluginRuntimeCredential, commit func(Descriptor) error) (result plugin_mgr.Plugin, installErr error) {
+func (m *managerImpl) installDirectory(ctx context.Context, srcDir string, opts plugin_mgr.InstallOptions, revision string, suppliedCredential *PluginRuntimeCredential, database *databaseSection, commit func(Descriptor) error) (result plugin_mgr.Plugin, installErr error) {
 	if opts.Origin.Type == "" {
 		opts.Origin = plugin_mgr.InstallOrigin{Type: "local", Channel: "directory"}
 	}
@@ -172,7 +172,7 @@ func (m *managerImpl) installDirectory(ctx context.Context, srcDir string, opts 
 		paths.MigrationsEntry = ResolvePath(destRoot, man.Migrations.Entry)
 		paths.MigrationsWorkDir = ResolvePath(destRoot, man.Migrations.WorkDir)
 	}
-	hostCfg, err := m.generateHostConfigWithCredential(man, destRoot, opts.HostConfigSeed, runtimeCred)
+	hostCfg, err := m.generateHostConfigWithCredential(man, destRoot, opts.HostConfigSeed, runtimeCred, database)
 	if err != nil {
 		return plugin_mgr.Plugin{}, plugin_mgr.Wrap(
 			plugin_mgr.CodeIOError, err, plugin_mgr.WithOp("install_file.host_config"),

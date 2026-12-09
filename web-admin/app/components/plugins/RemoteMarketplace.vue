@@ -38,10 +38,26 @@
             <div v-if="plugin.categories.length" class="mt-3 flex flex-wrap gap-1.5"><UBadge v-for="tag in plugin.categories" :key="tag" color="neutral" variant="subtle" size="xs">{{ tag }}</UBadge></div>
           </div>
           <div class="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-color)] bg-[#f8fafc] px-5 py-3.5 dark:bg-[#131e30]">
-            <span class="inline-flex items-center gap-1.5 text-xs" :class="plugin.installation.status === 'source_conflict' ? 'text-amber-700 dark:text-amber-300' : 'text-[var(--text-secondary)]'">
-              <span class="size-1.5 shrink-0 rounded-full" :class="plugin.installation.status === 'installed' ? 'bg-primary-500' : plugin.installation.status === 'source_conflict' ? 'bg-amber-500' : 'bg-slate-400'" />{{ installationLabel(plugin) }}
-            </span>
-            <UButton size="sm" color="neutral" variant="outline" trailing-icon="i-heroicons-chevron-right" :disabled="installing" @click="openVersions(plugin)">{{ t('plugins.remoteMarket.viewVersions') }}</UButton>
+            <div class="min-w-0 space-y-1.5 text-xs text-[var(--text-secondary)]">
+              <p v-if="plugin.availability" class="break-words" data-testid="market-compatible-version">
+                {{ plugin.availability.compatible_version
+                  ? t('plugins.remoteMarket.compatibleVersion', { version: plugin.availability.compatible_version })
+                  : t('plugins.remoteMarket.noCompatibleVersion') }}
+              </p>
+              <div class="flex flex-wrap items-center gap-1.5" :class="{ 'text-amber-700 dark:text-amber-300': plugin.installation.status === 'source_conflict' }">
+                <span class="size-1.5 shrink-0 rounded-full" :class="plugin.installation.status === 'installed' ? 'bg-primary-500' : plugin.installation.status === 'source_conflict' ? 'bg-amber-500' : 'bg-slate-400'" />
+                <span>{{ installationLabel(plugin) }}</span>
+                <UBadge v-if="plugin.availability?.installed_delisted" color="warning" variant="subtle" size="xs" data-testid="market-installed-delisted">
+                  {{ t('plugins.remoteMarket.installedDelisted') }}
+                </UBadge>
+              </div>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <UButton v-if="plugin.upgrade_version" size="sm" icon="i-heroicons-arrow-up-circle" :disabled="installing" data-testid="market-upgrade" @click="openVersions(plugin, plugin.upgrade_version)">
+                {{ t('plugins.remoteMarket.upgradeTo', { version: plugin.upgrade_version }) }}
+              </UButton>
+              <UButton size="sm" color="neutral" variant="outline" trailing-icon="i-heroicons-chevron-right" :disabled="installing" @click="openVersions(plugin)">{{ t('plugins.remoteMarket.viewVersions') }}</UButton>
+            </div>
           </div>
         </article>
       </div>
@@ -53,7 +69,7 @@
       <UPagination v-if="catalog.total > 12" :page="page" :total="catalog.total" :items-per-page="12" :disabled="loading || installing" class="mt-5 justify-center" @update:page="changePage" />
     </PluginViewLayout>
 
-    <UModal v-model:open="detailOpen" :title="selectedPlugin?.name || t('plugins.remoteMarket.viewVersions')" :description="t('plugins.remoteMarket.versionHelp')" :dismissible="!installing" :close="!installing" :ui="{ content: 'sm:max-w-xl' }">
+    <UModal v-model:open="detailOpen" :title="selectedPlugin?.name || t('plugins.remoteMarket.viewVersions')" :description="t(upgradeTarget ? 'plugins.remoteMarket.upgradeHelp' : 'plugins.remoteMarket.versionHelp')" :dismissible="!installing" :close="!installing" :ui="{ content: 'sm:max-w-xl' }">
       <template #body>
         <div class="space-y-4">
           <p class="break-all text-xs text-[var(--text-secondary)]">{{ selectedPlugin?.id }}</p>
@@ -70,7 +86,8 @@
           </UAlert>
           <USkeleton v-if="versionsLoading" class="h-32 w-full" />
           <template v-else-if="versions?.items.length">
-            <UFormField :label="t('plugins.remoteMarket.version')">
+            <p v-if="upgradeTarget" class="text-sm font-medium" data-testid="market-upgrade-target">{{ t('plugins.remoteMarket.upgradeTo', { version: upgradeTarget }) }}</p>
+            <UFormField v-else :label="t('plugins.remoteMarket.version')">
               <USelect v-model="selectedSemver" :items="versions.items.map(v => ({ label: `${v.semver} · ${v.channel || 'stable'}`, value: v.semver }))" class="w-full" :disabled="installing" />
             </UFormField>
             <dl v-if="selectedVersion" class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3 rounded-lg border border-[var(--border-color)] p-4 text-sm">
@@ -97,7 +114,7 @@
         <div class="flex w-full flex-wrap justify-end gap-2">
           <UButton color="neutral" variant="ghost" :disabled="installing" @click="detailOpen = false">{{ t('plugins.remoteMarket.close') }}</UButton>
           <UButton v-if="selectedPlugin && selectedPlugin.installation.status === 'source_conflict' && !selectedPlugin.installation.can_replace" to="/plugins/installed">{{ t('plugins.remoteMarket.manageInstalled') }}</UButton>
-          <UButton v-else icon="i-heroicons-arrow-down-tray" :loading="installing" :disabled="!selectedVersion || versionsLoading || !!versionError || (!['not_installed', 'installed'].includes(selectedPlugin?.installation.status || '') && !isReplacement) || (isReplacement && (!replacementConfirmed || !selectedPlugin?.installation.can_replace || (needsProviderBinding && !providerBindingConfirmed))) || !catalog?.inventory_ready || !catalog?.connection.download_ready" @click="installSelected">{{ t(isReplacement ? 'plugins.installFlow.replaceInstall' : 'plugins.remoteMarket.installVersion') }}</UButton>
+          <UButton v-else icon="i-heroicons-arrow-down-tray" :loading="installing" :disabled="!selectedVersion || versionsLoading || !!versionError || (!['not_installed', 'installed'].includes(selectedPlugin?.installation.status || '') && !isReplacement) || (isReplacement && (!replacementConfirmed || !selectedPlugin?.installation.can_replace || (needsProviderBinding && !providerBindingConfirmed))) || !catalog?.inventory_ready || !catalog?.connection.download_ready" @click="installSelected">{{ upgradeTarget ? t('plugins.remoteMarket.upgradeTo', { version: upgradeTarget }) : t(isReplacement ? 'plugins.installFlow.replaceInstall' : 'plugins.remoteMarket.installVersion') }}</UButton>
         </div>
       </template>
     </UModal>
@@ -146,6 +163,7 @@ const selectedPlugin = ref<MarketPlugin>();
 const versions = ref<MarketPage<MarketVersion>>();
 const versionPage = ref(1);
 const selectedSemver = ref('');
+const upgradeTarget = ref('');
 const selectedVersion = computed(() => versions.value?.items.find(v => v.semver === selectedSemver.value));
 const versionsLoading = ref(false);
 const versionError = ref('');
@@ -173,8 +191,9 @@ async function loadCatalog() {
   finally { if (!disposed && sequence === catalogSequence) loading.value = false; }
 }
 async function changePage(value: number) { page.value = value; await loadCatalog(); }
-async function openVersions(plugin: MarketPlugin) {
+async function openVersions(plugin: MarketPlugin, target = '') {
   selectedPlugin.value = plugin;
+  upgradeTarget.value = target;
   versionPage.value = 1;
   detailOpen.value = true;
   installError.value = '';
@@ -192,10 +211,12 @@ async function loadVersions() {
   versions.value = undefined;
   selectedSemver.value = '';
   try {
-    const result = await api.versions(selectedPlugin.value.id, versionPage.value);
+    const result = upgradeTarget.value
+      ? await api.versions(selectedPlugin.value.id, 1, upgradeTarget.value)
+      : await api.versions(selectedPlugin.value.id, versionPage.value);
     if (disposed || sequence !== versionSequence) return;
     versions.value = result;
-    selectedSemver.value = result.items[0]?.semver || '';
+    selectedSemver.value = upgradeTarget.value || result.items[0]?.semver || '';
   } catch (e) { if (!disposed && sequence === versionSequence) versionError.value = message(e); }
   finally { if (!disposed && sequence === versionSequence) versionsLoading.value = false; }
 }
