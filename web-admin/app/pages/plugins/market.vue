@@ -131,18 +131,14 @@
     </div>
 
     </template>
-    <UModal v-model:open="purchaseDialogOpen" :title="purchasePlugin?.name || t('plugins.purchase.view')" :description="t('plugins.purchase.tenantStatus')" :dismissible="!enablingPaid" :close="!enablingPaid">
-      <template #body>
-        <PluginPurchaseStatus :entitlement="entitlement" :loading="entitlementLoading" :disabled="enablingPaid" @refresh="refreshEntitlement" />
-        <UAlert v-if="purchaseActionError" class="mt-3" color="error" :title="purchaseActionError" />
-      </template>
-      <template #footer>
-        <UButton color="neutral" variant="ghost" :disabled="enablingPaid" @click="purchaseDialogOpen = false">{{ t('plugins.remoteMarket.close') }}</UButton>
-        <UButton v-if="purchasePlugin && !purchasePlugin.__tenant.enabled" :disabled="entitlement?.status !== 'entitled'" :loading="enablingPaid" @click="enablePaidPlugin">
-          {{ t('plugins.purchase.enable') }}
-        </UButton>
-      </template>
-    </UModal>
+    <PluginPurchaseDialog
+      v-model:open="purchaseDialogOpen"
+      :plugin-id="purchasePlugin?.id"
+      :name="purchasePlugin?.name"
+      :tenant-uuid="userStore.currentTenantUuid"
+      :can-enable="Boolean(purchasePlugin && !purchasePlugin.__tenant.enabled && isTenantAdmin)"
+      @enabled="onSubscriptionEnabled"
+    />
     <!-- 安装对话框 -->
     <InstallDialog
       v-model="installOpen"
@@ -158,10 +154,9 @@ import PluginCard, {
 } from "~/components/plugins/PluginCard.vue";
 import InstallDialog from "~/components/plugins/InstallDialog.vue";
 import RemoteMarketplace from "~/components/plugins/RemoteMarketplace.vue";
-import PluginPurchaseStatus from "~/components/plugins/PluginPurchaseStatus.vue";
+import PluginPurchaseDialog from "~/components/plugins/PluginPurchaseDialog.vue";
 import PluginSourceNav from "~/components/plugins/PluginSourceNav.vue";
 import { useAdminPluginsService } from "~/composables/api/services/adminPluginsService";
-import { marketplacePurchaseErrorKey, useMarketplaceEntitlement } from "~/composables/useMarketplaceEntitlement";
 import { useUserStore } from "~/stores/user";
 
 definePageMeta({
@@ -189,7 +184,6 @@ const categoryOptions = [
 const sortOptions = ["默认排序", "安装量", "更新时间", "名称"];
 // 用户角色（用于权限控制)
 const userStore = useUserStore();
-const { t } = useI18n();
 const adminPlugins = useAdminPluginsService();
 const isRoot = computed(() => userStore.isRoot);
 const isTenantAdmin = computed(() => userStore.isCurrentTenantAdmin);
@@ -209,39 +203,15 @@ const all = ref<SubscriptionPlugin[]>([]);
 const remoteMarket = ref<InstanceType<typeof RemoteMarketplace>>();
 const purchaseDialogOpen = ref(false);
 const purchasePlugin = ref<SubscriptionPlugin>();
-const purchaseActionError = ref("");
-const enablingPaid = ref(false);
-const { entitlement, loading: entitlementLoading, refresh: refreshEntitlement } = useMarketplaceEntitlement(
-  () => purchaseDialogOpen.value ? purchasePlugin.value?.id : undefined,
-  () => userStore.currentTenantUuid,
-);
 
 function viewEntitlement(p: MarketplacePlugin) {
   purchasePlugin.value = all.value.find(row => row.id === p.id);
-  purchaseActionError.value = "";
   purchaseDialogOpen.value = !!purchasePlugin.value;
 }
 
-async function enablePaidPlugin() {
-  const plugin = purchasePlugin.value;
-  if (!plugin || entitlement.value?.status !== "entitled" || enablingPaid.value) return;
-  const tenant = userStore.currentTenantUuid;
-  enablingPaid.value = true;
-  purchaseActionError.value = "";
-  try {
-    await adminPlugins.setTenantEnabled(plugin.id, true);
-    if (tenant !== userStore.currentTenantUuid) return;
-    purchaseDialogOpen.value = false;
-    menuRefreshToken.value += 1;
-    await fetchMarketplace();
-  } catch (error) {
-    if (tenant !== userStore.currentTenantUuid) return;
-    const key = marketplacePurchaseErrorKey(error);
-    purchaseActionError.value = key ? t(key) : error instanceof Error ? error.message : t("plugins.remoteMarket.unknownError");
-    await refreshEntitlement();
-  } finally {
-    enablingPaid.value = false;
-  }
+async function onSubscriptionEnabled() {
+  menuRefreshToken.value += 1;
+  await fetchMarketplace();
 }
 
 async function fetchMarketplace() {

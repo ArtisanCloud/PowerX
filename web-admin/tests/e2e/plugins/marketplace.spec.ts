@@ -59,7 +59,9 @@ async function prepare(page: Page, options: { auth?: boolean; versionError?: boo
       installs.push(route.request().postDataJSON()); installedMarketVersion = (installs.at(-1) as {version:string}).version; data = { installed: { id: plugin.id, version: (installs.at(-1) as {version:string}).version, state: 'enabled', provider, revision: 'new-revision', install_origin: { type: 'marketplace', source_id: provider.authority } }, enabled: (installs.at(-1) as {enable:boolean}).enable };
     }
     else if (/\/admin\/plugins\/?$/.test(path)) data = { plugins: [...localPlugins, ...(installedMarketVersion ? [{ id: plugin.id, name: plugin.name, version: installedMarketVersion, state: 'installed', install_origin: { type: 'marketplace', source_id: 'http://market.test/api/v1' } }] : [])] };
-    else if (path.endsWith('/menus')) data = { menus: [
+    else if (path.endsWith('/menus')) data = { menus: options.root === false ? [
+      { id: 'subscriptions', title: '插件订阅', path: '/plugins/installed', visible: true, origin: 'system' },
+    ] : [
       { id: 'market', title: '插件市场', path: '/plugins/market', visible: true, origin: 'system' },
       { id: 'local', title: '本地插件', path: '/plugins/local', visible: true, origin: 'system' },
       { id: 'installed', title: '已安装', path: '/plugins/installed', visible: true, origin: 'system' },
@@ -113,7 +115,7 @@ for (const width of [1440, 390]) {
 test('tenant admin sees the shared paid installation and can enable only after purchase', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const result = await prepare(page, { paid: true, root: false });
-  await page.goto('/plugins/market');
+  await page.goto('/plugins/installed');
   await expect(page.getByRole('heading', { name: '插件订阅' })).toBeVisible();
   await page.getByRole('button', { name: '收起', exact: true }).first().click();
   await page.getByRole('button', { name: '查看购买授权' }).click();
@@ -126,7 +128,7 @@ test('tenant admin sees the shared paid installation and can enable only after p
   await expect(action).toBeEnabled();
   await action.click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByText('本租户已启用')).toBeVisible();
+  await expect(page.getByText('已订阅', { exact: true })).toBeVisible();
   expect(result.enables).toHaveLength(1);
   expect(result.installs).toHaveLength(0);
   expect(result.errors).toEqual([]);
