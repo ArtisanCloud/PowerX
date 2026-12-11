@@ -706,10 +706,26 @@ SKIP_DATABASE_STATS TRUE, PARALLEL 0, BUFFER_USAGE_LIMIT '2MB') `+name)
 	return e
 }
 
-const incrementalNotificationEligible = `COALESCE(record_class=$3 AND terminal_at IS NOT NULL AND deleted_at IS NULL
- AND status IN ('published','dispatched','failed','unrouted','quarantined')
- AND topic IN ('_topic.integration.gateway.invocation.succeeded','_topic.integration.gateway.invocation.failed')
- AND pg_column_size(payload)<=8192 AND pg_column_size(entry)<=8192,false)`
+// Relocate untouched legacy notifications without adopting them into retention
+// or changing their delivery state. Older table layouts can still relocate
+// terminal rows; absent delivery evidence cannot qualify a legacy row.
+const incrementalNotificationEligible = `COALESCE(CASE
+ WHEN deleted_at IS NULL
+  AND topic IN ('_topic.integration.gateway.invocation.succeeded','_topic.integration.gateway.invocation.failed')
+  AND pg_column_size(payload)<=8192 AND pg_column_size(entry)<=8192
+ THEN CASE
+  WHEN record_class=$3 THEN terminal_at IS NOT NULL
+   AND status IN ('published','dispatched','failed','unrouted','quarantined')
+  WHEN record_class='legacy_unclassified' AND status='pending' AND terminal_at IS NULL THEN
+   payload->>'status' IN ('completed','success','succeeded','failed','error','denied')
+   AND NULLIF(payload->>'trace_id','') IS NOT NULL
+   AND NULLIF(payload->>'tenant_uuid','') IS NOT NULL
+   AND to_jsonb(entry) @> jsonb_build_object(
+    'attempts',0, 'publish_time',NULL::timestamptz, 'delivery_receipt','',
+    'trace_id',payload->>'trace_id', 'tenant_uuid',payload->>'tenant_uuid')
+   AND COALESCE(to_jsonb(entry)->>'last_error','')=''
+ END
+END,false)`
 
 const incrementalAuditEligible = `COALESCE(record_class=$3 AND completed_at IS NOT NULL AND deleted_at IS NULL
  AND status IN ('completed','success','succeeded','failed','error','denied')
