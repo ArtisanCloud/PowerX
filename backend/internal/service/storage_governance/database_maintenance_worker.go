@@ -533,7 +533,9 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 			problem = "DATABASE_MAINTENANCE_RESULT_UNCONFIRMED"
 		}
 	}
-	if v.DailyStartUTCMinute != nil && ctx.Err() == nil && errors.Is(commandCause, context.DeadlineExceeded) && !s.opts.Now().Before(deadline) {
+	windowExpired := errors.Is(commandCause, context.DeadlineExceeded) && !s.opts.Now().Before(deadline)
+	protectedTail := finalState == "failed" && errors.Is(e, repo.ErrIncrementalProtected)
+	if v.DailyStartUTCMinute != nil && ctx.Err() == nil && (windowExpired || protectedTail) {
 		check, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		if lastSession != nil {
@@ -543,7 +545,10 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 				return finish(e)
 			}
 		}
-		finalState, problem, retryWindow = "failed", "DATABASE_MAINTENANCE_WINDOW_EXPIRED", true
+		retryWindow = true
+		if windowExpired {
+			finalState, problem = "failed", "DATABASE_MAINTENANCE_WINDOW_EXPIRED"
+		}
 	}
 	return finish(e)
 }

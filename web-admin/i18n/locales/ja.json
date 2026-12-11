@@ -1556,7 +1556,7 @@
       },
       "states": {
         "scheduled": "時間枠を待機中",
-        "window_ended": "時間枠終了、継続予約済み",
+        "window_ended": "今回の実行終了、継続予約済み",
         "target_unmet": "時間枠終了、目標未達",
         "preview": "Checked",
         "consumed": "Check consumed",

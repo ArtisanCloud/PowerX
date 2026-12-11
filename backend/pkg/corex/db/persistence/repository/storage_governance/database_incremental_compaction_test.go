@@ -115,6 +115,66 @@ func TestIncrementalResumesWithSmallerBatchAfterWALProtection(t *testing.T) {
 	require.Equal(t, "target_reached", reports[1].StopReason)
 }
 
+func TestIncrementalLegacyNotificationRequiresUntouchedMatchingEnvelope(t *testing.T) {
+	dsn := os.Getenv("POWERX_STORAGE_CONTROL_TEST_DSN")
+	if dsn == "" {
+		t.Skip("requires isolated PostgreSQL")
+	}
+	ctx := context.Background()
+	db, err := sql.Open("pgx", dsn)
+	require.NoError(t, err)
+	defer db.Close()
+	conn, err := db.Conn(ctx)
+	require.NoError(t, err)
+	defer conn.Close()
+	_, err = conn.ExecContext(ctx, `CREATE TEMP TABLE notification_probe (
+ record_class varchar, status varchar, terminal_at timestamptz, deleted_at timestamptz,
+ topic varchar, attempts bigint, publish_time timestamptz, delivery_receipt varchar,
+ last_error text, trace_id varchar, tenant_uuid char(36), payload jsonb
+)`)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(ctx, `INSERT INTO notification_probe VALUES (
+ 'legacy_unclassified','pending',NULL,NULL,'_topic.integration.gateway.invocation.succeeded',
+ 0,NULL,'','','trace-fixture','a0000000-0000-0000-0000-000000000001',
+ '{"trace_id":"trace-fixture","tenant_uuid":"a0000000-0000-0000-0000-000000000001","status":"completed"}')
+`)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name    string
+		changes string
+		canMove bool
+	}{
+		{name: "untouched", canMove: true},
+		{name: "old_null_error", changes: "last_error=NULL", canMove: true},
+		{name: "attempted", changes: "attempts=1"},
+		{name: "delivered", changes: "delivery_receipt='receipt'"},
+		{name: "published_at", changes: "publish_time=now()"},
+		{name: "delivery_error", changes: "last_error='prior failure'"},
+		{name: "unknown_topic", changes: "topic='orders.created'"},
+		{name: "mismatched_trace", changes: "trace_id='another-trace'"},
+		{name: "mismatched_tenant", changes: "tenant_uuid='b0000000-0000-0000-0000-000000000001'"},
+		{name: "no_identity", changes: "payload=payload-'trace_id'"},
+		{name: "not_terminal_result", changes: `payload=jsonb_set(payload,'{status}','"running"')`},
+		{name: "already_terminal_notice", changes: "terminal_at=now(),status='quarantined'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tx, err := conn.BeginTx(ctx, nil)
+			require.NoError(t, err)
+			defer tx.Rollback()
+			if tc.changes != "" {
+				_, err = tx.ExecContext(ctx, "UPDATE notification_probe SET "+tc.changes)
+				require.NoError(t, err)
+			}
+			var allowed bool
+			err = tx.QueryRowContext(ctx, "SELECT "+incrementalNotificationEligible+
+				" FROM notification_probe AS entry WHERE "+incrementalRange,
+				incrementalTID(0), incrementalTID(1), "capability_invocation_notification").Scan(&allowed)
+			require.NoError(t, err)
+			require.Equal(t, tc.canMove, allowed)
+		})
+	}
+}
+
 func TestIncrementalTailExcludesProtectedPage(t *testing.T) {
 	dsn := os.Getenv("POWERX_STORAGE_CONTROL_TEST_DSN")
 	if dsn == "" {

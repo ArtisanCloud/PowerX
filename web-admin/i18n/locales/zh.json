@@ -1843,7 +1843,7 @@
       },
       "states": {
         "scheduled": "等待维护窗口",
-        "window_ended": "本窗口结束，已安排续跑",
+        "window_ended": "本轮结束，已安排续跑",
         "target_unmet": "本窗口结束，目标未达成",
         "preview": "检查已完成",
         "consumed": "检查已使用",

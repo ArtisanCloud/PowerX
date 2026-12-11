@@ -1556,7 +1556,7 @@
       },
       "states": {
         "scheduled": "유지 관리 시간 대기 중",
-        "window_ended": "시간 종료, 다음 실행 예약됨",
+        "window_ended": "이번 실행 종료, 다음 실행 예약됨",
         "target_unmet": "시간 종료, 목표 미달",
         "preview": "Checked",
         "consumed": "Check consumed",

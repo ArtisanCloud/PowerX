@@ -1843,7 +1843,7 @@
       },
       "states": {
         "scheduled": "Waiting for the maintenance window",
-        "window_ended": "Window ended, continuation scheduled",
+        "window_ended": "Run ended, continuation scheduled",
         "target_unmet": "Window ended, target unmet",
         "preview": "Checked",
         "consumed": "Check consumed",

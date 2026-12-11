@@ -12,6 +12,7 @@ import (
 
 	budget "github.com/ArtisanCloud/PowerX/internal/infra/storage_budget"
 	coremodel "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model"
+	registry "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/capability_registry"
 	mevent "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/event_fabric"
 	repo "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/storage_governance"
 	"github.com/ArtisanCloud/PowerX/pkg/dto"
@@ -211,6 +212,77 @@ func TestDatabaseMaintenanceNativePostgresCancellationUsesPinnedSessionAndPreser
 	active, e = r.SessionActive(context.Background(), session, true)
 	require.NoError(t, e)
 	require.False(t, active, "connection returned to pool must not remain cancellable as this job")
+}
+
+func TestDatabaseMaintenanceNativePostgresIncrementalRelocatesLegacyPendingTail(t *testing.T) {
+	s, r := maintenanceNative(t)
+	db, actor := s.opts.DB, controlRoot()
+	var version string
+	require.NoError(t, db.Raw("SHOW server_version").Scan(&version).Error)
+	if !strings.HasPrefix(version, "16.") {
+		t.Skip("incremental compaction requires PostgreSQL 16")
+	}
+	require.NoError(t, db.Exec("CREATE EXTENSION IF NOT EXISTS pg_freespacemap").Error)
+	const table = "capability_registry_event_publications"
+	name := pgx.Identifier{coremodel.PowerXSchema, table}.Sanitize()
+	require.NoError(t, db.Exec("DROP TABLE "+name).Error)
+	require.NoError(t, db.AutoMigrate(&registry.CapabilityEventPublication{}))
+	require.NoError(t, db.Exec("ALTER TABLE "+name+" SET (autovacuum_enabled=false)").Error)
+	require.NoError(t, db.Exec("INSERT INTO "+name+` (
+ id,uuid,created_at,updated_at,tenant_uuid,topic,payload,status,trace_id,record_class,terminal_at)
+SELECT n,md5(n::text)::uuid,now(),now(),md5('fixture-tenant')::uuid::text,
+ '_topic.integration.gateway.invocation.succeeded',
+ jsonb_build_object('body',repeat(md5(n::text),22),'status','completed',
+   'trace_id',md5(n::text),'tenant_uuid',md5('fixture-tenant')::uuid::text),
+ CASE WHEN n>39996 THEN 'pending' ELSE 'quarantined' END,md5(n::text),
+ CASE WHEN n>39996 THEN 'legacy_unclassified' ELSE 'capability_invocation_notification' END,
+ CASE WHEN n<=39996 THEN now() END
+FROM generate_series(1,40000) n`).Error)
+	require.NoError(t, db.Exec("DELETE FROM "+name+" WHERE id<=30000").Error)
+	require.NoError(t, db.Exec("VACUUM (TRUNCATE FALSE) "+name).Error)
+
+	var pendingAtTail int
+	require.NoError(t, db.Raw(`SELECT count(*) FROM `+name+`
+WHERE id>39996 AND ctid >= format('(%s,0)',pg_relation_size(to_regclass(?))/8192-1)::tid`,
+		name).Scan(&pendingAtTail).Error)
+	require.Positive(t, pendingAtTail, "an unclassified pending notice must occupy the last page")
+	expected := maintenanceDataDigest(t, db, table)
+	before, err := r.Inspect(actor)
+	require.NoError(t, err)
+	target := before.DatabaseBytes - (4 << 20)
+	preview, err := s.PreviewDatabaseMaintenance(actor, DatabaseMaintenancePreview{
+		Mode: repo.IncrementalMaintenanceMode, Tables: []string{repo.IncrementalMaintenanceTable},
+		WindowMinutes: 60, TargetDatabaseBytes: target,
+	})
+	require.NoError(t, err)
+
+	runCtx, stop := context.WithCancel(context.Background())
+	s.StartControl(runCtx, nil)
+	s.StartDatabaseMaintenance(runCtx, nil)
+	t.Cleanup(func() {
+		stop()
+		<-s.maintenance.done
+		<-s.opts.Control.Done()
+	})
+	req := DatabaseMaintenanceRequest{
+		RequestID: uuid.NewString(), PreviewID: preview.ID, Confirm: true, ExclusiveLockConfirmed: true,
+	}
+	_, err = s.StartDatabaseMaintenanceRequest(actor, req)
+	require.NoError(t, err)
+	var final DatabaseMaintenanceRun
+	require.Eventually(t, func() bool {
+		final, err = s.DatabaseMaintenanceRun(actor, req.RequestID)
+		return err == nil && (final.State == "completed" || final.State == "failed" || final.State == "unconfirmed" || final.State == "cancelled")
+	}, 60*time.Second, 50*time.Millisecond)
+	require.Equal(t, "completed", final.State, "%+v", final)
+	require.NotNil(t, final.After)
+	require.LessOrEqual(t, final.After.DatabaseBytes, target)
+	require.Len(t, final.Steps, 1)
+	require.NotNil(t, final.Steps[0].Incremental)
+	require.Positive(t, final.Steps[0].Incremental.HeapReclaimedBytes)
+	require.Equal(t, expected, maintenanceDataDigest(t, db, table))
+	t.Logf("Preserved all rows and reclaimed %d heap bytes with %d pending notices originally on the last page",
+		final.Steps[0].Incremental.HeapReclaimedBytes, pendingAtTail)
 }
 
 func TestDatabaseMaintenanceNativePostgresIncrementalReclaimsOnlyNotificationTail(t *testing.T) {
