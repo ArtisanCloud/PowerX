@@ -3,6 +3,7 @@ package storagegov
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -250,6 +251,110 @@ func TestDatabaseMaintenanceRecoversWALWithinOneApprovedTask(t *testing.T) {
 	status, err := s.opts.Budget.Status(context.Background())
 	require.NoError(t, err)
 	require.Empty(t, status.Active)
+}
+
+func TestDatabaseMaintenanceRechecksAnUnavailableBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		budgetOnly bool
+		daily      bool
+	}{
+		{name: "resumes_after_budget_read_timeout", budgetOnly: true},
+		{name: "resumes_after_execution_projection_timeout"},
+		{name: "continues_next_window", daily: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, backend, _ := maintenanceFixture(t)
+			actor := controlRoot()
+			lock, err := os.Open(filepath.Join(s.opts.FilesystemPath, "runtime", "budget.lock"))
+			require.NoError(t, err)
+			defer lock.Close()
+			lockBudget := func() error { return unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) }
+			if tc.budgetOnly {
+				var blocked atomic.Bool
+				check := s.opts.Control.executionFence
+				s.opts.Control.executionFence = func(ctx context.Context, tx *gorm.DB, row *m.ControlConfiguration) error {
+					if err := check(ctx, tx, row); err != nil {
+						return err
+					}
+					if backend.active.Load() && backend.executed.Load() == 1 && blocked.CompareAndSwap(false, true) {
+						return lockBudget()
+					}
+					return nil
+				}
+			}
+			backend.onExecute = func(ctx context.Context) error {
+				if backend.executed.Load() != 1 {
+					return nil
+				}
+				if !tc.budgetOnly {
+					if err := lockBudget(); err != nil {
+						return err
+					}
+				}
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			input := DatabaseMaintenancePreview{
+				Mode: repo.IncrementalMaintenanceMode, Tables: []string{repo.IncrementalMaintenanceTable},
+				WindowMinutes: 12,
+			}
+			if tc.daily {
+				start := time.Now().UTC().Add(-56 * time.Minute)
+				minute := start.Hour()*60 + start.Minute()
+				input.WindowMinutes = 60
+				input.DailyStartUTCMinute = &minute
+				input.TargetDatabaseBytes = backend.snapshot.DatabaseBytes - 1
+			}
+			preview, err := s.PreviewDatabaseMaintenance(actor, input)
+			require.NoError(t, err)
+			run, err := s.StartDatabaseMaintenanceRequest(actor, DatabaseMaintenanceRequest{
+				RequestID: uuid.NewString(), PreviewID: preview.ID, Confirm: true, ExclusiveLockConfirmed: true,
+			})
+			require.NoError(t, err)
+			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- s.applyDatabaseMaintenance(ctx, maintenanceDelivery(s, run)) }()
+			if !tc.daily {
+				require.Eventually(t, func() bool {
+					waiting, err := s.DatabaseMaintenanceRun(actor, run.ID)
+					return err == nil && waiting.State == "running" && waiting.Wait != nil &&
+						waiting.Wait.Code == maintenanceBudgetUnavailable && waiting.Session == nil
+				}, 8*time.Second, 20*time.Millisecond)
+				require.False(t, backend.active.Load())
+				require.EqualValues(t, 1, backend.executed.Load())
+				require.NoError(t, unix.Flock(int(lock.Fd()), unix.LOCK_UN))
+			}
+			finishErr := <-done
+			if tc.daily {
+				// The successor is durable even if the busy budget prevents immediate lease release.
+				require.ErrorIs(t, finishErr, budget.ErrBusy)
+				require.NoError(t, unix.Flock(int(lock.Fd()), unix.LOCK_UN))
+			} else {
+				require.NoError(t, finishErr)
+			}
+			finished, err := s.DatabaseMaintenanceRun(actor, run.ID)
+			require.NoError(t, err)
+			require.Nil(t, finished.Wait)
+			if tc.daily {
+				require.Equal(t, "window_ended", finished.State, "recorded reason: %s", finished.Problem)
+				require.Equal(t, maintenanceBudgetUnavailable, finished.Problem)
+				status, err := s.DatabaseMaintenance(actor)
+				require.NoError(t, err)
+				require.NotNil(t, status.Active)
+				require.Equal(t, "scheduled", status.Active.State)
+				require.Equal(t, run.PlanID, status.Active.PlanID)
+				require.Equal(t, run.TargetDatabaseBytes, status.Active.TargetDatabaseBytes)
+				require.Equal(t, run.WindowStartsAt.AddDate(0, 0, 1), *status.Active.WindowStartsAt)
+				require.EqualValues(t, 1, backend.executed.Load())
+			} else {
+				require.Equal(t, "completed", finished.State)
+				require.Empty(t, finished.Problem)
+				require.EqualValues(t, 2, backend.executed.Load())
+			}
+		})
+	}
 }
 
 func TestDatabaseMaintenanceLeaseLossStopsCommandAndNeverReplaysSQL(t *testing.T) {

@@ -305,6 +305,7 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 		return finish(e)
 	}
 	if e = s.maintenanceGate(run); e != nil {
+		retryWindow = dto.CodeOf(e) == maintenanceBudgetUnavailable
 		return finish(e)
 	}
 	actual, e := s.maintenance.backend.Inspect(run)
@@ -337,13 +338,18 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 	}
 	lease, e = s.opts.Budget.ReserveReclamation(run, maintenanceOperation(v.Mode), v.PeakBytes, reservationTTL)
 	if e != nil {
-		problem = "DATABASE_MAINTENANCE_SPACE_INSUFFICIENT"
-		retryWindow = errors.Is(e, budget.ErrInsufficient) || errors.Is(e, budget.ErrBusy)
+		if errors.Is(e, budget.ErrBusy) || errors.Is(e, context.DeadlineExceeded) {
+			retryWindow = true
+			return finish(controlError(503, maintenanceBudgetUnavailable))
+		}
+		problem = maintenanceSpaceInsufficient
+		retryWindow = errors.Is(e, budget.ErrInsufficient)
 		return finish(e)
 	}
 	snapshot, e := s.opts.Budget.Status(run)
 	if e != nil {
-		return finish(e)
+		retryWindow = true
+		return finish(controlError(503, maintenanceBudgetUnavailable))
 	}
 	v, e = s.maintenanceDeliveryChange(run, item, v.ID, false, func(x *DatabaseMaintenanceRun) error {
 		x.ReservationID = lease.ID()
@@ -533,7 +539,11 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 			problem = "DATABASE_MAINTENANCE_RESULT_UNCONFIRMED"
 		}
 	}
-	windowExpired := errors.Is(commandCause, context.DeadlineExceeded) && !s.opts.Now().Before(deadline)
+	budgetInterrupted := dto.CodeOf(commandCause) == maintenanceBudgetUnavailable ||
+		commandCause == nil && dto.CodeOf(e) == maintenanceBudgetUnavailable
+	windowExpired := !s.opts.Now().Before(deadline) &&
+		(errors.Is(commandCause, context.DeadlineExceeded) ||
+			budgetInterrupted && errors.Is(context.Cause(run), context.DeadlineExceeded))
 	protectedTail := finalState == "failed" && errors.Is(e, repo.ErrIncrementalProtected)
 	if v.DailyStartUTCMinute != nil && ctx.Err() == nil && (windowExpired || protectedTail) {
 		check, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -555,12 +565,21 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 
 const (
 	maintenanceSpaceInsufficient = "DATABASE_MAINTENANCE_SPACE_INSUFFICIENT"
+	maintenanceBudgetUnavailable = "DATABASE_MAINTENANCE_BUDGET_UNAVAILABLE"
 	maintenanceLockTimeout       = "DATABASE_MAINTENANCE_LOCK_TIMEOUT"
 )
 
+func isMaintenanceBudgetWait(code string) bool {
+	return code == maintenanceSpaceInsufficient || code == maintenanceBudgetUnavailable
+}
+
 func maintenancePause(err, cause error) *DatabaseMaintenanceWait {
-	if dto.CodeOf(cause) == maintenanceSpaceInsufficient || cause == nil && dto.CodeOf(err) == maintenanceSpaceInsufficient {
-		return &DatabaseMaintenanceWait{Code: maintenanceSpaceInsufficient}
+	safetyError := err
+	if cause != nil {
+		safetyError = cause
+	}
+	if code := dto.CodeOf(safetyError); isMaintenanceBudgetWait(code) {
+		return &DatabaseMaintenanceWait{Code: code}
 	}
 	if cause == nil && errors.Is(err, repo.ErrIncrementalTableLock) {
 		return &DatabaseMaintenanceWait{Code: maintenanceLockTimeout}
@@ -588,7 +607,7 @@ func (s *Service) waitForMaintenanceRecovery(ctx context.Context, v DatabaseMain
 		}
 		check, cancel := context.WithTimeout(ctx, 5*time.Second)
 		err := s.maintenanceSafety(check, v, leaseID)
-		if dto.CodeOf(err) == maintenanceSpaceInsufficient {
+		if isMaintenanceBudgetWait(dto.CodeOf(err)) {
 			cancel()
 			timer.Reset(recheck)
 			continue
@@ -631,7 +650,7 @@ func (s *Service) maintenanceSafety(ctx context.Context, v DatabaseMaintenanceRu
 	}
 	snap, e := s.opts.Budget.Status(ctx)
 	if e != nil {
-		return controlError(503, "DATABASE_MAINTENANCE_BUDGET_UNAVAILABLE")
+		return controlError(503, maintenanceBudgetUnavailable)
 	}
 	return maintenanceBudgetSafety(snap, v.Mode, leaseID)
 }
