@@ -1802,6 +1802,7 @@
       "confirmStart": "确认并开始",
       "waiting": {
         "DATABASE_MAINTENANCE_SPACE_INSUFFICIENT": "等待磁盘空间恢复，PowerX 会在维护窗口内自动重检。",
+        "DATABASE_MAINTENANCE_BUDGET_UNAVAILABLE": "暂时无法读取空间预算。PowerX 会在维护窗口内重新检查空间和任务预留。",
         "DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET": "等待 WAL 压力缓解，PowerX 会在维护窗口内自动重检。",
         "DATABASE_MAINTENANCE_LOCK_TIMEOUT": "等待表锁释放，PowerX 会在维护窗口内自动重试。",
         "DATABASE_MAINTENANCE_INCREMENTAL_LONG_TRANSACTION": "等待长事务结束，PowerX 会在维护窗口内自动重检。"

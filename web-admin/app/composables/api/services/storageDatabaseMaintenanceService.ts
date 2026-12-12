@@ -44,7 +44,7 @@ export interface DatabaseMaintenanceRun {
     observed_bytes: number;
     limit_bytes: number;
   };
-  wait?: { code: 'DATABASE_MAINTENANCE_SPACE_INSUFFICIENT' | 'DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET' | 'DATABASE_MAINTENANCE_LOCK_TIMEOUT' | 'DATABASE_MAINTENANCE_INCREMENTAL_LONG_TRANSACTION' };
+  wait?: { code: 'DATABASE_MAINTENANCE_SPACE_INSUFFICIENT' | 'DATABASE_MAINTENANCE_BUDGET_UNAVAILABLE' | 'DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET' | 'DATABASE_MAINTENANCE_LOCK_TIMEOUT' | 'DATABASE_MAINTENANCE_INCREMENTAL_LONG_TRANSACTION' };
   filesystem_available_before?: number; filesystem_available_after?: number;
 }
 export interface DatabaseMaintenanceStatus {
@@ -131,7 +131,7 @@ export function decodeDatabaseMaintenanceRun(raw: unknown, expectedID?: string):
       !time(d.window_ends_at) || Date.parse(d.window_ends_at) !== Date.parse(d.window_starts_at ?? d.at) + d.window_minutes * 60_000) invalid();
   } else if (d.window_ends_at !== undefined || d.target_database_bytes !== undefined) invalid();
   if (d.wait !== undefined && (!d.wait || !d.window_ends_at || !['running', 'cancel_requested'].includes(d.state) ||
-      !['DATABASE_MAINTENANCE_SPACE_INSUFFICIENT', 'DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET', 'DATABASE_MAINTENANCE_LOCK_TIMEOUT', 'DATABASE_MAINTENANCE_INCREMENTAL_LONG_TRANSACTION'].includes(d.wait.code))) invalid();
+      !['DATABASE_MAINTENANCE_SPACE_INSUFFICIENT', 'DATABASE_MAINTENANCE_BUDGET_UNAVAILABLE', 'DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET', 'DATABASE_MAINTENANCE_LOCK_TIMEOUT', 'DATABASE_MAINTENANCE_INCREMENTAL_LONG_TRANSACTION'].includes(d.wait.code))) invalid();
   if (d.wal_stop !== undefined) {
     const stop = d.wal_stop;
     if (d.mode !== 'incremental' || d.problem !== 'DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET' ||

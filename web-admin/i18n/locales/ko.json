@@ -1515,6 +1515,7 @@
       "confirmStart": "확인 후 시작",
       "waiting": {
         "DATABASE_MAINTENANCE_SPACE_INSUFFICIENT": "디스크 여유 공간이 확보되면 유지 관리 시간 내에 자동으로 다시 확인합니다.",
+        "DATABASE_MAINTENANCE_BUDGET_UNAVAILABLE": "스토리지 예산을 일시적으로 읽을 수 없습니다. 유지 관리 시간 내에 여유 공간과 예약을 다시 확인합니다.",
         "DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET": "WAL 부하가 낮아지면 유지 관리 시간 내에 자동으로 다시 확인합니다.",
         "DATABASE_MAINTENANCE_LOCK_TIMEOUT": "테이블 잠금이 해제되기를 기다리는 중입니다. PowerX가 유지보수 시간 내에 자동으로 다시 시도합니다.",
         "DATABASE_MAINTENANCE_INCREMENTAL_LONG_TRANSACTION": "장기 트랜잭션이 종료되기를 기다리는 중입니다. PowerX가 유지보수 시간 내에 다시 확인합니다."

@@ -40,6 +40,14 @@ it('preserves a measured WAL stop and accepts the historical receipt format', ()
   expect(() => decodeDatabaseMaintenanceRun({ ...run, wal_stop: { ...stop, observed_bytes: stop.limit_bytes - 1 } })).toThrow();
   expect(() => decodeDatabaseMaintenanceRun({ ...run, wal_stop: { ...stop, metric: 'wal_quiet_interval_bytes' } })).toThrow();
 });
+it('shows budget read failures as a wait inside the approved window', () => {
+  const run = maintenanceRun('running');
+  const wait = { code: 'DATABASE_MAINTENANCE_BUDGET_UNAVAILABLE' };
+  const scheduled = { ...run, mode: 'incremental', tables: ['capability-event-publications'],
+    window_minutes: 60, window_ends_at: new Date(Date.parse(run.at) + 3_600_000).toISOString() };
+  expect(decodeDatabaseMaintenanceRun({ ...scheduled, wait }).wait).toEqual(wait);
+  expect(() => decodeDatabaseMaintenanceRun({ ...scheduled, state: 'cancelled', wait })).toThrow('DATABASE_MAINTENANCE_RESPONSE_INVALID');
+});
 it('validates batch timings, retries and the failed slice even with no bytes reclaimed', () => {
   const run = { ...maintenanceRun('failed'), problem: 'DATABASE_MAINTENANCE_INCREMENTAL_NO_RECLAIM', mode: 'incremental', tables: ['capability-event-publications'] };
   const stopped = { elapsed_ms: 5316, vacuum_attempts: 3, heap_reclaimed_bytes: 0, table_change_bytes: 0, stop_phase: 'tail_not_truncated' };

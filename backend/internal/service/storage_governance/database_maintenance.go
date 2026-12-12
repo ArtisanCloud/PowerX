@@ -99,9 +99,13 @@ func (s *Service) maintenanceGateTx(ctx context.Context, tx *gorm.DB, fn func() 
 	})
 }
 func (s *Service) maintenanceGate(ctx context.Context) error {
-	return s.withRecoveryGuard(ctx, func() error {
+	err := s.withRecoveryGuard(ctx, func() error {
 		return s.opts.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return s.maintenanceGateTx(ctx, tx, func() error { return nil }) })
 	})
+	if dto.CodeOf(err) == "STORAGE_EXECUTION_UNCONFIRMED" && errors.Is(err, context.DeadlineExceeded) {
+		return controlError(503, maintenanceBudgetUnavailable)
+	}
+	return err
 }
 func decodeMaintenance(row *m.CleanupRun, scope string) (DatabaseMaintenanceRun, error) {
 	var out DatabaseMaintenanceRun
@@ -115,7 +119,7 @@ func decodeMaintenance(row *m.CleanupRun, scope string) (DatabaseMaintenanceRun,
 	}
 	if wait := out.Wait; wait != nil &&
 		(out.WindowEndsAt == nil || out.Session != nil || out.State != "running" && out.State != "cancel_requested" ||
-			wait.Code != maintenanceSpaceInsufficient && wait.Code != maintenanceLockTimeout && wait.Code != repo.IncrementalLongTransactionCode &&
+			!isMaintenanceBudgetWait(wait.Code) && wait.Code != maintenanceLockTimeout && wait.Code != repo.IncrementalLongTransactionCode &&
 				wait.Code != "DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET" ||
 			(wait.Code == "DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET") != (wait.WAL != nil)) {
 		return out, ErrStateUnavailable

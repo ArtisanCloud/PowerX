@@ -210,14 +210,24 @@ func (s *Service) executionStateTxPinned(ctx context.Context, tx *gorm.DB, row *
 		c.Problem = "STORAGE_EXECUTION_UNCONFIRMED"
 		return c, d, controlError(503, c.Problem)
 	}
+	failProjectionRead := func(cause error) (ExecutionConfiguration, executionDocument, error) {
+		state, document, err := fail()
+		if errors.Is(cause, context.DeadlineExceeded) {
+			err = errors.Join(err, context.DeadlineExceeded)
+		}
+		return state, document, err
+	}
 	raw, e := readArchiveControlProjection(ctx, s.opts.Budget, "execution-control-binding")
+	if e != nil {
+		return failProjectionRead(e)
+	}
 	var b executionBinding
-	if e != nil || json.Unmarshal(raw, &b) != nil || b.Version != 1 || b.Scope != s.opts.Control.opts.Scope.ID() || b.Revision < 0 || b.Revision > 0 && len(b.Digest) != 64 {
+	if json.Unmarshal(raw, &b) != nil || b.Version != 1 || b.Scope != s.opts.Control.opts.Scope.ID() || b.Revision < 0 || b.Revision > 0 && len(b.Digest) != 64 {
 		return fail()
 	}
 	raw, e = readArchiveControlProjection(ctx, s.opts.Budget, "execution-control-snapshot")
 	if e != nil {
-		return fail()
+		return failProjectionRead(e)
 	}
 	c.CanPause = true
 	if row == nil {
