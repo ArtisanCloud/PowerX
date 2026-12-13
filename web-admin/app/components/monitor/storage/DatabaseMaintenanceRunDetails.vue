@@ -6,6 +6,9 @@
       <UButton v-if="run.state === 'unconfirmed'" color="warning" :disabled="busy" data-testid="maintenance-review-run" @click="$emit('review', run)">{{ t('storageGov.dbMaintenance.review') }}</UButton>
     </div>
     <UAlert v-if="run.state === 'unconfirmed'" color="warning" :title="t('storageGov.dbMaintenance.unknownResult')" :description="t('storageGov.dbMaintenance.unknownHint')" />
+    <p v-if="run.mode === 'incremental' && run.tables.length === 2" class="text-sm" data-testid="maintenance-rotation-plan">
+      {{ t('storageGov.dbMaintenance.rotation') }}
+    </p>
     <p v-if="run.target_database_bytes" class="text-sm">{{ t('storageGov.dbMaintenance.targetProgress', { current: bytes((run.after ?? run.before).database_bytes), target: bytes(run.target_database_bytes) }) }}</p>
     <p v-if="run.state === 'scheduled' && run.window_starts_at" role="status" class="text-sm">{{ t('storageGov.dbMaintenance.nextWindow', { time: new Date(run.window_starts_at).toLocaleString() }) }}</p>
     <p v-if="run.window_ends_at && ['queued', 'running'].includes(run.state)" class="text-xs text-muted">
@@ -71,7 +74,11 @@ defineEmits<{ cancel: [DatabaseMaintenanceRun]; review: [DatabaseMaintenanceRun]
 const { t, te, n } = useI18n();
 const signedBytes = (value: number) => `${value > 0 ? '+' : value < 0 ? '−' : ''}${bytes(Math.abs(value))}`;
 const tableLabel = (id: MaintenanceTableID) => t('storageGov.dbMaintenance.tables.' + id);
-const tableTotal = (s: MaintenanceSnapshot) => s.tables.filter(row => props.run.tables.includes(row.id)).reduce((total, row) => total + row.total_bytes, 0);
+function tableTotal(snapshot: MaintenanceSnapshot) {
+  const active = props.run.mode === 'incremental' && props.run.steps[0]?.table_id;
+  return snapshot.tables.filter(row => active ? row.id === active : props.run.tables.includes(row.id))
+    .reduce((total, row) => total + row.total_bytes, 0);
+}
 function stepLabel(state: DatabaseMaintenanceRun['steps'][number]['state']) {
   if (state === 'running' && !['running', 'cancel_requested'].includes(props.run.state)) {
     return t('storageGov.dbMaintenance.states.' + props.run.state);

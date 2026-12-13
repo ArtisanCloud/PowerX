@@ -157,3 +157,81 @@ func TestDatabaseMaintenanceTaskBusSchedulesAndRecoversDailyGoal(t *testing.T) {
 	require.Equal(t, "cancelled", cancelled.State)
 	require.EqualValues(t, 1, backend.executed.Load())
 }
+
+func TestDatabaseMaintenanceDailyRotation(t *testing.T) {
+	s, b, _ := maintenanceFixture(t)
+	ctx := controlRoot()
+	now := time.Now().UTC()
+	s.opts.Now = func() time.Time { return now }
+	minute := now.Hour()*60 + now.Minute()
+	const audit = "capability-invocation-traces"
+	const notices = repo.IncrementalMaintenanceTable
+	in := DatabaseMaintenancePreview{Mode: repo.IncrementalMaintenanceMode, Tables: []string{notices, audit}, WindowMinutes: 60, TargetDatabaseBytes: b.snapshot.DatabaseBytes - 1}
+	_, err := s.PreviewDatabaseMaintenance(ctx, in)
+	require.Error(t, err)
+	in.DailyStartUTCMinute = &minute
+	b.candidate = func(id string) (int64, error) {
+		if id == audit {
+			return 15 << 30, nil
+		}
+		return 1 << 30, nil
+	}
+	preview, err := s.PreviewDatabaseMaintenance(ctx, in)
+	require.NoError(t, err)
+	require.Equal(t, []string{audit, notices}, preview.Tables)
+	first, err := s.StartDatabaseMaintenanceRequest(ctx, DatabaseMaintenanceRequest{PreviewID: preview.ID, RequestID: uuid.NewString(), Confirm: true, ExclusiveLockConfirmed: true})
+	require.NoError(t, err)
+	b.onExecute = func(context.Context) error { return repo.ErrIncrementalNoReclaim }
+	require.NoError(t, s.applyDatabaseMaintenance(ctx, maintenanceDelivery(s, first)))
+	receipt, err := s.DatabaseMaintenanceRun(ctx, first.ID)
+	require.NoError(t, err)
+	require.Equal(t, "window_ended", receipt.State)
+	require.Len(t, receipt.Steps, 1)
+	require.Equal(t, audit, receipt.Steps[0].TableID)
+	status, err := s.DatabaseMaintenance(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, status.Active)
+	next := *status.Active
+	require.Equal(t, audit, next.DeferTable)
+	require.Equal(t, first.PlanID, next.PlanID)
+	now = *next.WindowStartsAt
+	b.onExecute = func(context.Context) error { b.snapshot.DatabaseBytes = in.TargetDatabaseBytes; return nil }
+	require.NoError(t, s.applyDatabaseMaintenance(ctx, maintenanceDelivery(s, next)))
+	last, err := s.DatabaseMaintenanceRun(ctx, next.ID)
+	require.NoError(t, err)
+	require.Equal(t, "completed", last.State)
+	require.Len(t, last.Steps, 1)
+	require.Equal(t, notices, last.Steps[0].TableID)
+	require.EqualValues(t, 2, b.executed.Load())
+	status, err = s.DatabaseMaintenance(ctx)
+	require.NoError(t, err)
+	require.Nil(t, status.Active)
+}
+
+func TestDatabaseMaintenanceRotationRechecksBothTails(t *testing.T) {
+	s, b, _ := maintenanceFixture(t)
+	ctx := controlRoot()
+	const audit = "capability-invocation-traces"
+	ids := []string{audit, repo.IncrementalMaintenanceTable}
+	for _, stop := range []error{repo.ErrIncrementalProtected, repo.ErrIncrementalCapacity, repo.ErrIncrementalNoReclaim, repo.ErrMaintenanceTarget, repo.ErrIncrementalUnsupported} {
+		b.candidate = func(id string) (int64, error) {
+			if id == audit {
+				return 0, stop
+			}
+			return 1, nil
+		}
+		order := append([]string(nil), ids...)
+		err := s.rankMaintenanceTables(ctx, b.snapshot, order, "")
+		if stop == repo.ErrMaintenanceTarget || stop == repo.ErrIncrementalUnsupported {
+			require.ErrorIs(t, err, stop)
+			continue
+		}
+		require.NoError(t, err)
+		require.Equal(t, repo.IncrementalMaintenanceTable, order[0])
+	}
+	minute := 1080
+	for _, tables := range [][]string{{audit, audit}, {audit, "orders"}} {
+		_, err := s.PreviewDatabaseMaintenance(ctx, DatabaseMaintenancePreview{Mode: repo.IncrementalMaintenanceMode, Tables: tables, WindowMinutes: 60, TargetDatabaseBytes: 1, DailyStartUTCMinute: &minute})
+		require.Error(t, err)
+	}
+}

@@ -221,25 +221,32 @@ func (r *DatabaseMaintenanceRepository) incrementalReady(ctx context.Context, c 
 	return MaintenanceTable{}, "", ErrMaintenanceTarget
 }
 
-// CheckIncremental validates the current tail and samples earlier FSM pages without changing tuples.
-func (r *DatabaseMaintenanceRepository) CheckIncremental(ctx context.Context, snap MaintenanceSnapshot, id string) error {
+// CheckIncremental validates the tail. The sampled free space only ranks candidates.
+// It never authorizes a move or counts toward the database target.
+func (r *DatabaseMaintenanceRepository) CheckIncremental(ctx context.Context, snap MaintenanceSnapshot, id string) (int64, error) {
 	pool, e := r.pool()
 	if e != nil {
-		return e
+		return 0, e
 	}
 	c, e := pool.Conn(ctx)
 	if e != nil {
-		return e
+		return 0, e
 	}
 	defer c.Close()
 	table, fsm, e := r.incrementalReady(ctx, c, snap, id)
 	if e != nil {
-		return e
+		return 0, e
 	}
 	name := pgx.Identifier{r.schema, maintenanceTables[table.ID]}.Sanitize()
 	end := table.HeapBytes / incrementalBlockBytes
 	_, e = incrementalTailStart(ctx, c, name, fsm, table, max(1, end-incrementalPages), end)
-	return e
+	if e != nil {
+		return 0, e
+	}
+	var estimate int64
+	e = c.QueryRowContext(ctx, `SELECT COALESCE(avg(`+fsm+`($1::oid::regclass,b)) * $2::bigint,0)::bigint
+FROM generate_series(0::bigint,$2::bigint-1,$3::bigint) b`, table.OID, end, max(int64(1), end/2048)).Scan(&estimate)
+	return estimate, e
 }
 
 // Keep small relations on short slices. For larger ones, only use a fraction
@@ -727,10 +734,26 @@ const incrementalNotificationEligible = `COALESCE(CASE
  END
 END,false)`
 
-const incrementalAuditEligible = `COALESCE(record_class=$3 AND completed_at IS NOT NULL AND deleted_at IS NULL
- AND status IN ('completed','success','succeeded','failed','error','denied')
- AND coalesce(pg_column_size(request_payload),0)+coalesce(pg_column_size(response_payload),0)<=8192
- AND pg_column_size(entry)<=8192,false)`
+// Legacy traces predate completed_at. Only relocate intact completed traces
+// with no publication link. Do not backfill timestamps or change retention.
+// JSON access fails closed for older layouts without the identity columns.
+const incrementalAuditEligible = `COALESCE(CASE
+ WHEN deleted_at IS NULL AND pg_column_size(entry)<=8192
+  AND coalesce(pg_column_size(request_payload),0)+coalesce(pg_column_size(response_payload),0)<=8192
+ THEN CASE
+  WHEN record_class=$3 THEN completed_at IS NOT NULL
+   AND status IN ('completed','success','succeeded','failed','error','denied')
+  WHEN record_class='legacy_unclassified' AND status='completed' AND completed_at IS NULL THEN
+   to_jsonb(entry) @> '{"event_published":false,"event_publication_id":null}'::jsonb
+   AND nullif(btrim(to_jsonb(entry)->>'uuid'),'') IS NOT NULL
+   AND nullif(btrim(to_jsonb(entry)->>'tenant_uuid'),'') IS NOT NULL
+   AND nullif(btrim(to_jsonb(entry)->>'trace_id'),'') IS NOT NULL
+   AND nullif(btrim(to_jsonb(entry)->>'capability_id'),'') IS NOT NULL
+   AND to_jsonb(entry)->>'created_at' IS NOT NULL
+   AND to_jsonb(entry)->>'updated_at' IS NOT NULL
+   AND coalesce(to_jsonb(entry)->>'error_summary','')=''
+ END
+END,false)`
 
 func incrementalPolicy(id string) (eligible, class, selfAssignment string) {
 	if id == incrementalAuditTable {

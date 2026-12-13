@@ -323,6 +323,15 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 	if e != nil {
 		return finish(e)
 	}
+	ordered := append([]string(nil), v.Tables...)
+	rotation := v.Mode == repo.IncrementalMaintenanceMode && len(ordered) == 2
+	if rotation {
+		// 长事务期间无法采样，保留已授权的顺序，由执行器按原策略等待并复查。
+		if err := s.rankMaintenanceTables(run, actual, ordered, v.DeferTable); err != nil && !errors.Is(err, repo.ErrIncrementalLongTransaction) {
+			retryWindow = localTailStop(err)
+			return finish(err)
+		}
+	}
 	if v.RecoveryWAL != nil {
 		ready, checkErr := s.maintenance.backend.IncrementalRecoveryReady(run, v.RecoveryWAL, v.PeakBytes)
 		if checkErr != nil {
@@ -353,6 +362,7 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 	}
 	v, e = s.maintenanceDeliveryChange(run, item, v.ID, false, func(x *DatabaseMaintenanceRun) error {
 		x.ReservationID = lease.ID()
+		x.Tables = ordered
 		if x.Mode == repo.IncrementalMaintenanceMode {
 			x.Before = actual
 		}
@@ -364,6 +374,10 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 	if e != nil {
 		finalState = "unconfirmed"
 		return finish(e)
+	}
+	executionTables := v.Tables
+	if rotation {
+		executionTables = v.Tables[:1]
 	}
 	var lastSession *repo.MaintenanceSession
 	attempt := func() (error, error) {
@@ -394,7 +408,7 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 			}
 		}()
 		var incrementalStopReason string
-		err := s.maintenance.backend.Execute(command, v.ID, v.Mode, v.Before, v.Tables, v.PeakBytes, func(id string, session repo.MaintenanceSession) error {
+		err := s.maintenance.backend.Execute(command, v.ID, v.Mode, v.Before, executionTables, v.PeakBytes, func(id string, session repo.MaintenanceSession) error {
 			if e := s.maintenanceSafety(command, v, lease.ID()); e != nil {
 				return e
 			}
@@ -544,8 +558,8 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 	windowExpired := !s.opts.Now().Before(deadline) &&
 		(errors.Is(commandCause, context.DeadlineExceeded) ||
 			budgetInterrupted && errors.Is(context.Cause(run), context.DeadlineExceeded))
-	protectedTail := finalState == "failed" && errors.Is(e, repo.ErrIncrementalProtected)
-	if v.DailyStartUTCMinute != nil && ctx.Err() == nil && (windowExpired || protectedTail) {
+	retryTail := finalState == "failed" && (errors.Is(e, repo.ErrIncrementalProtected) || rotation && localTailStop(e))
+	if v.DailyStartUTCMinute != nil && ctx.Err() == nil && (windowExpired || retryTail) {
 		check, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		if lastSession != nil {
