@@ -3450,6 +3450,20 @@
     "reconnect": "再接続"
   },
   "plugins": {
+    "purchase": {
+      "paid": "有料プラグイン",
+      "view": "購入状況を確認",
+      "tenantStatus": "現在のテナントの利用権",
+      "loading": "利用権を確認しています",
+      "not_purchased": "このテナントは未購入です",
+      "pending_payment": "このテナントは支払い待ちです",
+      "entitled": "このテナントの利用権は有効です",
+      "inactive": "このテナントの利用権は失効しています",
+      "unavailable": "利用権を確認できません。もう一度お試しください",
+      "price": "価格 {price}",
+      "refresh": "利用権を更新",
+      "enable": "このテナントで有効化"
+    },
     "installDialog": {
       "selectedDirectoryFallback": "選択済みディレクトリ",
       "drain": {

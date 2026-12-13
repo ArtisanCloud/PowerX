@@ -123,17 +123,20 @@ func (s *AuthService) Register(ctx context.Context, tenantUUID, username, identi
 		return nil, errors.New("username exists")
 	}
 
-	var userID uint64
+	var user *model.User
 
 	// 2) 凭证是否已存在（全局唯一：provider+identifier）
 	if identifier != "" {
 		if cred, err := s.CredRepo.FindByProviderIdentifier(ctx, "password", identifier); err == nil && cred != nil {
-			userID = cred.UserID // 复用 User
+			user, err = s.UserRepo.FindByID(ctx, cred.UserID)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 
 	// 3) 不存在则创建全局 User + Credential
-	if userID == 0 {
+	if user == nil {
 		u := &model.User{
 			DisplayName: utils.FirstNonEmpty(opt.MemberDisplayName, username),
 			Status:      1,
@@ -148,7 +151,7 @@ func (s *AuthService) Register(ctx context.Context, tenantUUID, username, identi
 		if _, err := s.UserRepo.Create(ctx, u); err != nil {
 			return nil, err
 		}
-		userID = u.ID
+		user = u
 
 		// 写入密码凭证（如果 identifier 为空，就用 username 兜底）
 		idf := identifier
@@ -160,7 +163,7 @@ func (s *AuthService) Register(ctx context.Context, tenantUUID, username, identi
 			return nil, err
 		}
 		if err := s.CredRepo.Create(ctx, &model.Credential{
-			UserID:     userID,
+			UserID:     user.ID,
 			Provider:   "password",
 			Identifier: idf,
 			SecretHash: string(hash),
@@ -173,7 +176,8 @@ func (s *AuthService) Register(ctx context.Context, tenantUUID, username, identi
 	// 4) 创建租户成员（支持昵称/头像覆盖）
 	m := &model.Member{
 		TenantUUID:  tenantUUIDStr,
-		UserID:      userID,
+		UserID:      user.ID,
+		UserUUID:    user.UUID.String(),
 		Username:    username,
 		DisplayName: utils.FirstNonEmpty(opt.MemberDisplayName, username),
 		AvatarURL:   strings.TrimSpace(opt.MemberAvatarURL),

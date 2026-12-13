@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RemoteMarketplace from '~/components/plugins/RemoteMarketplace.vue';
 
-const api = vi.hoisted(() => ({ catalog: vi.fn(), versions: vi.fn(), install: vi.fn(), list: vi.fn() }));
+const api = vi.hoisted(() => ({ catalog: vi.fn(), versions: vi.fn(), entitlement: vi.fn(), install: vi.fn(), list: vi.fn() }));
 vi.mock('~/composables/api/services/marketplaceService', () => ({ useMarketplaceService: () => api }));
 vi.mock('~/composables/api/services/adminPluginsService', () => ({ useAdminPluginsService: () => ({ list: api.list }) }));
 const plugin = { id: 'com.test.market', name: 'Remote Plugin', summary: 'Published remotely', categories: [], owner_dev_id: 'developer', installation: { status: 'not_installed', origin: { type: 'unknown' } } };
@@ -155,5 +155,76 @@ describe('remote marketplace', () => {
     const w = mount(RemoteMarketplace, { global }); await flushPromises();
     await vi.advanceTimersByTimeAsync(60000); await flushPromises();
     expect(api.catalog).toHaveBeenCalledTimes(1); expect(api.versions).not.toHaveBeenCalled(); w.unmount();
+  });
+
+  it('requires the new tenant to approve a paid upgrade even after both tenants have paid', async () => {
+    api.catalog.mockResolvedValue({ ...catalog, items: [{ ...plugin, upgrade_version: '1.2.1', installation: {
+      status: 'installed', version: '1.2.0', origin: { type: 'marketplace', purchase_required: true },
+      revision: 'installed-revision', can_replace: true,
+    } }] });
+    api.versions.mockResolvedValue({ items: [{ ...version, semver: '1.2.1' }], total: 1, page: 1, size: 1 });
+    api.entitlement.mockResolvedValueOnce({ status: 'entitled' })
+      .mockResolvedValueOnce({ status: 'pending_payment' })
+      .mockResolvedValueOnce({ status: 'entitled' });
+    const w = mount(RemoteMarketplace, { global, props: { tenantUuid: 'tenant-a' } });
+    await flushPromises();
+    await w.get('[data-testid="market-upgrade"]').trigger('click');
+    await flushPromises();
+    const dialog = w.get('[role="dialog"]');
+    const submit = dialog.findAll('button').find(b => b.text() === 'plugins.remoteMarket.upgradeTo')!;
+    const [enable, replace] = dialog.findAll('input[type="checkbox"]');
+    await enable!.setValue(false);
+    await replace!.setValue(true);
+    expect(submit.attributes('disabled')).toBeUndefined();
+    await w.setProps({ tenantUuid: 'tenant-b' });
+    await flushPromises();
+    expect(dialog.text()).toContain('plugins.purchase.pending_payment');
+    expect(submit.attributes('disabled')).toBeDefined();
+    expect((replace!.element as HTMLInputElement).checked).toBe(false);
+    expect((enable!.element as HTMLInputElement).checked).toBe(true);
+    await dialog.findAll('button').find(b => b.text() === 'plugins.purchase.refresh')!.trigger('click');
+    await flushPromises();
+    expect(dialog.text()).toContain('plugins.purchase.entitled');
+    expect(submit.attributes('disabled')).toBeDefined();
+    expect(api.install).not.toHaveBeenCalled();
+    await replace!.setValue(true);
+    await submit.trigger('click');
+    await flushPromises();
+    expect(api.install).toHaveBeenCalledExactlyOnceWith(plugin.id, '1.2.1', {
+      enable: true, replace: true, expected_revision: 'installed-revision',
+    });
+    w.unmount();
+  });
+
+  it('requires the new tenant authorization after switching tenants in an open paid plugin detail', async () => {
+    api.catalog.mockResolvedValue({ ...catalog, items: [{ ...plugin, purchase_required: true }] });
+    let finishA!: (value: { status: string }) => void;
+    api.entitlement
+      .mockImplementationOnce(() => new Promise(resolve => { finishA = resolve; }))
+      .mockResolvedValueOnce({ status: 'not_purchased' })
+      .mockResolvedValueOnce({ status: 'entitled' })
+      .mockResolvedValueOnce({ status: 'inactive' });
+    api.install.mockRejectedValueOnce(Object.assign(new Error('raw market error'), { details: { code: 'plugin_entitlement_inactive' } }));
+    const w = mount(RemoteMarketplace, { global, props: { tenantUuid: 'tenant-a' } });
+    await flushPromises();
+    await w.findAll('button').find(b => b.text() === 'plugins.purchase.view')!.trigger('click');
+    await flushPromises();
+    expect(button(w, 'installVersion').attributes('disabled')).toBeDefined();
+    const signalA = api.entitlement.mock.calls[0]![1] as AbortSignal;
+    await w.setProps({ tenantUuid: 'tenant-b' });
+    await flushPromises();
+    expect(signalA.aborted).toBe(true);
+    finishA({ status: 'entitled' });
+    await flushPromises();
+    expect(w.text()).toContain('plugins.purchase.not_purchased');
+    expect(button(w, 'installVersion').attributes('disabled')).toBeDefined();
+    await w.findAll('button').find(b => b.text() === 'plugins.purchase.refresh')!.trigger('click');
+    await flushPromises();
+    expect(button(w, 'installVersion').attributes('disabled')).toBeUndefined();
+    await button(w, 'installVersion').trigger('click');
+    await flushPromises();
+    expect(w.text()).toContain('plugins.purchase.inactive');
+    expect(button(w, 'installVersion').attributes('disabled')).toBeDefined();
+    w.unmount();
   });
 });

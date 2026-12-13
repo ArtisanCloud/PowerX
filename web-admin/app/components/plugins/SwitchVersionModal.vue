@@ -14,12 +14,15 @@ async function load() {
   try {
     const { useAdminPluginsService } = await import('~/composables/api/services/adminPluginsService')
     const svc = useAdminPluginsService()
-    const s: any = await svc.status(props.pluginId)
+    const status = await svc.status(props.pluginId)
+    const s = typeof status === 'string' ? {} : status
     // 尝试多种字段名
     const list = s?.availableVersions || s?.versions || s?.releases || []
-    versions.value = Array.isArray(list) ? list.map((v: any) => String(v.version || v)) : []
-  } catch (e: any) {
-    error.value = e?.message || '加载版本列表失败'
+    versions.value = Array.isArray(list)
+      ? list.map(v => typeof v === 'string' ? v : v?.version).filter(v => typeof v === 'string' && v.length > 0)
+      : []
+  } catch (e) {
+    error.value = e instanceof Error && e.message ? e.message : '加载版本列表失败'
   } finally {
     loading.value = false
   }
@@ -37,7 +40,7 @@ function onConfirm() { emit('close', selected.value || null) }
   <UModal :title="`切换版本`" :description="`插件：${pluginId}`" :close="{ onClick: onDismiss }">
     <template #content>
       <div class="space-y-4">
-        <UCard :ui="{ body: { padding: 'p-4 sm:p-5' }, footer: { padding: 'p-3 sm:p-4' } }">
+        <UCard :ui="{ body: 'p-4 sm:p-5', footer: 'p-3 sm:p-4' }">
           <div class="space-y-3">
             <div v-if="loading" class="text-sm text-[var(--text-secondary)]">加载版本中…</div>
             <div v-else-if="error" class="text-sm text-red-600">{{ error }}</div>

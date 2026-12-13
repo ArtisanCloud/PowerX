@@ -243,6 +243,10 @@ routes:
     path: /api/v1/admin/plugins/marketplace/catalog/:plugin_id/versions
     category: root_runtime_control
     reason: Root user JWT only; host-platform package selection belongs to installation operations and must not be published as a tenant or plugin capability.
+  - method: GET
+    path: /api/v1/admin/plugins/marketplace/entitlements/:plugin_id
+    category: admin_configuration
+    reason: Interactive purchase status for the current tenant administrator or Root using a user JWT, with no delegated access for plugins or agents.
   - method: POST
     path: /api/v1/admin/plugins/marketplace/install
     category: root_runtime_control

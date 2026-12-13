@@ -12,6 +12,7 @@ export interface MarketPlugin {
     compatible_version?: string;
     installed_delisted?: boolean;
   };
+  purchase_required?: boolean;
   installation: {
     status: 'installed' | 'not_installed' | 'source_conflict' | 'unknown';
     version?: string;
@@ -54,6 +55,12 @@ export interface MarketConnection {
 }
 export type MarketCatalog = MarketPage<MarketPlugin> & { connection: MarketConnection; inventory_ready: boolean };
 
+export type MarketEntitlementStatus = 'free' | 'not_purchased' | 'pending_payment' | 'entitled' | 'inactive' | 'unavailable';
+export interface MarketEntitlement {
+  status: MarketEntitlementStatus;
+  offer?: { amount_minor: number; currency: 'CNY' };
+}
+
 export function useMarketplaceService() {
   const api = useApiClient();
   const base = "/admin/plugins/marketplace";
@@ -69,6 +76,9 @@ export function useMarketplaceService() {
     },
     versions: async (id: string, page = 1, version?: string) => unwrap<MarketPage<MarketVersion>>(await api.get(
       `${base}/catalog/${encodeURIComponent(id)}/versions`, { params: { page, size: 20, ...(version ? { version } : {}) } },
+    )),
+    entitlement: async (id: string, signal: AbortSignal) => unwrap<MarketEntitlement>(await api.get(
+      `${base}/entitlements/${encodeURIComponent(id)}`, { signal, useGlobalLoading: false, useGlobalError: false },
     )),
     install: async (id: string, version: string, options: { enable: boolean; replace?: boolean; expected_revision?: string; confirm_legacy_provider?: boolean }) => unwrap<{ installed: { id: string; version: string; state: string; revision: string; provider: PluginProviderIdentity; install_origin: PluginInstallOrigin }; enabled: boolean }>(await api.post(
       `${base}/install`, { plugin_id: id, version, ...options }, { timeout: 120000 },

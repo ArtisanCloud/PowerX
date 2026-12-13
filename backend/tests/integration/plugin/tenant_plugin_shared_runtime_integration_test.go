@@ -63,6 +63,6 @@ func setupTenantPluginRuntimeDB(t *testing.T) *gorm.DB {
 	})
 	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared&_loc=UTC"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&modelsetting.PluginInstanceConfig{}))
+	require.NoError(t, db.AutoMigrate(&modelsetting.PluginInstanceConfig{}, &modelsetting.PluginDrainJob{}, &modelsetting.PluginCapabilityApproval{}))
 	return db
 }

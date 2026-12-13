@@ -5343,6 +5343,20 @@
         "source_conflict": "Source conflicts"
       }
     },
+    "purchase": {
+      "paid": "Paid plugin",
+      "view": "View purchase access",
+      "tenantStatus": "Current tenant access",
+      "loading": "Checking access",
+      "not_purchased": "This tenant has not purchased the plugin",
+      "pending_payment": "Payment pending for this tenant",
+      "entitled": "This tenant has access",
+      "inactive": "Access for this tenant has expired or been revoked",
+      "unavailable": "Could not verify access. Try again.",
+      "price": "Price {price}",
+      "refresh": "Refresh access",
+      "enable": "Enable for this tenant"
+    },
     "remoteMarket": {
       "installedUnknown": "Installed state unavailable",
       "title": "Online plugin catalog",

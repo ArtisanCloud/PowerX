@@ -130,7 +130,7 @@ func (r *CapabilityRegistryRepository) ListLatest(ctx context.Context, db *gorm.
 	}
 
 	var capabilityIDs []string
-	query := base.Select("DISTINCT capability_id").Order("capability_id ASC")
+	query := base.Distinct("capability_id").Order("capability_id ASC")
 	if limit > 0 {
 		query = query.Limit(limit)
 	}

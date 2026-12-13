@@ -18,14 +18,78 @@ export function installPackageIdentity(id: unknown, version: unknown): InstallPa
   return { id, version };
 }
 
-export async function readLocalInstallIdentity(files: File[]): Promise<InstallPackageIdentity | undefined> {
-  const manifests = files.filter(file => /(^|\/)plugin\.yaml$/.test((file as any).webkitRelativePath || file.name));
-  manifests.sort((a, b) => ((a as any).webkitRelativePath || a.name).split('/').length - ((b as any).webkitRelativePath || b.name).split('/').length);
+const maxManifestBytes = 1024 * 1024;
+const localPath = (file: File) => file.webkitRelativePath || file.name;
+const hasManifest = (file: File) => /(^|\/)plugin\.yaml$/.test(localPath(file));
+
+export function localInstallArchive(files: File[]) {
+  // A directory with its own manifest can contain unrelated archives.
+  if (files.some(hasManifest)) return;
+  const archives = files.filter(file => /\.(tar\.gz|tgz)$/i.test(file.name));
+  return archives.length === 1 ? archives[0] : undefined;
+}
+
+// Inspect only the manifest before creating a task. Core validates the entire original upload.
+async function readArchiveIdentity(file: File, signal?: AbortSignal): Promise<InstallPackageIdentity | undefined> {
+  if (file.size > 1024 ** 3 || typeof DecompressionStream === 'undefined') return;
+  const { createTarDecoder } = await import('modern-tar');
+  let bytes = 0;
+  let count = 0;
+  let manifest: string | undefined;
+  let depth = Infinity;
+  let ambiguous = false;
+  const limit = new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      bytes += chunk.length;
+      // Core accepts up to 1 GiB of files and 10,000 entries, plus tar headers and padding.
+      if (bytes > 1024 ** 3 + 16 * 1024 ** 2) throw new Error('Archive exceeds upload limit');
+      controller.enqueue(chunk);
+    },
+  });
+  const reader = file.stream()
+    .pipeThrough(new DecompressionStream('gzip'), { signal })
+    .pipeThrough(limit)
+    .pipeThrough(createTarDecoder({ strict: true }))
+    .getReader();
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const { header, body } = value;
+      const name = header.name.replace(/^(\.\/)+/, '');
+      if (++count > 10000 || name.startsWith('/') || name.includes('\\') || name.split('/').includes('..')) return;
+      if (header.type !== 'file' && header.type !== 'directory') return;
+      const parts = name.split('/');
+      if (header.type !== 'file' || parts.length > 2 || parts.at(-1) !== 'plugin.yaml' || parts.length > depth) {
+        await body.cancel();
+        continue;
+      }
+      if (header.size > maxManifestBytes) return;
+      ambiguous = parts.length === depth;
+      depth = parts.length;
+      manifest = await new Response(body).text();
+    }
+    if (manifest && !ambiguous) return manifestIdentity(manifest);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return;
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+export async function readLocalInstallIdentity(files: File[], signal?: AbortSignal): Promise<InstallPackageIdentity | undefined> {
+  const archive = localInstallArchive(files);
+  if (archive) return readArchiveIdentity(archive, signal);
+  const manifests = files.filter(hasManifest);
+  const depth = (file: File) => localPath(file).split('/').length;
+  manifests.sort((a, b) => depth(a) - depth(b));
   const file = manifests[0];
-  if (!file || file.size > 1024 * 1024) return;
-  const depth = ((file as any).webkitRelativePath || file.name).split('/').length;
-  if (manifests[1] && ((manifests[1] as any).webkitRelativePath || manifests[1].name).split('/').length === depth) return;
-  const text = await file.text();
+  if (!file || file.size > maxManifestBytes || (manifests[1] && depth(manifests[1]) === depth(file))) return;
+  return manifestIdentity(await file.text());
+}
+
+function manifestIdentity(text: string) {
   const field = (key: string) => {
     const match = text.match(new RegExp(`^${key}:[ \\t]*(?:"([^"\\r\\n]+)"|'([^'\\r\\n]+)'|([^ \\t#\\r\\n]+))[ \\t]*(?:#.*)?\\r?$`, 'm'));
     return match?.[1] || match?.[2] || match?.[3];
@@ -50,8 +114,25 @@ export function canResumeInstall(state: InstallRecovery): boolean {
   return state.enable && state.outcome === 'pending' && !!state.target && !!state.inspection?.installation.revision;
 }
 
-export function uncertainInstallError(error: any): boolean {
-  const status = Number(error?.status || error?.statusCode || error?.response?.status || error?.cause?.status || 0);
-  const message = String(error?.message || '').toLowerCase();
-  return status >= 500 || error?.name === 'AbortError' || error?.cause?.name === 'AbortError' || error?.cause?.name === 'TimeoutError' || /timeout|aborted|请求超时|网络错误|network error/.test(message);
+function errorFields(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' ? value as Record<string, unknown> : {};
+}
+
+export function installErrorMessage(error: unknown): string {
+  const { message } = errorFields(error);
+  return typeof message === 'string' ? message : '';
+}
+
+export function installErrorStatus(error: unknown): number {
+  const fields = errorFields(error);
+  const status = fields.status || fields.statusCode || errorFields(fields.response).status;
+  return typeof status === 'string' || typeof status === 'number' ? Number(status) : 0;
+}
+
+export function uncertainInstallError(error: unknown): boolean {
+  const fields = errorFields(error);
+  const cause = errorFields(fields.cause);
+  return (installErrorStatus(error) || installErrorStatus(cause)) >= 500 || fields.name === 'AbortError' ||
+    cause.name === 'AbortError' || cause.name === 'TimeoutError' ||
+    /timeout|aborted|请求超时|网络错误|network error/i.test(installErrorMessage(error));
 }

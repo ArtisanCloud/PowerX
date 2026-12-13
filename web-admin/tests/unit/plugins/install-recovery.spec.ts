@@ -1,3 +1,6 @@
+import { File as NodeFile } from 'node:buffer';
+import { gzipSync } from 'node:zlib';
+import { packTar } from 'modern-tar';
 import { describe, expect, it } from 'vitest';
 import { canResumeInstall, installPackageIdentity, readLocalInstallIdentity, reconcileInstall, type InstallRecovery, type InstallInspection } from '~/utils/plugin-install-recovery';
 
@@ -43,5 +46,30 @@ describe('本地安装身份只读识别', () => {
     expect(await readLocalInstallIdentity([file('a/plugin.yaml', 'id: a\nversion: 1'), file('b/plugin.yaml', 'id: b\nversion: 1')])).toBeUndefined();
     expect(installPackageIdentity('../unsafe', '1')).toBeUndefined();
     expect(await readLocalInstallIdentity([file('package/plugin.yaml', 'id: fixture\nversion: *shared')])).toBeUndefined();
+  });
+});
+
+describe('task upload identity from the original tarball', () => {
+  const manifest = 'id: com.test.upload\nversion: 0.1.0\n';
+  async function archive(paths: string[], filename = 'package.tar.gz') {
+    const tar = await packTar(paths.map(name => {
+      const body = name.endsWith('plugin.yaml') ? manifest : 'x'.repeat(180000);
+      return { header: { name, size: body.length }, body };
+    }));
+    return new NodeFile([gzipSync(tar)], filename) as unknown as File;
+  }
+
+  it('reads a wrapped manifest after the binary and ignores nested examples', async () => {
+    const file = await archive(['demo/backend/bin/app', 'demo/plugin.yaml', 'demo/docs/plugin.yaml']);
+    expect(await readLocalInstallIdentity([file])).toEqual({ id: 'com.test.upload', version: '0.1.0' });
+  });
+
+  it('rejects corrupt, missing or ambiguous archives before requesting an install', async () => {
+    const file = await archive(['plugin.yaml'], 'plugin.tgz');
+    expect(await readLocalInstallIdentity([file])).toEqual({ id: 'com.test.upload', version: '0.1.0' });
+    expect(await readLocalInstallIdentity([file, file])).toBeUndefined();
+    expect(await readLocalInstallIdentity([await archive(['a/plugin.yaml', 'b/plugin.yaml'])])).toBeUndefined();
+    expect(await readLocalInstallIdentity([await archive(['demo/notes'])])).toBeUndefined();
+    expect(await readLocalInstallIdentity([new NodeFile(['broken'], 'bad.tgz') as unknown as File])).toBeUndefined();
   });
 });

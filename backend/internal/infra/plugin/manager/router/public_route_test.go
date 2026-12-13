@@ -45,6 +45,13 @@ func TestDynamicRouter_PublicExposureBypassesAPIMiddleware(t *testing.T) {
 	if rec.Header().Get("X-PowerX-Plugin-Public-Route") != "1" {
 		t.Fatalf("missing public route response header")
 	}
+
+	dr.BindPluginPurchasePolicy(func(context.Context, string) (bool, error) { return true, nil })
+	paid := httptest.NewRecorder()
+	engine.ServeHTTP(paid, httptest.NewRequest(http.MethodPost, req.URL.Path, nil))
+	if !authCalled || paid.Code != http.StatusUnauthorized || paid.Header().Get("X-PowerX-Plugin-Public-Route") != "" {
+		t.Fatalf("paid plugin's anonymous exposure must require tenant authentication, code=%d body=%s", paid.Code, paid.Body.String())
+	}
 }
 
 func TestDynamicRouter_NonPublicRouteUsesAPIMiddleware(t *testing.T) {

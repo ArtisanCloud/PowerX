@@ -318,6 +318,14 @@ flowchart TD
 - 旧 `rbac.resources`、`routes.permissions` 和菜单 `required_policies` 不能自动转换为 PowerX 正式授权项。插件必须补 `permissions[]`。
 - 迁移窗口内 PowerX 对历史插件 HTML 页面做 warn/allow 只能作为运维保护；新插件和新版本必须按本指南声明。
 
+### 4.1 首次订阅的业务权限
+
+租户首次启用共享插件时，Core 先核实该租户的购买授权，再在同一事务内创建插件服务凭据、初始化角色权限并启用实例。免费插件无需购买。市场授权决定租户能否使用插件，IAM 决定成员能执行哪些操作。
+
+- 仅处理插件清单与 IAM 已登记、有效的同一插件业务权限。两处的 `default_role_grants` 必须都包含目标角色，且 `data_scope` 必须为 `tenant`。Base 声明了 `role_owner` 和 `role_admin`。
+- 仅授予该租户的内置角色。技术 API 绑定、服务 API Key、已停用条目以及其他插件的权限不会生成角色授权。宿主菜单权限由平台单独管理。
+- 已有订阅沿用管理员配置。版本升级、停用后重新启用、恢复购买授权均不重置角色。若已有租户曾缺少模板权限，应在该租户的角色管理中核对 `template.template:read` 和 `template.template:manage`。
+
 ## 5. 跨角色协作流程
 
 ```mermaid

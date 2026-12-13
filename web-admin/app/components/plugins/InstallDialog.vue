@@ -2,41 +2,55 @@
   <UModal
     v-model:open="open"
     :title="t('plugins.installDialog.title')"
-    :description="plugin ? plugin.name || '' : t('plugins.installDialog.subtitle')"
+    :description="sessionPlugin ? sessionPlugin.name || '' : t('plugins.installDialog.subtitle')"
     :ui="{ content: 'w-[calc(100vw-2rem)] sm:max-w-lg' }"
     :dismissible="true"
     :close="true"
   >
     <template #body>
       <div class="max-h-[70vh] overflow-y-auto">
-        <div v-if="plugin && !recovery && !showTask" class="flex items-start gap-3">
+        <div v-if="sessionPlugin && !recovery && !showTask" class="flex items-start gap-3">
           <img
-            v-if="plugin?.icon"
-            :src="plugin?.icon"
+            v-if="sessionPlugin?.icon"
+            :src="sessionPlugin?.icon"
             alt=""
             class="w-10 h-10 rounded-md object-cover"
-          />
+          >
           <div class="flex-1">
             <div class="font-medium text-[var(--text-primary)]">
               {{
-                plugin
-                  ? t("plugins.installDialog.headerTitleWithName", { name: plugin?.name || "-" })
+                sessionPlugin
+                  ? t("plugins.installDialog.headerTitleWithName", { name: sessionPlugin?.name || "-" })
                   : t("plugins.installDialog.headerTitle")
               }}
             </div>
-            <div v-if="plugin" class="text-xs text-[var(--text-secondary)]">
+            <div v-if="sessionPlugin" class="text-xs text-[var(--text-secondary)]">
               {{
                 t("plugins.installDialog.meta", {
-                  version: plugin?.version || "-",
-                  author: plugin?.author || "-",
+                  version: sessionPlugin?.version || "-",
+                  author: sessionPlugin?.author || "-",
                 })
               }}
             </div>
           </div>
         </div>
 
-        <PluginInstallTaskProgress v-if="showTask && currentSession.task" :task="currentSession.task" :connection="currentSession.connection" :busy="installing || checkingRecovery || currentSession.cancellingUpload" :uploading="installing && currentSession.task.status === 'awaiting_upload'" :cancelling="currentSession.cancellingUpload" :error="recoveryError"
-          @check="checkTask()" @upload="currentSession.taskVisible = false" @discard="discardTask" @retry="reviewTask" @recover="recoverTask" @done="completeTask" @close="close" />
+        <PluginInstallTaskProgress
+          v-if="showTask && currentSession.task"
+          :task="currentSession.task"
+          :connection="currentSession.connection"
+          :busy="installing || checkingRecovery || currentSession.cancellingUpload"
+          :uploading="installing && currentSession.task.status === 'awaiting_upload'"
+          :cancelling="currentSession.cancellingUpload"
+          :error="recoveryError"
+          @check="checkTask()"
+          @upload="currentSession.taskVisible = false"
+          @discard="discardTask"
+          @retry="reviewTask"
+          @recover="recoverTask"
+          @done="completeTask"
+          @close="close"
+        />
         <details v-if="!showTask && !recovery && recentTasks.length" class="my-3 rounded-lg border border-[var(--border-color)] p-3 text-sm">
           <summary>{{ t('plugins.installTask.recent') }}</summary>
           <div class="mt-2 grid gap-2"><button v-for="item in recentTasks.slice(0, 8)" :key="item.task_id" type="button" class="rounded-lg border border-[var(--border-color)] p-2 text-left hover:bg-[var(--bg-tertiary)]" @click="openTask(item)">
@@ -101,7 +115,7 @@
                   multiple
                   class="hidden"
                   @change="onLocalDirChange"
-                />
+                >
 
                 <div v-if="state.localDirName" class="text-xs text-[var(--text-secondary)]">
                   {{
@@ -252,8 +266,8 @@
             color="primary"
             :loading="installing"
             :disabled="!!replacementPreview && (!state.forceInstall || (replacementPreview.requires_provider_confirmation && !providerBindingConfirmed))"
-            @click="confirmInstall"
             icon="i-heroicons-arrow-down-tray"
+            @click="confirmInstall"
             >{{ currentSession.creationUncertain ? t("plugins.installTask.continueRequest") : t("plugins.installDialog.actions.install") }}</UButton
           >
         </div>
@@ -271,7 +285,7 @@ import { connectBackupEvents } from '~/utils/backup-sse';
 import { readAuthSession, AUTH_SESSION_EVENT } from '~/utils/auth-session';
 import type { MarketplacePlugin } from "~/components/plugins/PluginCard.vue";
 import PluginInstallRecovery from '~/components/plugins/PluginInstallRecovery.vue';
-import { canResumeInstall, installPackageIdentity, readLocalInstallIdentity, reconcileInstall, type InstallRecovery } from '~/utils/plugin-install-recovery';
+import { installErrorMessage, installErrorStatus, canResumeInstall, installPackageIdentity, localInstallArchive, readLocalInstallIdentity, reconcileInstall, type InstallRecovery } from '~/utils/plugin-install-recovery';
 
 const router = useRouter();
 const { t } = useI18n();
@@ -285,7 +299,7 @@ const emit = defineEmits<{
   (e: "update:modelValue", v: boolean): void;
   (
     e: "installed",
-    payload: { plugin: MarketplacePlugin | null; state: any }
+    payload: { plugin: MarketplacePlugin | null; state: ReturnType<typeof createInstallForm> }
   ): void;
 }>();
 
@@ -331,7 +345,7 @@ function createInstallForm() {
     localDirName: "",
     scope: resolveDefaultScope(),
     namespace: "",
-    releaseChannel: releaseChannelOptions[0].value,
+    releaseChannel: releaseChannelOptions[0]?.value ?? 'stable',
     autoUpdate: true,
     forceInstall: false,
     perms: {
@@ -393,7 +407,7 @@ function sessionFor(plugin?: MarketplacePlugin): InstallSession {
   return session;
 }
 const currentSession = shallowRef<InstallSession>(sessionFor(props.plugin));
-const plugin = computed(() => currentSession.value.plugin);
+const sessionPlugin = computed(() => currentSession.value.plugin);
 const state = computed(() => currentSession.value.state);
 function sessionField<K extends keyof InstallSession>(key: K) {
   return computed({ get: () => currentSession.value[key], set: (value: InstallSession[K]) => { currentSession.value[key] = value; } });
@@ -445,7 +459,7 @@ function viewInstalled() { close(); void router.push('/plugins/local'); }
 function completeRecovery() {
   if (recovery.value?.outcome !== 'ready' || currentSession.value.owner !== installOwner()) return;
   notifyMenuRefresh();
-  emit('installed', { plugin: plugin.value || null, state: JSON.parse(JSON.stringify(state.value)) });
+  emit('installed', { plugin: sessionPlugin.value || null, state: JSON.parse(JSON.stringify(state.value)) });
   clearRecovery(); currentSession.value.task = undefined; close();
 }
 async function checkInstallation(session = currentSession.value) {
@@ -457,8 +471,8 @@ async function checkInstallation(session = currentSession.value) {
     const { useAdminPluginsService } = await import('~/composables/api/services/adminPluginsService');
     const inspected = await useAdminPluginsService().inspectInstallation(current.target.id, controller.signal);
     if (!controller.signal.aborted && session.owner === installOwner() && session.recovery === current) session.recovery = reconcileInstall(current, inspected);
-  } catch (error: any) {
-    if (!controller.signal.aborted) session.recoveryError = error?.message || t('plugins.installRecovery.checkFailed');
+  } catch (error) {
+    if (!controller.signal.aborted) session.recoveryError = installErrorMessage(error) || t('plugins.installRecovery.checkFailed');
   } finally { if (session.controller === controller) session.checkingRecovery = false; }
 }
 async function resumeInstallation() {
@@ -471,7 +485,7 @@ async function resumeInstallation() {
     if (disposed || session.owner !== installOwner() || currentSession.value !== session || !props.modelValue) return;
     await useAdminPluginsService().enable(current.target!.id, { expected_version: current.target!.version, expected_revision: current.inspection!.installation.revision! });
     if (!disposed && currentSession.value === session && props.modelValue) await checkInstallation(session);
-  } catch (error: any) { session.recoveryError = error?.message || t('plugins.installRecovery.checkFailed'); }
+  } catch (error) { session.recoveryError = installErrorMessage(error) || t('plugins.installRecovery.checkFailed'); }
   finally { session.installing = false; }
 }
 const localDirInputRef = ref<HTMLInputElement | null>(null);
@@ -498,7 +512,7 @@ function close() {
   open.value = false;
 }
 
-const drainTargetPluginId = computed(() => drainPluginId.value || plugin.value?.id || "");
+const drainTargetPluginId = computed(() => drainPluginId.value || sessionPlugin.value?.id || "");
 const drainNoticeText = computed(() =>
   drainCreated.value
     ? t("plugins.installDialog.drain.noticeCreated")
@@ -536,12 +550,12 @@ async function createDrainFromInstall() {
       description: t("plugins.installDialog.toast.drainCreatedDesc"),
       color: "success",
     });
-  } catch (error: any) {
+  } catch (error) {
     if (disposed || owner !== installOwner() || currentSession.value !== session) return;
     console.error("create drain failed:", error);
     toast.add({
       title: t("plugins.installDialog.toast.drainCreateFailedTitle"),
-      description: error?.message || t("plugins.installDialog.toast.drainCreateFailedDesc"),
+      description: installErrorMessage(error) || t("plugins.installDialog.toast.drainCreateFailedDesc"),
       color: "error",
     });
   } finally {
@@ -567,9 +581,14 @@ function buildInstallMetadataPayload(form = state.value) {
 async function buildLocalInstallFormData(files: File[], directoryName: string, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const formData = new FormData();
+  const originalArchive = localInstallArchive(files);
+  if (originalArchive) {
+    formData.append("file", originalArchive, originalArchive.name);
+    return formData;
+  }
   const shouldPackage =
     files.length >= multipartDirectoryPackageThreshold &&
-    typeof (globalThis as any).CompressionStream === "function";
+    typeof globalThis.CompressionStream === "function";
 
   if (shouldPackage) {
     const archive = await createTarGzFromFiles(files, directoryName, signal);
@@ -580,7 +599,7 @@ async function buildLocalInstallFormData(files: File[], directoryName: string, s
 
   const filePaths: string[] = [];
   for (const file of files) {
-    const relPath = (file as any)?.webkitRelativePath || file.name;
+    const relPath = file.webkitRelativePath || file.name;
     formData.append("files", file, relPath);
     filePaths.push(relPath);
   }
@@ -612,8 +631,7 @@ async function createTarGzFromFiles(files: File[], directoryName: string, signal
   chunks.push(new Uint8Array(1024));
 
   const tarBlob = new Blob(chunks, { type: "application/x-tar" });
-  const CompressionStreamCtor = (globalThis as any).CompressionStream;
-  const compressed = tarBlob.stream().pipeThrough(new CompressionStreamCtor("gzip"), { signal });
+  const compressed = tarBlob.stream().pipeThrough(new CompressionStream("gzip"), { signal });
   const gzipBlob = await new Response(compressed).blob();
   signal?.throwIfAborted();
   return new File([gzipBlob], `${safeArchiveName(directoryName || "plugin-upload")}.tar.gz`, {
@@ -622,7 +640,7 @@ async function createTarGzFromFiles(files: File[], directoryName: string, signal
 }
 
 function archiveRelativePaths(files: File[]) {
-  const rawPaths = files.map((file) => String((file as any)?.webkitRelativePath || file.name || ""));
+  const rawPaths = files.map((file) => String(file.webkitRelativePath || file.name || ""));
   const firstSegments = rawPaths
     .filter((path) => path.includes("/"))
     .map((path) => path.split("/")[0]);
@@ -709,12 +727,12 @@ function onLocalDirChange(event: Event) {
   const target = event.target as HTMLInputElement;
   const files = Array.from(target.files || []);
   const hasPluginYAML = files.some((file) =>
-    String((file as any)?.webkitRelativePath || file.name || "")
+    String(file.webkitRelativePath || file.name || "")
       .toLowerCase()
       .endsWith("/plugin.yaml")
   );
   const hasPackageArchive = files.some((file) => {
-    const relPath = String((file as any)?.webkitRelativePath || file.name || "").toLowerCase();
+    const relPath = String(file.webkitRelativePath || file.name || "").toLowerCase();
     const name = relPath.split("/").pop() || "";
     return name.endsWith(".tar.gz") || name.endsWith(".tgz");
   });
@@ -725,14 +743,14 @@ function onLocalDirChange(event: Event) {
     toast.add({
       title: t("plugins.installDialog.toast.invalidDirectoryTitle"),
       description: t("plugins.installDialog.toast.invalidDirectoryDesc"),
-      color: "red",
+      color: "error",
     });
     return;
   }
   state.value.localDirFiles = files;
   if (files.length > 0) {
-    const rel = (files[0] as any)?.webkitRelativePath || "";
-    state.value.localDirName = rel ? String(rel).split("/")[0] : t("plugins.installDialog.selectedDirectoryFallback");
+    const rel = files[0]?.webkitRelativePath;
+    state.value.localDirName = rel?.split("/")[0] || t("plugins.installDialog.selectedDirectoryFallback");
   } else {
     state.value.localDirName = "";
   }
@@ -761,7 +779,7 @@ async function confirmInstall() {
   try {
     const { useAdminPluginsService } = await import('~/composables/api/services/adminPluginsService');
     const svc = useAdminPluginsService();
-    const target = form.installMode === 'local' ? await readLocalInstallIdentity(form.localDirFiles) : installPackageIdentity(session.plugin?.id, session.plugin?.version);
+    const target = form.installMode === 'local' ? await readLocalInstallIdentity(form.localDirFiles, controller.signal) : installPackageIdentity(session.plugin?.id, session.plugin?.version);
     if (form.installMode === 'local' && !target) throw new Error(t('plugins.installTask.invalidPackage'));
     if (form.installMode === 'url' && !form.url) throw new Error(t('plugins.installDialog.toast.urlRequired'));
     session.target = target;
@@ -787,13 +805,13 @@ async function confirmInstall() {
       applyTask(session, uploaded);
     }
     if (!disposed && props.modelValue && currentSession.value === session) followTask(session);
-  } catch (error: any) {
+  } catch (error) {
     if (owner === installOwner() && !session.task && session.taskInput) {
-      const status = Number(error?.status || error?.statusCode || error?.response?.status || 0);
+      const status = installErrorStatus(error);
       if (status >= 400 && status < 500 && ![408,409].includes(status)) { session.taskInput = undefined; session.requestID = undefined; session.creationUncertain = false; }
       else session.creationUncertain = true;
     }
-    if (owner === installOwner() && !controller.signal.aborted) session.recoveryError = error?.message || t('plugins.installTask.requestFailed');
+    if (owner === installOwner() && !controller.signal.aborted) session.recoveryError = installErrorMessage(error) || t('plugins.installTask.requestFailed');
     if (session.task && !session.cancellingUpload && !disposed && props.modelValue && currentSession.value === session) followTask(session);
   } finally {
     if (session.controller === controller) session.installing = false;
@@ -820,7 +838,7 @@ async function checkTask(session = currentSession.value) {
   if (!session.task || session.checkingRecovery || session.cancellingUpload || session.owner !== installOwner()) return;
   session.checkingRecovery = true; session.recoveryError = '';
   try { const next = await useAdminPluginsService().getInstallationTask(session.task.task_id); applyTask(session, next); followTask(session); }
-  catch (error: any) { if (session.owner === installOwner()) session.recoveryError = error?.message || t('plugins.installTask.requestFailed'); }
+  catch (error) { if (session.owner === installOwner()) session.recoveryError = installErrorMessage(error) || t('plugins.installTask.requestFailed'); }
   finally { session.checkingRecovery = false; }
 }
 function openTask(task: PluginInstallTask) {
@@ -837,7 +855,7 @@ async function loadTasks() {
       const found = tasks.find(item => item.request_id === session.requestID) || (!session.requestID ? tasks.find(item => !installTaskTerminal(item) && (!session.plugin || item.plugin_id === session.plugin.id)) : undefined);
       if (found) openTask(found);
     } else { session.owner = owner; await checkTask(session); }
-  } catch (error: any) { if (owner === installOwner()) session.recoveryError = error?.message || t('plugins.installTask.requestFailed'); }
+  } catch (error) { if (owner === installOwner()) session.recoveryError = installErrorMessage(error) || t('plugins.installTask.requestFailed'); }
 }
 async function discardTask() {
   const session = currentSession.value;

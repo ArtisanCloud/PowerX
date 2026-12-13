@@ -12,6 +12,7 @@ import (
 	"time"
 
 	models "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/capability_registry"
+	tenantmodel "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/tenant"
 	repo "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/capability_registry"
 	tenantRepo "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/tenant"
 	pxlog "github.com/ArtisanCloud/PowerX/pkg/utils/logger"
@@ -884,6 +885,56 @@ func builtinPlatformCapabilityDefinitions() []platformCapabilityDefinition {
 	}
 }
 
+// EnsureNewTenantRegistrations initializes only the new tenant. It never
+// republishes the global catalog, modifies an existing registration or grants
+// a plugin or member access to a capability.
+func (s *BaseCapabilitySeeder) EnsureNewTenantRegistrations(ctx context.Context, tenantUUID string) error {
+	if s == nil || s.repo == nil || s.registry == nil || s.tenantRepo == nil {
+		return fmt.Errorf("base capability seeder is not configured")
+	}
+	tenant, err := s.tenantRepo.GetByUUID(ctx, tenantUUID)
+	if err != nil {
+		return err
+	}
+	if tenant.Status != tenantmodel.TenantStatusActive {
+		return nil
+	}
+	defs, err := s.definitions()
+	if err != nil {
+		return err
+	}
+	return s.repo.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		records, err := repo.NewCapabilityRecordRepository(tx, nil).List(ctx, repo.CapabilityRecordFilter{
+			PluginID: s.pluginID, Status: []string{"published"},
+		})
+		if err != nil {
+			return err
+		}
+		pending := make(map[string]bool, len(records))
+		for _, record := range records {
+			pending[record.CapabilityID] = true
+		}
+		existing, _, err := s.registry.ListLatest(ctx, tx, tenant.UUID.String(), 0, 0)
+		if err != nil {
+			return err
+		}
+		for _, reg := range existing {
+			delete(pending, reg.CapabilityID)
+		}
+		next := *s
+		next.registry = repo.NewCapabilityRegistryRepository(tx)
+		now := s.clock()
+		for _, def := range defs {
+			if pending[def.CapabilityID] {
+				if err := next.createTenantRegistration(ctx, tenant.UUID.String(), def, now); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
 func (s *BaseCapabilitySeeder) ensurePlatformRegistrations(ctx context.Context, defs []platformCapabilityDefinition) error {
 	var tenantUUIDs []string
 	var err error
@@ -956,6 +1007,10 @@ func (s *BaseCapabilitySeeder) ensureTenantRegistration(ctx context.Context, ten
 	if !errors.Is(err, repo.ErrNotFound) {
 		return fmt.Errorf("load registration %s/%s failed: %w", tenantUUID, def.CapabilityID, err)
 	}
+	return s.createTenantRegistration(ctx, tenantUUID, def, publishedAt)
+}
+
+func (s *BaseCapabilitySeeder) createTenantRegistration(ctx context.Context, tenantUUID string, def platformCapabilityDefinition, publishedAt time.Time) error {
 	reg := s.buildPlatformRegistration(def, tenantUUID, publishedAt)
 	if target := mediaRegistrationEndpoint(def.CapabilityID); target != "" && (len(reg.Adapters) != 1 || reg.Adapters[0].TransportType != "core_internal" || reg.Adapters[0].Endpoint != target) {
 		return fmt.Errorf("UPGRADE_CAPABILITY_CONTRACT_INVALID: %s", def.CapabilityID)
@@ -963,7 +1018,7 @@ func (s *BaseCapabilitySeeder) ensureTenantRegistration(ctx context.Context, ten
 	if len(reg.Adapters) == 0 {
 		return fmt.Errorf("platform registration %s missing adapters", def.CapabilityID)
 	}
-	_, err = s.registry.Create(ctx, nil, reg)
+	_, err := s.registry.Create(ctx, nil, reg)
 	if err != nil {
 		return fmt.Errorf("create platform registration %s/%s failed: %w", tenantUUID, def.CapabilityID, err)
 	}

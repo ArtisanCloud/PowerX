@@ -32,6 +32,7 @@ func RegisterAPIRoutes(publicGroup *gin.RouterGroup, protectedGroup *gin.RouterG
 		grp.GET("/marketplace/plugins", tenantAdmin, MarketplaceListV2Handler(cfg.Plugin.BasePrefix, deps))
 		grp.GET("/marketplace/catalog", rootOnly, MarketplaceCatalogHandler(deps))
 		grp.GET("/marketplace/catalog/:plugin_id/versions", rootOnly, MarketplaceVersionsHandler(deps))
+		grp.GET("/marketplace/entitlements/:plugin_id", tenantAdmin, MarketplaceEntitlementHandler(deps))
 		grp.POST("/marketplace/install", rootOnly, MarketplaceInstallHandler(deps))
 		grp.GET("/tenant-instances", tenantAdmin, TenantPluginInstanceListHandler(deps))
 		grp.POST("/tenant-instances/:plugin_id/enable", tenantAdmin, TenantPluginInstanceEnableHandler(deps))

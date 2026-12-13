@@ -11,7 +11,6 @@ import (
 	"time"
 
 	cap "github.com/ArtisanCloud/PowerX/internal/service/capability_registry"
-	plugin "github.com/ArtisanCloud/PowerX/internal/service/plugin"
 	cm "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/capability_registry"
 	tenantmodel "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/tenant"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
@@ -102,6 +101,11 @@ func (s *Service) IssueServiceInvocation(ctx context.Context, binding cap.Servic
 	callerPlugin := ""
 	if len(access.PluginOwners) == 1 {
 		callerPlugin = access.PluginOwners[0]
+		if s.opts.CheckEntitlement != nil {
+			if err = s.opts.CheckEntitlement(ctx, binding.TenantUUID, callerPlugin); err != nil {
+				return "", err
+			}
+		}
 	}
 	proof := serviceInvocationProof{Result: ServiceInvocationResult{Schema: ServiceInvocationSchema, ActorType: "service_actor", CallerSubject: access.Subject, CallerPluginID: callerPlugin, ServiceInvocationBinding: binding, ExpiresAt: expiry}, CallerClaims: *c, CallerAPIKeyHash: reqctx.AuthenticatedAPIKeyHash(ctx), RegistrationVersion: reg.Version}
 	random := make([]byte, 32)
@@ -188,6 +192,11 @@ func (s *Service) ResolveServiceInvocation(ctx context.Context, q ServiceInvocat
 	if r.CallerPluginID != "" && !caller.OwnsPlugin(r.CallerPluginID) {
 		return empty, failure(403, "IAM_SERVICE_INVOCATION_CALLER_INVALID")
 	}
+	if s.opts.CheckEntitlement != nil && r.CallerPluginID != "" {
+		if err = s.opts.CheckEntitlement(callerCtx, r.TenantUUID, r.CallerPluginID); err != nil {
+			return empty, err
+		}
+	}
 	binding := r.ServiceInvocationBinding
 	reg, err := s.serviceInvocationBinding(ctx, &binding)
 	if err != nil {
@@ -265,7 +274,7 @@ func (s *Service) serviceInvocationBinding(ctx context.Context, b *cap.ServiceIn
 	if _, err := uuid.Parse(b.TenantUUID); err != nil {
 		return reg, failure(403, "IAM_SERVICE_INVOCATION_TENANT_FORBIDDEN")
 	}
-	if err := plugin.NewTenantPluginInstanceService(s.db).RequireEnabled(ctx, b.TenantUUID, b.TargetPluginID); err != nil {
+	if err := s.requireTenantPlugin(ctx, b.TenantUUID, b.TargetPluginID); err != nil {
 		return reg, err
 	}
 	return reg, nil

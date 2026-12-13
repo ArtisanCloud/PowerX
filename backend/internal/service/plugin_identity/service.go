@@ -32,9 +32,10 @@ import (
 )
 
 type Options struct {
-	Namespace    string
-	UserIssuer   string
-	UserAudience string
+	Namespace        string
+	UserIssuer       string
+	UserAudience     string
+	CheckEntitlement func(context.Context, string, string) error
 }
 type Service struct {
 	db              *gorm.DB
@@ -67,6 +68,10 @@ var pluginPattern = regexp.MustCompile(`^[a-zA-Z0-9]+(?:[._-][a-zA-Z0-9]+)+$`)
 
 func NewService(db *gorm.DB, store cache.ICache, opts Options) *Service {
 	return &Service{db: db, repo: iamrepo.NewPluginIdentityRepository(db), store: store, opts: opts, clock: time.Now}
+}
+
+func (s *Service) requireTenantPlugin(ctx context.Context, tenantUUID, pluginID string) error {
+	return plugin.NewTenantPluginInstanceService(s.db).WithEntitlementCheck(s.opts.CheckEntitlement).RequireEnabled(ctx, tenantUUID, pluginID)
 }
 func hash(value string) string {
 	sum := sha256.Sum256([]byte(value))
@@ -211,7 +216,11 @@ func (s *Service) subject(ctx context.Context, p proof) (models.User, models.Mem
 			return user, member, rejected(403, "IAM_CONTEXT_USER_FORBIDDEN", "member_disabled")
 		}
 	}
-	if err := plugin.NewTenantPluginInstanceService(s.db).RequireEnabled(ctx, p.TenantUUID, p.PluginID); err != nil {
+	if err := s.requireTenantPlugin(ctx, p.TenantUUID, p.PluginID); err != nil {
+		switch dto.CodeOf(err) {
+		case "plugin_purchase_required", "plugin_entitlement_inactive", "plugin_purchase_unavailable":
+			return user, member, rejected(dto.StatusCode(err), dto.CodeOf(err), dto.CodeOf(err))
+		}
 		if dto.StatusCode(err) == 403 {
 			return user, member, rejected(403, "IAM_CONTEXT_PLUGIN_FORBIDDEN", "plugin_not_enabled")
 		}
@@ -231,25 +240,30 @@ func (s *Service) serviceActor(ctx context.Context) (string, error) {
 	}
 	access, err := cap.NewGrantStatusService(s.db).CurrentAccess(ctx)
 	if err != nil {
-		status := 403
-		var direct *cap.DirectGrantError
-		if errors.As(err, &direct) {
-			status = direct.Status
-		}
-		switch status {
-		case 401:
-			return "", failure(401, "IAM_CONTEXT_SERVICE_CREDENTIAL_INVALID")
-		case 503:
-			return "", failure(503, "IAM_CONTEXT_UNAVAILABLE")
-		default:
-			return "", failure(403, "IAM_CONTEXT_SERVICE_FORBIDDEN")
-		}
+		return "", serviceGrantError(err)
 	}
 	if !access.Granted[CapabilityID] {
 		return "", failure(403, "IAM_CONTEXT_SERVICE_FORBIDDEN")
 	}
 	return tenant, nil
 }
+
+func serviceGrantError(err error) error {
+	status := 403
+	var direct *cap.DirectGrantError
+	if errors.As(err, &direct) {
+		status = direct.Status
+	}
+	switch status {
+	case 401:
+		return failure(401, "IAM_CONTEXT_SERVICE_CREDENTIAL_INVALID")
+	case 503:
+		return failure(503, "IAM_CONTEXT_UNAVAILABLE")
+	default:
+		return failure(403, "IAM_CONTEXT_SERVICE_FORBIDDEN")
+	}
+}
+
 func (s *Service) owner(ctx context.Context, tenant, pluginID string) error {
 	c := reqctx.GetClaims(ctx)
 	if c.Issuer == "powerx-sts" {
@@ -300,12 +314,39 @@ func (s *Service) owner(ctx context.Context, tenant, pluginID string) error {
 	return nil
 }
 func (s *Service) Resolve(ctx context.Context, in Query) (Result, error) {
-	return s.resolve(ctx, in, false)
+	return s.resolve(ctx, in, false, nil)
 }
 func (s *Service) ResolveAdmin(ctx context.Context, in Query) (Result, error) {
-	return s.resolve(ctx, in, true)
+	return s.resolve(ctx, in, true, nil)
 }
-func (s *Service) resolve(ctx context.Context, in Query, admin bool) (out Result, err error) {
+func (s *Service) loadRequestProof(ctx context.Context, in Query) (proof, error) {
+	var p proof
+	if in.Schema != QuerySchema {
+		return p, rejected(400, "IAM_CONTEXT_INVALID_ARGUMENT", "query_schema_invalid")
+	}
+	if in.ContextTicket == "" {
+		return p, rejected(401, "IAM_CONTEXT_PROOF_REQUIRED", "proof_required")
+	}
+	if !ticketPattern.MatchString(in.ContextTicket) {
+		return p, rejected(401, "IAM_CONTEXT_PROOF_INVALID", "proof_format_invalid")
+	}
+	raw, err := s.store.Get(ctx, s.key(in.ContextTicket))
+	if err != nil {
+		return p, rejected(503, "IAM_CONTEXT_UNAVAILABLE", "proof_store_read_failed")
+	}
+	if len(raw) == 0 {
+		return p, rejected(401, "IAM_CONTEXT_PROOF_EXPIRED", "proof_not_found")
+	}
+	if json.Unmarshal(raw, &p) != nil || p.Version != 1 {
+		return p, rejected(503, "IAM_CONTEXT_UNAVAILABLE", "proof_decode_failed")
+	}
+	if !s.clock().Before(p.ExpiresAt) {
+		return p, rejected(401, "IAM_CONTEXT_PROOF_EXPIRED", "proof_expired")
+	}
+	return p, nil
+}
+
+func (s *Service) resolve(ctx context.Context, in Query, admin bool, grant *identityGrant) (out Result, err error) {
 	var p proof
 	defer func() { s.logRejected(ctx, "resolve", p, err) }()
 	if !s.ready() {
@@ -313,7 +354,7 @@ func (s *Service) resolve(ctx context.Context, in Query, admin bool) (out Result
 	}
 	tenant, err := canonical(reqctx.GetTenantUUID(ctx)), error(nil)
 	if !admin {
-		tenant, err = s.serviceActor(ctx)
+		tenant, err = s.identityActor(ctx, grant)
 	} else {
 		c := reqctx.GetClaims(ctx)
 		if c == nil || cap.ServiceCredential(ctx) || c.Issuer != s.opts.UserIssuer || !has(c.Audience, s.opts.UserAudience) || tenant == "" {
@@ -323,27 +364,9 @@ func (s *Service) resolve(ctx context.Context, in Query, admin bool) (out Result
 	if err != nil {
 		return out, explainRejection(err, "caller_credential_rejected")
 	}
-	if in.Schema != QuerySchema {
-		return out, rejected(400, "IAM_CONTEXT_INVALID_ARGUMENT", "query_schema_invalid")
-	}
-	if in.ContextTicket == "" {
-		return out, rejected(401, "IAM_CONTEXT_PROOF_REQUIRED", "proof_required")
-	}
-	if !ticketPattern.MatchString(in.ContextTicket) {
-		return out, rejected(401, "IAM_CONTEXT_PROOF_INVALID", "proof_format_invalid")
-	}
-	raw, err := s.store.Get(ctx, s.key(in.ContextTicket))
+	p, err = s.loadRequestProof(ctx, in)
 	if err != nil {
-		return out, rejected(503, "IAM_CONTEXT_UNAVAILABLE", "proof_store_read_failed")
-	}
-	if len(raw) == 0 {
-		return out, rejected(401, "IAM_CONTEXT_PROOF_EXPIRED", "proof_not_found")
-	}
-	if json.Unmarshal(raw, &p) != nil || p.Version != 1 {
-		return out, rejected(503, "IAM_CONTEXT_UNAVAILABLE", "proof_decode_failed")
-	}
-	if !s.clock().Before(p.ExpiresAt) {
-		return out, rejected(401, "IAM_CONTEXT_PROOF_EXPIRED", "proof_expired")
+		return Result{}, err
 	}
 	if p.TenantUUID != tenant {
 		return out, rejected(403, "IAM_CONTEXT_TENANT_FORBIDDEN", "proof_tenant_mismatch")
@@ -358,7 +381,7 @@ func (s *Service) resolve(ctx context.Context, in Query, admin bool) (out Result
 			return out, rejected(403, "IAM_CONTEXT_USER_FORBIDDEN", "admin_session_mismatch")
 		}
 	}
-	out, err = s.resolveProof(ctx, p, admin)
+	out, err = s.resolveProof(ctx, p, admin, grant)
 	if err != nil {
 		return Result{}, err
 	}
@@ -375,7 +398,7 @@ func (s *Service) resolve(ctx context.Context, in Query, admin bool) (out Result
 
 // resolveProof 是请求解析与 WS 消息复核的同一权威检查路径。
 // 它读取实时会话、成员、插件、角色和权限，并在返回前再次围住撤销竞争。
-func (s *Service) resolveProof(ctx context.Context, p proof, admin bool) (Result, error) {
+func (s *Service) resolveProof(ctx context.Context, p proof, admin bool, grant *identityGrant) (Result, error) {
 	var out Result
 	tenant := p.TenantUUID
 	user, member, err := s.subject(ctx, p)
@@ -418,7 +441,7 @@ func (s *Service) resolveProof(ctx context.Context, p proof, admin bool) (Result
 	out.SourceRequiredPermission = p.RequiredPermission
 	// Live grant and subject checks fence revocation that raced snapshot hydration.
 	if !admin {
-		if _, err = s.serviceActor(ctx); err != nil {
+		if _, err = s.identityActor(ctx, grant); err != nil {
 			return Result{}, explainRejection(err, "caller_credential_rejected")
 		}
 	}

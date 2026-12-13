@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/ArtisanCloud/PowerX/internal/infra/plugin/manager/supervisor"
+	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
+	"github.com/ArtisanCloud/PowerX/pkg/dto"
 	"github.com/ArtisanCloud/PowerX/pkg/plugin_mgr"
 )
 
@@ -40,6 +42,18 @@ func (m *managerImpl) InvokePinnedHTTP(ctx context.Context, proof plugin_mgr.Pin
 	actual, err := m.PinHTTP(ctx, proof.PluginID, proof.Version, proof.ImplementationSHA256)
 	if err != nil || actual != proof {
 		return nil, supervisor.ErrUnpinnedProcess
+	}
+	p, err := m.Get(ctx, proof.PluginID)
+	if err != nil {
+		return nil, err
+	}
+	if p.InstallOrigin.PurchaseRequired {
+		if m.opts.TenantAccess == nil {
+			return nil, dto.NewErrorWithCode(http.StatusServiceUnavailable, "plugin_purchase_unavailable", "暂时无法核实插件授权", nil)
+		}
+		if err := m.opts.TenantAccess(ctx, reqctx.GetTenantUUID(ctx), proof.PluginID); err != nil {
+			return nil, err
+		}
 	}
 	path, err := url.ParseRequestURI(in.Path)
 	if err != nil || !strings.HasPrefix(in.Path, "/") || strings.HasPrefix(in.Path, "//") || path.RawQuery != "" || path.Fragment != "" || path.RawPath != "" || strings.ContainsAny(in.Path, "\\\r\n") || in.Method != http.MethodPost || len(in.Body) > 1<<20 {
