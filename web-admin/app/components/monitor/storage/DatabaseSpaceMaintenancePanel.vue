@@ -14,7 +14,8 @@
       <div class="flex flex-wrap items-start justify-between gap-3"><div><p class="text-sm text-muted">{{ t('storageGov.dbMaintenance.databaseSize') }}</p><p class="mt-1 text-xl font-semibold tabular-nums">{{ bytes(status?.snapshot?.database_bytes) }}</p></div><p class="max-w-xl text-sm text-muted">{{ t('storageGov.dbMaintenance.scope') }}</p></div>
       <fieldset class="mt-5 space-y-3" :disabled="busy || !!pending || intentDamaged"><legend class="mb-2 text-sm font-medium">{{ t('storageGov.dbMaintenance.selectTables') }}</legend>
         <label v-for="row in availableTables" :key="row.id" class="flex min-w-0 items-start gap-3 rounded-lg border border-default p-3">
-          <input v-if="incremental" v-model="incrementalTable" type="radio" name="incremental-maintenance-table" :value="row.id" :disabled="!row.can_maintain || !row.indexes_valid" class="mt-1 size-4 shrink-0 accent-emerald-500" :data-testid="'maintenance-table-' + row.id" />
+          <input v-if="rotate" type="checkbox" checked disabled class="mt-1 size-4 shrink-0 accent-emerald-500" :data-testid="'maintenance-table-' + row.id" />
+          <input v-else-if="incremental" v-model="incrementalTable" type="radio" name="incremental-maintenance-table" :value="row.id" :disabled="!row.can_maintain || !row.indexes_valid" class="mt-1 size-4 shrink-0 accent-emerald-500" :data-testid="'maintenance-table-' + row.id" />
           <input v-else v-model="selected" type="checkbox" :value="row.id" :disabled="!row.can_maintain || !row.indexes_valid" class="mt-1 size-4 shrink-0 accent-emerald-500" :data-testid="'maintenance-table-' + row.id" />
           <span class="min-w-0 flex-1"><span class="block font-medium">{{ tableLabel(row.id) }}</span><span class="mt-1 block text-xs text-muted">{{ t('storageGov.dbMaintenance.deadEstimate', { count: row.dead_rows_estimate }) }}</span><span v-if="!row.can_maintain || !row.indexes_valid" class="block text-xs text-warning">{{ problemText(!row.can_maintain ? 'DATABASE_MAINTENANCE_OWNER_REQUIRED' : 'DATABASE_MAINTENANCE_INDEXES_INVALID') }}</span></span>
           <span class="shrink-0 text-sm tabular-nums">{{ bytes(row.total_bytes) }}</span>
@@ -34,6 +35,10 @@
           <input v-model="dailyStart" type="time" :disabled="planDisabled" data-testid="maintenance-daily-start" class="rounded-md border border-default bg-default px-3 py-2" />
         </UFormField>
       </div>
+      <label v-if="rotationAvailable" class="mt-4 flex items-start gap-2 text-sm">
+        <input v-model="rotationSelected" type="checkbox" :disabled="planDisabled" class="mt-1 size-4 shrink-0 accent-emerald-500" data-testid="maintenance-rotation" />
+        {{ t('storageGov.dbMaintenance.rotation') }}
+      </label>
       <p v-if="modeProblem" role="status" class="mt-3 text-sm text-warning">{{ problemText(modeProblem) }}</p>
       <div class="mt-5 flex flex-wrap items-center gap-3"><UButton :disabled="!canPreview" :loading="busy" data-testid="maintenance-preview" @click="check">{{ t('storageGov.dbMaintenance.start') }}</UButton></div>
     </UCard>
@@ -41,6 +46,7 @@
     <UModal v-model:open="previewOpen" :title="t('storageGov.dbMaintenance.previewTitle')" :description="t('storageGov.dbMaintenance.previewHint')" :ui="{ content: 'max-w-3xl' }">
       <template #body><div v-if="preview" class="space-y-4" data-testid="maintenance-preview-detail">
         <p class="font-medium">{{ t('storageGov.dbMaintenance.modes.' + preview.mode) }}</p><ul class="space-y-2"><li v-for="id in preview.tables" :key="id">{{ tableLabel(id) }}</li></ul>
+        <p v-if="preview.mode === 'incremental' && preview.tables.length === 2" class="text-sm">{{ t('storageGov.dbMaintenance.rotation') }}</p>
         <dl class="grid grid-cols-2 gap-3 text-sm"><dt>{{ t('storageGov.dbMaintenance.workSpace') }}</dt><dd class="tabular-nums">{{ bytes(preview.peak_bytes) }}</dd><dt>{{ t('storageGov.dbMaintenance.expires') }}</dt><dd>{{ new Date(preview.expires_at!).toLocaleTimeString() }}</dd></dl>
         <dl v-if="preview.window_minutes" class="grid grid-cols-2 gap-3 text-sm">
           <dt>{{ t('storageGov.dbMaintenance.maintenanceWindow') }}</dt><dd>{{ t('storageGov.dbMaintenance.durationMinutes', { count: preview.window_minutes }) }}</dd>
@@ -109,8 +115,12 @@ const planDisabled = computed(() => busy.value || !!pending.value || intentDamag
 const availableTables = computed(() => (status.value?.snapshot?.tables || []).filter(row =>
   !incremental.value || row.id === notificationTable || row.incremental_problem !== undefined,
 ));
+const rotationSelected = ref(false);
+const rotationAvailable = computed(() => incremental.value && targetGiB.value !== '' && !!dailyStart.value && availableTables.value.length === 2);
+const rotate = computed(() => rotationAvailable.value && rotationSelected.value);
+watch(rotationAvailable, available => { if (!available) rotationSelected.value = false; });
 const selectedForMode = computed(() => incremental.value
-  ? availableTables.value.filter(row => row.id === incrementalTable.value).map(row => row.id)
+  ? availableTables.value.filter(row => rotate.value || row.id === incrementalTable.value).map(row => row.id)
   : selected.value,
 );
 const modeProblem = computed(() => {
@@ -120,10 +130,14 @@ const modeProblem = computed(() => {
     return 'DATABASE_MAINTENANCE_DISK_UNVERIFIED';
   }
   if (incremental.value) {
-    const target = availableTables.value.find(row => row.id === incrementalTable.value);
-    if (target && !target.can_maintain) return 'DATABASE_MAINTENANCE_OWNER_REQUIRED';
-    if (target && !target.indexes_valid) return 'DATABASE_MAINTENANCE_INDEXES_INVALID';
-    return target?.incremental_problem ?? snapshot.incremental_problem ?? '';
+    for (const row of availableTables.value) {
+      if (!selectedForMode.value.includes(row.id)) continue;
+      if (!row.can_maintain) return 'DATABASE_MAINTENANCE_OWNER_REQUIRED';
+      if (!row.indexes_valid) return 'DATABASE_MAINTENANCE_INDEXES_INVALID';
+      const problem = row.incremental_problem ?? snapshot.incremental_problem;
+      if (problem) return problem;
+    }
+    return '';
   }
   return snapshot.rewrite_safe ? '' : 'DATABASE_MAINTENANCE_WAL_PROTECTED';
 });

@@ -28,6 +28,7 @@ import (
 )
 
 type maintenanceFixtureBackend struct {
+	candidate func(string) (int64, error)
 	executed  atomic.Int32
 	peakBytes atomic.Int64
 	active    atomic.Bool
@@ -52,8 +53,11 @@ func (f *maintenanceFixtureBackend) SessionActive(_ context.Context, _ repo.Main
 	}
 	return active, nil
 }
-func (f *maintenanceFixtureBackend) CheckIncremental(context.Context, repo.MaintenanceSnapshot, string) error {
-	return nil
+func (f *maintenanceFixtureBackend) CheckIncremental(_ context.Context, _ repo.MaintenanceSnapshot, id string) (int64, error) {
+	if f.candidate != nil {
+		return f.candidate(id)
+	}
+	return 0, nil
 }
 func (f *maintenanceFixtureBackend) IncrementalTransactionReady(context.Context) (bool, error) {
 	return true, nil

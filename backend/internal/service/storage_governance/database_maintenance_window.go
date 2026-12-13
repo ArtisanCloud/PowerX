@@ -1,9 +1,12 @@
 package storagegov
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"time"
 
+	repo "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/storage_governance"
 	"github.com/ArtisanCloud/PowerX/pkg/event_bus"
 	"github.com/google/uuid"
 )
@@ -69,6 +72,12 @@ func (v DatabaseMaintenanceRun) nextDailyWindow(now time.Time) DatabaseMaintenan
 		WindowMinutes: v.WindowMinutes, TargetDatabaseBytes: v.TargetDatabaseBytes,
 		DailyStartUTCMinute: v.DailyStartUTCMinute, RecoveryWAL: v.WALStop, Steps: []DatabaseMaintenanceStep{},
 	}
+	if len(v.Tables) == 2 && len(v.Steps) == 1 {
+		switch v.Problem {
+		case "DATABASE_MAINTENANCE_INCREMENTAL_PROTECTED_TAIL", "DATABASE_MAINTENANCE_INCREMENTAL_NO_HEADROOM", "DATABASE_MAINTENANCE_INCREMENTAL_NO_RECLAIM":
+			next.DeferTable = v.Steps[0].TableID
+		}
+	}
 	if next.RecoveryWAL == nil && v.Session == nil {
 		next.RecoveryWAL = v.RecoveryWAL
 	}
@@ -116,4 +125,42 @@ func (v *DatabaseMaintenanceRun) resolveWindowOutcome(retryWindow, cancelled boo
 	default:
 		v.State = "target_unmet"
 	}
+}
+
+// A daily plan can authorize both known tables. Each SQL session still
+// receives exactly one table and keeps its own WAL baseline and receipts.
+func validMaintenanceScope(mode string, ids []string) bool {
+	return repo.ValidMaintenanceRequest(mode, ids) ||
+		mode == repo.IncrementalMaintenanceMode && len(ids) == 2 && repo.ValidMaintenanceTables(ids) &&
+			repo.ValidMaintenanceRequest(mode, ids[:1]) && repo.ValidMaintenanceRequest(mode, ids[1:])
+}
+
+func localTailStop(err error) bool {
+	return errors.Is(err, repo.ErrIncrementalProtected) || errors.Is(err, repo.ErrIncrementalCapacity) || errors.Is(err, repo.ErrIncrementalNoReclaim)
+}
+
+// Recheck before every window. Prefer the larger usable free-space estimate,
+// giving the other table priority for one window after a failed truncation.
+func (s *Service) rankMaintenanceTables(ctx context.Context, snap repo.MaintenanceSnapshot, ids []string, deferTable string) error {
+	best := -1
+	var free int64
+	var blocked error
+	for i, id := range ids {
+		score, err := s.maintenance.backend.CheckIncremental(ctx, snap, id)
+		if err != nil {
+			if !localTailStop(err) {
+				return err
+			}
+			blocked = err
+			continue
+		}
+		if best < 0 || ids[best] == deferTable || id != deferTable && score > free {
+			best, free = i, score
+		}
+	}
+	if best < 0 {
+		return blocked
+	}
+	ids[0], ids[best] = ids[best], ids[0]
+	return nil
 }

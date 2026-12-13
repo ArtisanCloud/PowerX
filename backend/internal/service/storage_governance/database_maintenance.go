@@ -109,12 +109,17 @@ func (s *Service) maintenanceGate(ctx context.Context) error {
 }
 func decodeMaintenance(row *m.CleanupRun, scope string) (DatabaseMaintenanceRun, error) {
 	var out DatabaseMaintenanceRun
-	if row == nil || json.Unmarshal(row.Document, &out) != nil || out.ID != row.RunID || out.Version != row.Version || out.State != row.State || out.Actor != row.ActorID || out.ScopeID != scope || !validTargetUUID(out.ID) || !repo.ValidMaintenanceRequest(out.Mode, out.Tables) || out.Version < 1 || out.Before.Fingerprint == "" || out.PeakBytes < 0 {
+	if row == nil || json.Unmarshal(row.Document, &out) != nil || out.ID != row.RunID || out.Version != row.Version || out.State != row.State || out.Actor != row.ActorID || out.ScopeID != scope || !validTargetUUID(out.ID) || !validMaintenanceScope(out.Mode, out.Tables) || out.Version < 1 || out.Before.Fingerprint == "" || out.PeakBytes < 0 {
 		return out, ErrStateUnavailable
 	}
 	if !validMaintenanceWindow(out.Mode, out.WindowMinutes, out.TargetDatabaseBytes) || !out.validSchedule() ||
 		(out.WindowEndsAt != nil && (out.WindowMinutes == 0 || !out.WindowEndsAt.Equal(out.windowStart().Add(time.Duration(out.WindowMinutes)*time.Minute)))) ||
 		(out.WindowMinutes > 0 && out.State != "preview" && out.State != "consumed" && out.WindowEndsAt == nil) {
+		return out, ErrStateUnavailable
+	}
+	if out.Mode == repo.IncrementalMaintenanceMode && (len(out.Steps) > 1 ||
+		len(out.Steps) == 1 && out.Steps[0].TableID != out.Tables[0] ||
+		len(out.Tables) > 1 && out.DailyStartUTCMinute == nil && !(out.State == "cancelled" && len(out.Steps) == 0)) {
 		return out, ErrStateUnavailable
 	}
 	if wait := out.Wait; wait != nil &&
@@ -278,7 +283,7 @@ func maintenancePeak(mode string, snapshot repo.MaintenanceSnapshot, ids []strin
 	return peak, nil
 }
 func maintenanceRequirement(mode string, snapshot repo.MaintenanceSnapshot, ids []string, allowLongTransactionWait bool) (int64, error) {
-	if !repo.ValidMaintenanceRequest(mode, ids) {
+	if !validMaintenanceScope(mode, ids) {
 		return 0, controlError(400, "DATABASE_MAINTENANCE_INPUT_INVALID")
 	}
 	peak := int64(64 << 20)
@@ -335,7 +340,8 @@ func (s *Service) PreviewDatabaseMaintenance(ctx context.Context, in DatabaseMai
 	if !auth.IsPlatformRootSession(ctx) {
 		return out, ErrRootRequired
 	}
-	if !validMaintenanceWindow(in.Mode, in.WindowMinutes, in.TargetDatabaseBytes) || !validDailyMinute(in.DailyStartUTCMinute, in.TargetDatabaseBytes) {
+	if (in.Mode == repo.IncrementalMaintenanceMode && len(in.Tables) > 1 && in.DailyStartUTCMinute == nil) ||
+		!validMaintenanceWindow(in.Mode, in.WindowMinutes, in.TargetDatabaseBytes) || !validDailyMinute(in.DailyStartUTCMinute, in.TargetDatabaseBytes) {
 		return out, controlError(400, "DATABASE_MAINTENANCE_INPUT_INVALID")
 	}
 	if e := s.maintenanceReady(ctx); e != nil {
@@ -361,13 +367,13 @@ func (s *Service) PreviewDatabaseMaintenance(ctx context.Context, in DatabaseMai
 	if e != nil {
 		return out, maintenanceError(e)
 	}
+	ids := append([]string(nil), in.Tables...)
+	sort.Strings(ids)
 	if in.Mode == repo.IncrementalMaintenanceMode {
-		if e = s.maintenance.backend.CheckIncremental(run, snapshot, in.Tables[0]); e != nil {
+		if e = s.rankMaintenanceTables(run, snapshot, ids, ""); e != nil {
 			return out, maintenanceError(e)
 		}
 	}
-	ids := append([]string(nil), in.Tables...)
-	sort.Strings(ids)
 	now := s.opts.Now().UTC()
 	expiry := now.Add(5 * time.Minute)
 	out = DatabaseMaintenanceRun{ID: uuid.NewString(), Version: 1, ScopeID: s.opts.Control.opts.Scope.ID(), State: "preview", Mode: in.Mode, Actor: rootActor(ctx), At: now, UpdatedAt: now, ExpiresAt: &expiry, Tables: ids, Before: snapshot, PeakBytes: peak, Steps: []DatabaseMaintenanceStep{},

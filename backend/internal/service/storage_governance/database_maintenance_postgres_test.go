@@ -631,13 +631,21 @@ func TestDatabaseMaintenanceNativePostgresIncrementalPreservesAuditOnPartialStop
 	require.NoError(t, db.Exec("INSERT INTO "+name+` (id,uuid,created_at,updated_at,tenant_uuid,trace_id,caller_subject,plugin_id,capability_id,
  protocol_used,status,latency_ms,fallback_used,event_published,request_payload,response_payload,record_class,completed_at)
  SELECT n,md5(n::text)::uuid,now(),now(),md5('tenant')::uuid::text,md5(n::text),'caller','plugin','capability','grpc',
- 'completed',25,false,true,jsonb_build_object('body',repeat(md5(n::text),12)),NULL,
- CASE WHEN n=138000 THEN 'legacy_unclassified' ELSE 'capability_invocation_audit' END,now()
+ 'completed',25,false,n<=159996,jsonb_build_object('body',repeat(md5(n::text),12)),NULL,
+ CASE WHEN n=138000 OR n>159996 THEN 'legacy_unclassified' ELSE 'capability_invocation_audit' END,CASE WHEN n<=159996 THEN now() END
  FROM generate_series(1,160000) n`).Error)
 	for i, columns := range []string{"uuid", "deleted_at", "tenant_uuid", "trace_id", "caller_subject", "plugin_id",
 		"capability_id", "status", "event_publication_id", "tenant_uuid,status,completed_at"} {
 		require.NoError(t, db.Exec(fmt.Sprintf("CREATE INDEX audit_test_%d ON %s (%s)", i, name, columns)).Error)
 	}
+	// Reproduce the production tail. A missing identity must still block the move.
+	var legacyAtTail int64
+	require.NoError(t, db.Raw("SELECT count(*) FROM "+name+" WHERE id>159996 AND ctid>=format('(%s,0)',pg_relation_size(?::regclass)/8192-1)::tid", name).Scan(&legacyAtTail).Error)
+	require.Positive(t, legacyAtTail)
+	require.NoError(t, db.Exec("UPDATE "+name+" SET trace_id='' WHERE id>159996").Error)
+	_, blocked := s.PreviewDatabaseMaintenance(ctx, DatabaseMaintenancePreview{Mode: repo.IncrementalMaintenanceMode, Tables: []string{auditID}})
+	require.Equal(t, "DATABASE_MAINTENANCE_INCREMENTAL_PROTECTED_TAIL", dto.CodeOf(blocked))
+	require.NoError(t, db.Exec("UPDATE "+name+" SET trace_id=md5(id::text) WHERE id>159996").Error)
 	require.NoError(t, db.Exec("DELETE FROM "+name+" WHERE id<=96000").Error)
 	require.NoError(t, db.Exec("VACUUM (TRUNCATE FALSE, INDEX_CLEANUP ON, PARALLEL 0) "+name).Error)
 	businessName := pgx.Identifier{coremodel.PowerXSchema, "orders"}.Sanitize()

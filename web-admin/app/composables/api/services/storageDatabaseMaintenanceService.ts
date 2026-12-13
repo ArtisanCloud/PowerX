@@ -112,8 +112,10 @@ export function decodeDatabaseMaintenanceRun(raw: unknown, expectedID?: string):
           size(x.incremental.heap_reclaimed_bytes) && x.incremental.heap_reclaimed_bytes > 0) &&
         validIncrementalBatches(x, d.mode, d.window_minutes !== undefined)) ||
       ['filesystem_available_before', 'filesystem_available_after'].some(k => d[k] !== undefined && !size(d[k]))) invalid();
-  if (d.mode === 'incremental' && d.tables.length !== 1) invalid();
   const daily = d.daily_start_utc_minute !== undefined;
+  if (d.mode === 'incremental' && (d.steps.length > 1 ||
+      d.steps.length === 1 && d.steps[0].table_id !== d.tables[0] ||
+      d.tables.length === 2 && !daily && !(d.state === 'cancelled' && !d.steps.length))) invalid();
   if (daily) {
     if (!size(d.daily_start_utc_minute) || d.daily_start_utc_minute >= 1440 || !d.target_database_bytes || !d.window_minutes) invalid();
     if (['preview', 'consumed'].includes(d.state)) {

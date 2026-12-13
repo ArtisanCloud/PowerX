@@ -246,3 +246,30 @@ test('lost start response survives reload and cancels the original request', asy
     await expect(page.getByTestId('maintenance-pending')).toHaveCount(0);
   } finally { await f.close(); }
 });
+
+for (const width of [1440, 390]) test(`daily rotation requires explicit selection at ${width}px`, async ({ browser, baseURL }) => {
+  const f = await fixture(browser, baseURL!, width), page = f.page;
+  try {
+    for (const row of f.status.snapshot.tables) row.incremental_problem = '';
+    await f.open();
+    const rotate = page.getByTestId('maintenance-rotation');
+    await expect(rotate).toHaveCount(0);
+    await page.getByTestId('maintenance-target').fill('30');
+    await expect(rotate).not.toBeChecked();
+    await rotate.check();
+    await f.choose('容量概览', 'overview');
+    await f.choose('数据库空间维护', 'databaseMaintenance');
+    await expect(rotate).toBeChecked();
+    await page.getByTestId('maintenance-preview').click();
+    await expect(page.getByTestId('maintenance-preview-detail')).toContainText('能力调用审计');
+    await expect(page.getByTestId('maintenance-preview-detail')).toContainText('调用结果通知');
+    expect(f.calls.previews[0].tables).toEqual(['capability-event-publications', 'capability-invocation-traces']);
+    await page.getByTestId('maintenance-confirm').click();
+    await page.getByTestId('maintenance-confirm-lock').click();
+    await page.getByTestId('maintenance-start').click();
+    await expect(page.getByTestId('maintenance-rotation-plan')).toBeVisible();
+    await expect(page.getByTestId('database-maintenance-run')).toContainText('下次自动开始于');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    expect(f.calls.starts).toHaveLength(1);
+  } finally { await f.close(); }
+});

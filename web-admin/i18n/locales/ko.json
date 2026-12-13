@@ -1483,6 +1483,7 @@
       "roundNumber": "{number}차",
       "dailyWindow": "매일 시작 시간({zone}, 비워 두면 한 번 실행)",
       "dailySchedule": "매일 자동 실행",
+      "rotation": "알림과 감사 테이블 중 여유 공간이 많은 테이블을 우선하여 매일 하나씩 정리합니다. 끝부분이 보호된 경우 다른 테이블을 시도합니다.",
       "dailyLockHint": "데이터베이스가 목표에 도달할 때까지 매일 지정한 시간에 선택한 테이블을 정리합니다. 실행 사이에는 작업 공간을 반환합니다. 다음 실행을 취소할 수 있습니다.",
       "targetProgress": "최근 측정값 {current}, 목표 {target}",
       "nextWindow": "다음 자동 시작 {time}",

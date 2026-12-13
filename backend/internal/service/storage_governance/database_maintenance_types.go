@@ -14,7 +14,7 @@ import (
 // DatabaseMaintenanceBackend 隔离 PostgreSQL 自动提交操作，测试不使用日常数据库。
 type DatabaseMaintenanceBackend interface {
 	Inspect(context.Context) (repo.MaintenanceSnapshot, error)
-	CheckIncremental(context.Context, repo.MaintenanceSnapshot, string) error
+	CheckIncremental(context.Context, repo.MaintenanceSnapshot, string) (int64, error)
 	IncrementalTransactionReady(context.Context) (bool, error)
 	IncrementalRecoveryReady(context.Context, *repo.IncrementalWALStop, int64) (bool, error)
 	Execute(context.Context, string, string, repo.MaintenanceSnapshot, []string, int64, func(string, repo.MaintenanceSession) error, func(string) error, func(context.Context) error, func(repo.MaintenanceIncrementalReport) error, ...repo.MaintenanceIncrementalPlan) error
@@ -78,6 +78,7 @@ type DatabaseMaintenanceWait struct {
 }
 
 type DatabaseMaintenanceRun struct {
+	DeferTable                string                    `json:"defer_table,omitempty"`
 	DailyStartUTCMinute       *int                      `json:"daily_start_utc_minute,omitempty"`
 	RecoveryWAL               *repo.IncrementalWALStop  `json:"recovery_wal,omitempty"`
 	PlanID                    string                    `json:"plan_id,omitempty"`

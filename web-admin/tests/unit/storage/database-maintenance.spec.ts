@@ -78,3 +78,11 @@ it('keeps unresolved intent across reloads and isolates tenant and login identit
   clearMaintenanceIntent(store, identity, intent.requestId); expect(readMaintenanceIntent(store, identity)).toBeUndefined();
   saveMaintenanceIntent(store, intent); values.set([...values.keys()][0]!, '{broken'); expect(() => readMaintenanceIntent(store, identity)).toThrow('DATABASE_MAINTENANCE_INTENT_INVALID'); expect(values.size).toBe(1);
 });
+
+it('limits automatic table selection to daily plans with a target and one active table', () => {
+  const run = { ...maintenanceRun(), mode: 'incremental', daily_start_utc_minute: 1080, window_minutes: 60, target_database_bytes: 30 * 2 ** 30 };
+  expect(decodeDatabaseMaintenanceRun(run).tables).toHaveLength(2);
+  expect(() => decodeDatabaseMaintenanceRun({ ...run, daily_start_utc_minute: undefined })).toThrow();
+  expect(() => decodeDatabaseMaintenanceRun({ ...run, target_database_bytes: 0 })).toThrow();
+  expect(() => decodeDatabaseMaintenanceRun({ ...run, steps: [{ table_id: run.tables[1], state: 'running', started_at: run.at }] })).toThrow();
+});
