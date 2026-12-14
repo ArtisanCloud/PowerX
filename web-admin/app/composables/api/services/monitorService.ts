@@ -10,15 +10,18 @@ export interface MonitorLogCapabilities {
   limitation_note?: string;
 }
 
+export type MonitorLogDriver = "loki" | "file" | "stdio" | "journald" | "otlp";
+
 export interface MonitorLogConfig {
-  driver: "loki" | "file" | "stdio";
-  output_channels?: Array<"loki" | "file" | "stdio" | string>;
+  process_invocations?: Record<string, { calls: number; failed: number; aggregated: number; latency_ms_total: number }>;
+  driver: MonitorLogDriver;
+  output_channels?: string[];
   capabilities: MonitorLogCapabilities;
   grafana_base_url?: string;
 }
 
 export interface MonitorLogQueryMeta {
-  driver: "loki" | "file" | "stdio";
+  driver: MonitorLogDriver;
   degraded: boolean;
   hint?: string;
   grafana_url?: string;
@@ -36,7 +39,7 @@ export interface MonitorLogEntry {
 }
 
 export interface MonitorLogQueryFilters {
-  driver?: "loki" | "file" | "stdio" | string;
+  driver?: string;
   trace_id?: string;
   job_id?: string | number;
   policy_id?: string | number;

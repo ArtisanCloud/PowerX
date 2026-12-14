@@ -36,23 +36,26 @@ type CatalogSyncEvent struct {
 
 // InvocationAuditInput 聚合一次调用的审计所需字段。
 type InvocationAuditInput struct {
-	TraceID           string
-	TenantUUID        string
-	PluginID          string
-	CapabilityID      string
-	PreferredProtocol string
-	ProtocolUsed      string
-	FallbackUsed      bool
-	Status            string
-	IdempotencyKey    string
-	RequestPayload    map[string]interface{}
-	ResponsePayload   map[string]interface{}
-	ErrorSummary      string
-	Latency           time.Duration
+	verifiedIdentityRead bool
+	TraceID              string
+	TenantUUID           string
+	PluginID             string
+	CapabilityID         string
+	PreferredProtocol    string
+	ProtocolUsed         string
+	FallbackUsed         bool
+	Status               string
+	IdempotencyKey       string
+	RequestPayload       map[string]interface{}
+	ResponsePayload      map[string]interface{}
+	ErrorSummary         string
+	Latency              time.Duration
 }
 
 // AuditService 负责 Capability Registry 相关的事件、审计与指标上报。
 type AuditService struct {
+	tiered       bool
+	recent       recentInvocations
 	admission    func(context.Context) error
 	admissionMu  sync.Mutex
 	lastRejected time.Time
@@ -67,6 +70,7 @@ type AuditService struct {
 
 // AuditServiceOptions 配置 AuditService。
 type AuditServiceOptions struct {
+	Tiered    bool
 	JobRepo   *repo.CapabilitySyncJobRepository
 	EventRepo *repo.CapabilityEventPublicationRepository
 	TraceRepo *repo.InvocationTraceRepository
@@ -83,9 +87,10 @@ func NewAuditService(opts AuditServiceOptions) *AuditService {
 		clock = time.Now
 	}
 	if opts.Metrics == nil {
-		opts.Metrics = capmetrics.NewCapabilityRegistryMetrics(nil)
+		opts.Metrics = capmetrics.NewCapabilityRegistryMetrics(capmetrics.ProcessInvocations)
 	}
 	return &AuditService{
+		tiered:  opts.Tiered,
 		jobs:    opts.JobRepo,
 		events:  opts.EventRepo,
 		traces:  opts.TraceRepo,
@@ -107,8 +112,7 @@ func (a *AuditService) PublishCatalogEvent(ctx context.Context, topic string, ev
 	}
 }
 
-// RecordInvocation records durable invocation evidence, except verified successful
-// empty TaskQueue reads, which retain only aggregate invocation metrics.
+// RecordInvocation retains durable evidence unless a verified observation can be aggregated.
 func (a *AuditService) RecordInvocation(ctx context.Context, input InvocationAuditInput) {
 	if a == nil {
 		return
@@ -121,18 +125,37 @@ func (a *AuditService) RecordInvocation(ctx context.Context, input InvocationAud
 	// 仅修改值副本中的错误摘要；业务调用返回和原始 map 保持原样。
 	input.ErrorSummary = auditpayload.SafeText(input.ErrorSummary)
 	if idleTaskQueueObservation(input) {
-		// Never turn idle reads into a new metric series per request. Keep the
-		// caller's trace ID and payloads unchanged for the actual response.
-		metricInput := input
-		metricInput.TraceID = ""
-		a.emitInvocationMetric(ctx, metricInput, nil)
+		a.aggregate(ctx, input)
 		return
 	}
-
-	invocationUUID, traceErr := a.insertInvocationTrace(ctx, input)
-
 	topic := chooseInvocationTopic(input.Status)
 	eventPayload := a.buildInvocationPayload(input)
+	// Probe by performing the actual publish exactly once. Only an acknowledged
+	// zero-subscriber observation is optional. Preserve failed and unknown states.
+	publicationStatus, receipt := "unconfirmed", ""
+	alreadyPublished := false
+	publisher, acknowledges := a.bus.(event_bus.AcknowledgedPublisher)
+	publish := func() bool {
+		if !acknowledges {
+			a.bus.Publish(topic, eventPayload, ctx)
+			return false
+		}
+		ack, err := publisher.PublishAcknowledged(topic, eventPayload, ctx)
+		if err != nil {
+			publicationStatus = "failed"
+			return false
+		}
+		publicationStatus, receipt = ack.Status, ack.EventID
+		return ack.Status == "unrouted" && ack.Subscribers == 0 && ack.EventID != ""
+	}
+	if acknowledges && a.tiered && optionalInvocation(input) {
+		alreadyPublished = true
+		if publish() {
+			a.aggregate(ctx, input)
+			return
+		}
+	}
+	invocationUUID, traceErr := a.insertInvocationTrace(ctx, input)
 	payloadBytes, _ := json.Marshal(eventPayload)
 
 	var publicationID uuid.UUID
@@ -150,17 +173,9 @@ func (a *AuditService) RecordInvocation(ctx context.Context, input InvocationAud
 		}
 	}
 
-	publicationStatus, receipt := "unconfirmed", ""
 	if a.bus != nil {
-		if publisher, ok := a.bus.(event_bus.AcknowledgedPublisher); ok {
-			ack, err := publisher.PublishAcknowledged(topic, eventPayload, ctx)
-			if err != nil {
-				publicationStatus = "failed"
-			} else {
-				publicationStatus, receipt = ack.Status, ack.EventID
-			}
-		} else {
-			a.bus.Publish(topic, eventPayload, ctx)
+		if !alreadyPublished {
+			publish()
 		}
 		if a.auditor != nil {
 			a.auditor.LogBusPublish(ctx, topic, 1)

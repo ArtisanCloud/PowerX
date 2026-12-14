@@ -3,6 +3,7 @@ package logger
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/ArtisanCloud/PowerX/pkg/utils/logger/config"
 	lumberjack "github.com/ArtisanCloud/PowerX/pkg/utils/logger/lib"
@@ -22,7 +23,8 @@ import (
 type Logger struct {
 	driver *zap.Logger
 	config config.LogConfig
-	loki   *writer.LokiWriter
+	loki   *writer.HTTPWriter
+	otlp   *writer.HTTPWriter
 }
 
 // 全局变量用来存储 Logger 实例
@@ -47,7 +49,7 @@ func getFileWriteSyncer(fileConfig *config.FileConfig, fileName string) zapcore.
 func NewLogger(config *config.LogConfig) *Logger {
 	encoderConfig := zap.NewProductionEncoderConfig()
 	encoderConfig.EncodeTime = zapcore.ISO8601TimeEncoder
-	encoderConfig.LevelKey = config.Level // 保留 level
+	encoderConfig.LevelKey = "level"
 	if !config.ShowTimestamp {
 		encoderConfig.TimeKey = "" // 不打印 timestamp
 	} else {
@@ -62,7 +64,7 @@ func NewLogger(config *config.LogConfig) *Logger {
 	encoder := zapcore.NewJSONEncoder(encoderConfig)
 
 	var cores []zapcore.Core
-	var loki *writer.LokiWriter
+	var loki, otlp *writer.HTTPWriter
 
 	// Console 日志
 	if config.Console {
@@ -81,9 +83,13 @@ func NewLogger(config *config.LogConfig) *Logger {
 		}
 		utils.EnsureFileExists(config.File.ErrorFilePath)
 
-		// 只记录 Info 及以上（但不包括 Error）级别的日志
+		// Legacy file output starts at Info even when console debug is enabled.
+		minimum := config.ParseLogLevel()
+		if len(config.Drivers) == 0 && minimum < zapcore.InfoLevel {
+			minimum = zapcore.InfoLevel
+		}
 		infoLevelEnabler := zap.LevelEnablerFunc(func(lvl zapcore.Level) bool {
-			return lvl >= zapcore.InfoLevel && lvl < zapcore.ErrorLevel
+			return lvl >= minimum && lvl < zapcore.ErrorLevel
 		})
 		infoFileCore := zapcore.NewCore(encoder, getFileWriteSyncer(&config.File, config.File.InfoFilePath), infoLevelEnabler)
 		cores = append(cores, infoFileCore)
@@ -92,7 +98,7 @@ func NewLogger(config *config.LogConfig) *Logger {
 
 		// 只记录 Error 及以上级别的日志
 		errorLevelEnabler := zap.LevelEnablerFunc(func(lvl zapcore.Level) bool {
-			return lvl >= zapcore.ErrorLevel
+			return lvl >= minimum && lvl >= zapcore.ErrorLevel
 		})
 		errorFileCore := zapcore.NewCore(encoder, getFileWriteSyncer(&config.File, config.File.ErrorFilePath), errorLevelEnabler)
 		cores = append(cores, errorFileCore)
@@ -107,6 +113,14 @@ func NewLogger(config *config.LogConfig) *Logger {
 		cores = append(cores, lokiCore)
 	}
 
+	if config.HasDriver("otlp") {
+		otlp = writer.NewOTLPWriter(config.OTLP)
+		var sink zapcore.WriteSyncer = otlp
+		if !config.Console {
+			sink = runtimebuffer.NewTeeWriteSyncer(otlp)
+		}
+		cores = append(cores, zapcore.NewCore(encoder, sink, config.ParseLogLevel()))
+	}
 	// 组合多个日志 Core
 	core := zapcore.NewTee(cores...)
 
@@ -117,6 +131,7 @@ func NewLogger(config *config.LogConfig) *Logger {
 		driver: logger,
 		config: *config,
 		loki:   loki,
+		otlp:   otlp,
 	}
 }
 
@@ -153,6 +168,7 @@ func (l *Logger) WithContext(ctx context.Context) *Logger {
 			driver: l.driver.With(fields...),
 			config: l.config,
 			loki:   l.loki,
+			otlp:   l.otlp,
 		}
 	}
 	return l
@@ -397,8 +413,14 @@ func InitGlobalLogger(config *config.LogConfig) {
 
 // Close 释放普通日志异步交付 worker；网络不可用不会无限阻止退出。
 func (l *Logger) Close() error {
-	if l.loki != nil {
-		err := l.loki.Close()
+	var err error
+	if l.otlp != nil {
+		err = l.otlp.Close()
+	}
+	if l.loki != nil || l.otlp != nil {
+		if l.loki != nil {
+			err = errors.Join(err, l.loki.Close())
+		}
 		// 文件写入已同步落到各自 writer；Zap Sync 也使其他缓冲出口收尾。
 		if l.driver != nil {
 			_ = l.driver.Sync()
@@ -505,4 +527,15 @@ func DebugF(ctx context.Context, format string, args ...interface{}) {
 // WarnF 全局格式化Warn日志
 func WarnF(ctx context.Context, format string, args ...interface{}) {
 	GetGlobalLogger().WarnF(ctx, format, args...)
+}
+
+func OTLPDeliveryStatus() *writer.HTTPDeliveryStats {
+	globalMu.RLock()
+	l := globalInstance
+	globalMu.RUnlock()
+	if l == nil || l.otlp == nil {
+		return nil
+	}
+	status := l.otlp.Stats()
+	return &status
 }

@@ -254,6 +254,7 @@ func BootstrapApp(ctx context.Context, cfg *config.Config) (*shared.Deps, error)
 			BatchSize: 200, BatchWait: 150 * time.Millisecond, MaxPayloadSize: 16 * 1024,
 		},
 		AuditPersistToDB:         cfg.Audit.PersistToDB,
+		FullInvocationAudit:      cfg.LogConfig.InvocationAudit == "full",
 		AuditEnableGORMCallbacks: cfg.Audit.EnableGORMCallbacks,
 		AuditFileSink: auditsvc.FileSinkOptions{
 			RetentionManaged: cfg.StorageGovernance.LifecycleEnabled && cfg.StorageGovernance.ManageNativeRetention,

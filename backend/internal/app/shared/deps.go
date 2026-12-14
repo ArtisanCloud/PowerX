@@ -395,9 +395,10 @@ func NewDeps(db *gorm.DB, opts *DepsOptions) *Deps {
 		capTraceRepo = caprepo.NewInvocationTraceRepository(db)
 	}
 
-	capMetrics := capmetrics.NewCapabilityRegistryMetrics(nil)
+	capMetrics := capmetrics.NewCapabilityRegistryMetrics(capmetrics.ProcessInvocations)
 
 	capAuditSvc := capabilitycatalog.NewAuditService(capabilitycatalog.AuditServiceOptions{
+		Tiered:    !opts.FullInvocationAudit,
 		JobRepo:   capJobRepo,
 		EventRepo: capEventRepo,
 		TraceRepo: capTraceRepo,

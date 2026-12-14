@@ -832,6 +832,9 @@ func loadConfiguration(configPath string, migrationOnly bool) (*Config, error) {
 		return nil, fmt.Errorf("环境配置无效: %w", err)
 	}
 
+	if err := cfg.LogConfig.ResolveDrivers(); err != nil {
+		return nil, err
+	}
 	// 4. 验证配置
 	validate := cfg.Validate
 	if migrationOnly {

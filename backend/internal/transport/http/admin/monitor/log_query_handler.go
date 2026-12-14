@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"github.com/ArtisanCloud/PowerX/pkg/auth"
 	"net/http"
 	"strconv"
 	"strings"
@@ -33,10 +34,21 @@ func (h *handler) QueryLogs(c *gin.Context) {
 	traceID := strings.TrimSpace(reqctx.GetTraceID(c.Request.Context()))
 	queryTraceID := strings.TrimSpace(c.Query("trace_id"))
 	driverRaw := strings.TrimSpace(strings.ToLower(c.Query("driver")))
-	if driverRaw != "" && driverRaw != string(monitorlogs.DriverFile) && driverRaw != string(monitorlogs.DriverStdio) && driverRaw != string(monitorlogs.DriverLoki) {
-		dto.ResponseError(c, http.StatusBadRequest, "invalid driver, must be one of: file|stdio|loki", nil)
+	switch monitorlogs.Driver(driverRaw) {
+	case "", monitorlogs.DriverFile, monitorlogs.DriverStdio, monitorlogs.DriverLoki, monitorlogs.DriverJournald, monitorlogs.DriverOTLP:
+	default:
+		dto.ResponseError(c, http.StatusBadRequest, "invalid driver, must be one of: file|stdio|journald|loki|otlp", nil)
 		return
 	}
+	source := monitorlogs.Driver(driverRaw)
+	if source == "" {
+		source = h.svc.DefaultDriver()
+	}
+	if source == monitorlogs.DriverJournald && !auth.IsPlatformRootSession(c.Request.Context()) {
+		dto.ResponseError(c, http.StatusForbidden, "journald requires platform root session", nil)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
 	operator := resolveOperator(c)
 
 	req := monitorlogs.QueryRequest{

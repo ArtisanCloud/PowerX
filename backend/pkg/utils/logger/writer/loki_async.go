@@ -16,7 +16,9 @@ import (
 )
 
 // LokiDeliveryStats 是普通运行日志的进程级交付计量，不代表可靠审计已持久化。
-type LokiDeliveryStats struct {
+type LokiDeliveryStats = HTTPDeliveryStats
+
+type HTTPDeliveryStats struct {
 	Accepted      uint64 `json:"accepted"`
 	Delivered     uint64 `json:"delivered"`
 	Dropped       uint64 `json:"dropped"`
@@ -94,7 +96,7 @@ func (d *lokiDelivery) write(p []byte) (int, error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	if d.closed {
-		return 0, errors.New("Loki delivery closed")
+		return 0, errors.New("log delivery closed")
 	}
 	if len(p) == 0 {
 		return 0, nil
@@ -211,12 +213,18 @@ func (d *lokiDelivery) run() {
 		}
 	}
 }
-func (d *lokiDelivery) send(batch []lokiEntry) error {
+func (d *lokiDelivery) payload(batch []lokiEntry) ([]byte, error) {
+	if d.w.otlpService != "" {
+		return otlpPayload(d.w.otlpService, batch)
+	}
 	values := make([][]string, 0, len(batch))
 	for _, e := range batch {
 		values = append(values, []string{e.timestamp, string(e.body)})
 	}
-	body, err := json.Marshal(map[string]any{"streams": []any{map[string]any{"stream": d.w.labels, "values": values}}})
+	return json.Marshal(map[string]any{"streams": []any{map[string]any{"stream": d.w.labels, "values": values}}})
+}
+func (d *lokiDelivery) send(batch []lokiEntry) error {
+	body, err := d.payload(batch)
 	if err != nil {
 		return errors.New("encoding_failed")
 	}
@@ -245,9 +253,14 @@ func (d *lokiDelivery) send(batch []lokiEntry) error {
 			last = errors.New("transport_error")
 			continue
 		}
+		if d.w.otlpService != "" && resp.StatusCode == http.StatusOK {
+			err := otlpAck(resp.Body)
+			_ = resp.Body.Close()
+			return err
+		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
-		if resp.StatusCode == http.StatusNoContent {
+		if d.w.otlpService == "" && resp.StatusCode == http.StatusNoContent {
 			return nil
 		}
 		last = errors.New("http_" + strconv.Itoa(resp.StatusCode))
@@ -271,7 +284,7 @@ func (d *lokiDelivery) sync() error {
 		case <-d.done:
 		case <-timer.C:
 			if d.completed.Load() < target {
-				return errors.New("Loki flush timeout")
+				return errors.New("log flush timeout")
 			}
 		}
 	}
@@ -293,7 +306,7 @@ func (d *lokiDelivery) close() error {
 	case <-timer.C:
 		d.cancel()
 		<-d.done
-		return errors.New("Loki shutdown flush timeout")
+		return errors.New("log shutdown flush timeout")
 	}
 }
 func (d *lokiDelivery) stats() LokiDeliveryStats {
