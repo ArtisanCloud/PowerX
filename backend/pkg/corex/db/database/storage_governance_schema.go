@@ -27,12 +27,16 @@ func (e *StorageGovernanceSchemaError) Error() string {
 	return fmt.Sprintf("%s (%s)", e.ReasonCode(), e.Reason)
 }
 
-// CheckStorageGovernanceSchema 只读验证集中迁移的六张表；启动和升级均不隐式补表。
+// CheckStorageGovernanceSchema 只读验证集中迁移的治理表；启动和升级检查均不隐式补表。
 func CheckStorageGovernanceSchema(db *gorm.DB) error {
 	if err := CheckStorageGovernanceControlSchema(db); err != nil {
 		return err
 	}
-	for _, table := range []string{(&m.Policy{}).TableName(), (&m.PolicyRevision{}).TableName(), (&m.Sample{}).TableName(), (&m.CleanupRun{}).TableName()} {
+	for _, table := range []string{
+		(&m.Policy{}).TableName(), (&m.PolicyRevision{}).TableName(),
+		(&m.Sample{}).TableName(), (&m.CleanupRun{}).TableName(),
+		(&m.DatasetRegistration{}).TableName(),
+	} {
 		if err := storageTableExists(db, table); err != nil {
 			return err
 		}
