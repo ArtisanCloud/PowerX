@@ -1,7 +1,7 @@
 [
   {
     "name": "core",
-    "checksum": "310a2566cbb649a2ea1c1145b922a5a80a7049cccc85499a1081c42cfcb66462"
+    "checksum": "d8b1fa8a11475b33a779a0106303a409770ad91bf140048f7f7bb3ffb9cbefca"
   },
   {
     "name": "agent",
@@ -13,6 +13,6 @@
   },
   {
     "name": "catalog",
-    "checksum": "a34412b84393bd0ed7351bec0fb3d8f340a6c31c49aa0ff79b6aee4fddec24ff"
+    "checksum": "8470a9a586a9845dd1f0521c5f28f4731b4ca35f959f6ebd474227b0f12538c7"
   }
 ]

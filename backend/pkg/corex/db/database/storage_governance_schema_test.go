@@ -48,7 +48,20 @@ func TestStorageSchemaReadOnlyMissingAndUnavailable(t *testing.T) {
 	requireStorageSchemaCode(t, CheckStorageGovernanceSchema(nil), "STORAGE_GOVERNANCE_UNAVAILABLE")
 }
 
-func TestStorageSchemaChecksFieldsExactUniqueIndexesAndAllSixTables(t *testing.T) {
+func TestStorageSchemaRequiresDatasetRegistration(t *testing.T) {
+	db := storageSchemaSQLite(t)
+	require.NoError(t, MigrateStorageGovernanceModels(db))
+	require.NoError(t, db.Migrator().DropTable(&m.DatasetRegistration{}))
+	require.NoError(t, CheckStorageGovernanceControlSchema(db))
+	err := CheckStorageGovernanceSchema(db)
+	requireStorageSchemaCode(t, err, "STORAGE_CONTROL_SCHEMA_NOT_READY")
+	require.ErrorContains(t, err, "table_missing:"+(&m.DatasetRegistration{}).TableName())
+	require.False(t, db.Migrator().HasTable(&m.DatasetRegistration{}))
+	require.NoError(t, MigrateStorageGovernanceModels(db))
+	require.NoError(t, CheckStorageGovernanceSchema(db))
+}
+
+func TestStorageSchemaChecksFieldsExactUniqueIndexesAndTables(t *testing.T) {
 	for _, scenario := range []string{"missing_column", "missing_index", "nonunique_index", "wrong_columns", "missing_other_table"} {
 		t.Run(scenario, func(t *testing.T) {
 			db := storageSchemaSQLite(t)
