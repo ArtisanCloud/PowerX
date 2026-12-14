@@ -8,12 +8,16 @@ import (
 	"strings"
 )
 
-type LokiWriter struct {
-	url        string
-	labels     map[string]string
-	client     *http.Client
-	retryCount int
-	delivery   *lokiDelivery
+type LokiWriter = HTTPWriter
+
+// HTTPWriter shares bounded scheduling and counters between independent exporters.
+type HTTPWriter struct {
+	otlpService string
+	url         string
+	labels      map[string]string
+	client      *http.Client
+	retryCount  int
+	delivery    *lokiDelivery
 }
 
 func NewLokiWriter(conf *config.LokiConfig) *LokiWriter {
@@ -36,19 +40,19 @@ func NewLokiWriter(conf *config.LokiConfig) *LokiWriter {
 }
 
 // Write 方法实现
-func (w *LokiWriter) Write(p []byte) (n int, err error) {
+func (w *HTTPWriter) Write(p []byte) (n int, err error) {
 	return w.delivery.write(p)
 }
 
-func (w *LokiWriter) Sync() error {
+func (w *HTTPWriter) Sync() error {
 	return w.delivery.sync()
 }
 
 // Close 有界等待已接收的普通日志，超时取消网络请求并计量未交付项。
-func (w *LokiWriter) Close() error { return w.delivery.close() }
+func (w *HTTPWriter) Close() error { return w.delivery.close() }
 
 // Stats 只返回计数和固定诊断，不暴露日志正文、目标 URL 或凭据。
-func (w *LokiWriter) Stats() LokiDeliveryStats { return w.delivery.stats() }
+func (w *HTTPWriter) Stats() LokiDeliveryStats { return w.delivery.stats() }
 
 func normalizeLokiPushURL(raw string) string {
 	base := strings.TrimSpace(raw)

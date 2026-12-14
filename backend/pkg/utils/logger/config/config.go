@@ -6,17 +6,20 @@ import (
 
 // LogConfig 日志配置
 type LogConfig struct {
-	Level         string           `yaml:"level"`           // 日志级别: debug, info, warn, error
-	Console       bool             `yaml:"console"`         // 是否输出到控制台
-	UseJsonFormat bool             `yaml:"use_json_format"` // 是否使用JSON格式
-	ShowTimestamp bool             `yaml:"show_timestamp"`  // 是否显示时间戳
-	ShowCaller    bool             `yaml:"show_caller"`     // 是否显示调用者信息
-	File          FileConfig       `yaml:"file"`            // 文件输出配置
-	Loki          LokiConfig       `yaml:"loki"`            // Loki输出配置
-	Retention     RetentionConfig  `yaml:"retention"`       // 统一日志保留配置
-	AgentDebug    AgentDebugConfig `yaml:"agent_debug"`     // Agent 运行时调试落盘
-	HttpDebug     bool             `yaml:"http_debug"`      // HTTP调试日志
-	Debug         bool             `yaml:"debug"`           // 调试模式
+	Drivers         []string         `yaml:"drivers,omitempty"`
+	OTLP            OTLPConfig       `yaml:"otlp,omitempty"`
+	InvocationAudit string           `yaml:"invocation_audit,omitempty"`
+	Level           string           `yaml:"level"`           // 日志级别: debug, info, warn, error
+	Console         bool             `yaml:"console"`         // 是否输出到控制台
+	UseJsonFormat   bool             `yaml:"use_json_format"` // 是否使用JSON格式
+	ShowTimestamp   bool             `yaml:"show_timestamp"`  // 是否显示时间戳
+	ShowCaller      bool             `yaml:"show_caller"`     // 是否显示调用者信息
+	File            FileConfig       `yaml:"file"`            // 文件输出配置
+	Loki            LokiConfig       `yaml:"loki"`            // Loki输出配置
+	Retention       RetentionConfig  `yaml:"retention"`       // 统一日志保留配置
+	AgentDebug      AgentDebugConfig `yaml:"agent_debug"`     // Agent 运行时调试落盘
+	HttpDebug       bool             `yaml:"http_debug"`      // HTTP调试日志
+	Debug           bool             `yaml:"debug"`           // 调试模式
 }
 
 // FileConfig 文件日志配置
@@ -33,6 +36,7 @@ type FileConfig struct {
 
 // LokiConfig Loki日志配置
 type LokiConfig struct {
+	Endpoint         string            `yaml:"endpoint,omitempty"`
 	Enable           bool              `yaml:"enable"`          // 是否启用Loki
 	URL              string            `yaml:"url"`             // Loki服务器地址
 	Labels           map[string]string `yaml:"labels"`          // 低基数标签（system/service/env/instance/module）

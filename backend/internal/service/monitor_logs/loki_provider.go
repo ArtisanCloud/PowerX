@@ -28,7 +28,7 @@ func NewLokiProvider(cfg *config.Config) *LokiProvider {
 		},
 	}
 	if cfg != nil {
-		p.baseURL = strings.TrimSpace(cfg.LogConfig.Loki.URL)
+		p.baseURL = strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(cfg.LogConfig.Loki.URL), "/"), "/loki/api/v1/push")
 		for k, v := range cfg.LogConfig.Loki.Labels {
 			k = strings.TrimSpace(k)
 			v = strings.TrimSpace(v)

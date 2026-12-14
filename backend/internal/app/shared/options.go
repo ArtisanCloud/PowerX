@@ -30,6 +30,7 @@ type DepsOptions struct {
 	AuthCustomer             auth.AuthOptions      // 给客户/插件端的 Audience
 	Audit                    auditsvc.AuditOptions // 批量大小、等待等
 	AuditPersistToDB         bool
+	FullInvocationAudit      bool
 	AuditEnableGORMCallbacks bool
 	AuditFileSink            auditsvc.FileSinkOptions
 	Storage                  mediasvc.StorageOptions
