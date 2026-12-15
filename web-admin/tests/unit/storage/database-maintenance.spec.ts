@@ -86,3 +86,22 @@ it('limits automatic table selection to daily plans with a target and one active
   expect(() => decodeDatabaseMaintenanceRun({ ...run, target_database_bytes: 0 })).toThrow();
   expect(() => decodeDatabaseMaintenanceRun({ ...run, steps: [{ table_id: run.tables[1], state: 'running', started_at: run.at }] })).toThrow();
 });
+
+it('allows non-overlapping daily windows with a combined maximum of eight hours', () => {
+  const plan = { ...maintenanceRun(), mode: 'incremental', target_database_bytes: 25 * 2 ** 30,
+    daily_start_utc_minute: 1080, window_minutes: 240, other_daily_window: { start_utc_minute: 420, window_minutes: 120 } };
+  expect(decodeDatabaseMaintenanceRun(plan).other_daily_window).toEqual(plan.other_daily_window);
+  for (const other_daily_window of [null, {}, { start_utc_minute: 420, window_minutes: 241 },
+    { start_utc_minute: 1440, window_minutes: 120 }, { start_utc_minute: 1150, window_minutes: 120 },
+    { start_utc_minute: 1079, window_minutes: 120 }]) {
+    expect(() => decodeDatabaseMaintenanceRun({ ...plan, other_daily_window })).toThrow();
+  }
+  expect(() => decodeDatabaseMaintenanceRun({ ...plan, daily_start_utc_minute: undefined })).toThrow();
+});
+
+it('refuses a preview that silently dropped the requested second window', async () => {
+  const plan = { target_database_bytes: 25 * 2 ** 30, daily_start_utc_minute: 1080, window_minutes: 240 };
+  api.post.mockResolvedValue({ ...maintenanceRun(), mode: 'incremental', ...plan });
+  await expect(useStorageDatabaseMaintenanceService().preview('incremental', ['capability-event-publications'], undefined,
+    { ...plan, other_daily_window: { start_utc_minute: 420, window_minutes: 120 } })).rejects.toThrow('DATABASE_MAINTENANCE_RESPONSE_INVALID');
+});

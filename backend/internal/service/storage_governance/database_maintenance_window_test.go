@@ -105,6 +105,11 @@ func TestDatabaseMaintenanceGoalOutcomes(t *testing.T) {
 }
 
 func TestDatabaseMaintenanceTaskBusSchedulesAndRecoversDailyGoal(t *testing.T) {
+	t.Run("single", func(t *testing.T) { testMaintenanceWindowsOnTaskBus(t, false) })
+	t.Run("two", func(t *testing.T) { testMaintenanceWindowsOnTaskBus(t, true) })
+}
+
+func testMaintenanceWindowsOnTaskBus(t *testing.T, two bool) {
 	s, backend, _ := maintenanceFixture(t)
 	db, queue := ownedControlPostgres(t)
 	s.opts.DB = db
@@ -116,6 +121,10 @@ func TestDatabaseMaintenanceTaskBusSchedulesAndRecoversDailyGoal(t *testing.T) {
 	now := time.Now().UTC()
 	minute := now.Hour()*60 + now.Minute()
 	input := DatabaseMaintenancePreview{Mode: repo.IncrementalMaintenanceMode, Tables: []string{repo.IncrementalMaintenanceTable}, WindowMinutes: 60, TargetDatabaseBytes: backend.snapshot.DatabaseBytes - 1, DailyStartUTCMinute: &minute}
+	if two {
+		second := (minute + 360) % 1440
+		input.OtherDailyWindow = &MaintenanceDailyWindow{&second, 120}
+	}
 	preview, err := s.PreviewDatabaseMaintenance(ctx, input)
 	require.NoError(t, err)
 	first, err := s.StartDatabaseMaintenanceRequest(ctx, DatabaseMaintenanceRequest{RequestID: uuid.NewString(), PreviewID: preview.ID, Confirm: true, ExclusiveLockConfirmed: true})
@@ -142,7 +151,14 @@ func TestDatabaseMaintenanceTaskBusSchedulesAndRecoversDailyGoal(t *testing.T) {
 	require.Equal(t, first.ID, status.Active.PlanID)
 	require.Equal(t, first.TargetDatabaseBytes, status.Active.TargetDatabaseBytes)
 	require.Equal(t, first.Tables, status.Active.Tables)
-	require.Equal(t, first.WindowStartsAt.AddDate(0, 0, 1), *status.Active.WindowStartsAt)
+	if two {
+		require.Equal(t, first.WindowStartsAt.Add(6*time.Hour), *status.Active.WindowStartsAt)
+		require.Equal(t, 120, status.Active.WindowMinutes)
+		require.NotNil(t, status.Active.OtherDailyWindow)
+		require.Equal(t, minute, *status.Active.OtherDailyWindow.StartUTCMinute)
+	} else {
+		require.Equal(t, first.WindowStartsAt.AddDate(0, 0, 1), *status.Active.WindowStartsAt)
+	}
 	task, err := queue.Status(ctx, maintenanceTenant, sub, status.Active.ID)
 	require.NoError(t, err)
 	var pending event_bus.TaskMessage
@@ -233,5 +249,47 @@ func TestDatabaseMaintenanceRotationRechecksBothTails(t *testing.T) {
 	for _, tables := range [][]string{{audit, audit}, {audit, "orders"}} {
 		_, err := s.PreviewDatabaseMaintenance(ctx, DatabaseMaintenancePreview{Mode: repo.IncrementalMaintenanceMode, Tables: tables, WindowMinutes: 60, TargetDatabaseBytes: 1, DailyStartUTCMinute: &minute})
 		require.Error(t, err)
+	}
+}
+
+func TestTwoMaintenanceWindowsValidateCircularOverlap(t *testing.T) {
+	start, midnight, close, same, previous, invalid := 1380, 0, 60, 1380, 1370, 1440
+	require.True(t, validOtherWindow(&start, 120, nil))
+	require.True(t, validOtherWindow(&start, 120, &MaintenanceDailyWindow{&close, 360}))
+	for _, other := range []*MaintenanceDailyWindow{
+		{nil, 60}, {&invalid, 60}, {&same, 60}, {&midnight, 60}, {&previous, 12}, {&close, 11}, {&close, 361},
+	} {
+		require.False(t, validOtherWindow(&start, 120, other))
+	}
+	require.False(t, validOtherWindow(nil, 120, &MaintenanceDailyWindow{&close, 60}))
+}
+
+func TestTwoMaintenanceWindowsChooseOpenOrNext(t *testing.T) {
+	night, afternoon := 1080, 420
+	for _, tc := range []struct {
+		now, start, next string
+		minutes          int
+	}{
+		{"2026-12-15T07:38:00Z", "2026-12-15T07:00:00Z", "2026-12-15T18:00:00Z", 120},
+		{"2026-12-15T09:00:00Z", "2026-12-15T18:00:00Z", "2026-12-16T07:00:00Z", 240},
+		{"2026-12-15T18:00:00Z", "2026-12-15T18:00:00Z", "2026-12-16T07:00:00Z", 240},
+		{"2026-12-15T22:00:00Z", "2026-12-16T07:00:00Z", "2026-12-16T18:00:00Z", 120},
+	} {
+		now, err := time.Parse(time.RFC3339, tc.now)
+		require.NoError(t, err)
+		run := DatabaseMaintenanceRun{At: now, PlanID: uuid.NewString(), TargetDatabaseBytes: 25 << 30,
+			DailyStartUTCMinute: &night, WindowMinutes: 240, OtherDailyWindow: &MaintenanceDailyWindow{&afternoon, 120},
+			After: &repo.MaintenanceSnapshot{}}
+		run.setDailyWindow(now)
+		require.True(t, run.validSchedule())
+		require.Equal(t, tc.start, run.WindowStartsAt.Format(time.RFC3339))
+		require.Equal(t, tc.minutes, run.WindowMinutes)
+		next := run.nextDailyWindow(now)
+		require.True(t, next.validSchedule())
+		require.Equal(t, tc.next, next.WindowStartsAt.Format(time.RFC3339))
+		require.Equal(t, 360-tc.minutes, next.WindowMinutes)
+		require.Equal(t, run.PlanID, next.PlanID)
+		require.Equal(t, run.TargetDatabaseBytes, next.TargetDatabaseBytes)
+		require.Equal(t, tc.start, run.WindowStartsAt.Format(time.RFC3339))
 	}
 }
