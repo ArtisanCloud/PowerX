@@ -1743,6 +1743,13 @@
     },
     "databaseMaintenance": "Database maintenance",
     "dbMaintenance": {
+      "secondWindow": {
+        "enable": "Add a second daily window",
+        "start": "Second start time ({zone})",
+        "duration": "Second duration",
+        "label": "Second window",
+        "invalid": "Enter a second start time. Windows cannot overlap or total more than 8 hours per day."
+      },
       "title": "Database space maintenance",
       "open": "Open database maintenance",
       "retention": "Manage record retention",

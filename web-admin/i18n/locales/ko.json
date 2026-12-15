@@ -1456,6 +1456,13 @@
     },
     "databaseMaintenance": "Database maintenance",
     "dbMaintenance": {
+      "secondWindow": {
+        "enable": "매일 두 번째 유지보수 시간 추가",
+        "start": "두 번째 시작 시각({zone})",
+        "duration": "두 번째 유지보수 시간",
+        "label": "두 번째 시간대",
+        "invalid": "두 번째 시작 시각을 입력하세요. 두 시간대는 겹칠 수 없으며 하루 총 8시간까지 가능합니다."
+      },
       "title": "Database space maintenance",
       "open": "Open database maintenance",
       "retention": "Manage record retention",

@@ -1456,6 +1456,13 @@
     },
     "databaseMaintenance": "Database maintenance",
     "dbMaintenance": {
+      "secondWindow": {
+        "enable": "毎日2回目の保守時間帯を追加",
+        "start": "2回目の開始時刻（{zone}）",
+        "duration": "2回目の保守時間",
+        "label": "2回目の時間帯",
+        "invalid": "2回目の開始時刻を入力してください。時間帯は重複できず、合計は1日8時間までです。"
+      },
       "title": "Database space maintenance",
       "open": "Open database maintenance",
       "retention": "Manage record retention",

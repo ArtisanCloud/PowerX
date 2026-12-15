@@ -35,6 +35,18 @@
           <input v-model="dailyStart" type="time" :disabled="planDisabled" data-testid="maintenance-daily-start" class="rounded-md border border-default bg-default px-3 py-2" />
         </UFormField>
       </div>
+      <div v-if="incremental && targetGiB !== '' && dailyStart" class="mt-4 max-w-2xl space-y-3">
+        <UCheckbox v-model="useSecond" :disabled="planDisabled" :label="t('storageGov.dbMaintenance.secondWindow.enable')" data-testid="maintenance-second-enable" />
+        <div v-if="useSecond" class="grid gap-4 sm:grid-cols-2">
+          <UFormField :label="t('storageGov.dbMaintenance.secondWindow.start', { zone: localOffsetLabel })">
+            <input v-model="secondStart" type="time" :disabled="planDisabled" data-testid="maintenance-second-start" class="rounded-md border border-default bg-default px-3 py-2" />
+          </UFormField>
+          <UFormField :label="t('storageGov.dbMaintenance.secondWindow.duration')">
+            <USelect v-model="secondMinutes" :items="windows" :disabled="planDisabled" class="w-full" data-testid="maintenance-second-duration" />
+          </UFormField>
+          <p v-if="invalidPair" role="alert" class="text-sm text-error sm:col-span-2" data-testid="maintenance-second-error">{{ t('storageGov.dbMaintenance.secondWindow.invalid') }}</p>
+        </div>
+      </div>
       <label v-if="rotationAvailable" class="mt-4 flex items-start gap-2 text-sm">
         <input v-model="rotationSelected" type="checkbox" :disabled="planDisabled" class="mt-1 size-4 shrink-0 accent-emerald-500" data-testid="maintenance-rotation" />
         {{ t('storageGov.dbMaintenance.rotation') }}
@@ -52,6 +64,10 @@
           <dt>{{ t('storageGov.dbMaintenance.maintenanceWindow') }}</dt><dd>{{ t('storageGov.dbMaintenance.durationMinutes', { count: preview.window_minutes }) }}</dd>
           <template v-if="preview.target_database_bytes"><dt>{{ t('storageGov.dbMaintenance.targetSize') }}</dt><dd>{{ bytes(preview.target_database_bytes) }}</dd></template>
           <template v-if="preview.daily_start_utc_minute !== undefined"><dt>{{ t('storageGov.dbMaintenance.dailySchedule') }}</dt><dd>{{ dailyTime(preview.daily_start_utc_minute) }}</dd></template>
+          <template v-if="preview.other_daily_window">
+            <dt>{{ t('storageGov.dbMaintenance.secondWindow.label') }}</dt>
+            <dd data-testid="maintenance-second-preview">{{ dailyTime(preview.other_daily_window.start_utc_minute) }} · {{ t('storageGov.dbMaintenance.durationMinutes', { count: preview.other_daily_window.window_minutes }) }}</dd>
+          </template>
         </dl>
         <UAlert v-if="preview.mode !== 'reuse'" color="warning" :title="t('storageGov.dbMaintenance.' + (preview.mode === 'incremental' ? 'incrementalLockTitle' : 'lockTitle'))" :description="t('storageGov.dbMaintenance.' + (preview.daily_start_utc_minute !== undefined ? 'dailyLockHint' : preview.mode === 'incremental' ? 'incrementalLockHint' : 'lockHint'))" />
         <UCheckbox v-model="confirmed" :disabled="busy || !!pending" :label="t('storageGov.dbMaintenance.confirm')" data-testid="maintenance-confirm" />
@@ -73,7 +89,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import DatabaseMaintenanceRunDetails from './DatabaseMaintenanceRunDetails.vue';
-import { useStorageDatabaseMaintenanceService, type DatabaseMaintenanceRun, type DatabaseMaintenanceStatus, type MaintenanceMode, type MaintenanceTableID } from '~/composables/api/services/storageDatabaseMaintenanceService';
+import { validWindowPair, useStorageDatabaseMaintenanceService, type DatabaseMaintenanceRun, type DatabaseMaintenanceStatus, type MaintenanceMode, type MaintenanceTableID } from '~/composables/api/services/storageDatabaseMaintenanceService';
 import { AUTH_SESSION_EVENT, readAuthSession } from '~/utils/auth-session';
 import { readMaintenanceIntent, saveMaintenanceIntent, clearMaintenanceIntent, type MaintenanceIntent } from '~/utils/database-maintenance-intent';
 import { formatStorageBytes as bytes } from '~/utils/storage-capacity';
@@ -106,9 +122,17 @@ function clockTime(minutes: number) {
 function dailyTime(utcMinute: number) {
   return clockTime((utcMinute - offsetMinutes + 1440) % 1440) + ' ' + localOffsetLabel;
 }
-const windows = computed(() => [12, 60, 240, 480].map(value => ({
+const windows = computed(() => [12, 60, 120, 240, 480].map(value => ({
   value, label: t('storageGov.dbMaintenance.durationMinutes', { count: value }),
 })));
+const useSecond = ref(false), secondStart = ref('15:00'), secondMinutes = ref(120);
+function utcMinute(value: string) {
+  const [hours, minutes] = value.split(':').map(Number);
+  return (hours! * 60 + minutes! + offsetMinutes + 1440) % 1440;
+}
+const secondWindow = computed(() => incremental.value && targetGiB.value !== '' && dailyStart.value && useSecond.value
+  ? { start_utc_minute: utcMinute(secondStart.value), window_minutes: secondMinutes.value } : undefined);
+const invalidPair = computed(() => !!secondWindow.value && !validWindowPair(utcMinute(dailyStart.value), windowMinutes.value, secondWindow.value));
 const invalidTarget = computed(() => targetGiB.value !== '' &&
   (!Number.isInteger(Number(targetGiB.value)) || Number(targetGiB.value) < 1 || Number(targetGiB.value) > 2 ** 20));
 const planDisabled = computed(() => busy.value || !!pending.value || intentDamaged.value);
@@ -141,7 +165,7 @@ const modeProblem = computed(() => {
   }
   return snapshot.rewrite_safe ? '' : 'DATABASE_MAINTENANCE_WAL_PROTECTED';
 });
-const canPreview = computed(() => !!status.value?.ready && selectedForMode.value.length > 0 && !busy.value && !pending.value && !intentDamaged.value && !status.value.active && !modeProblem.value && (!incremental.value || !invalidTarget.value));
+const canPreview = computed(() => !!status.value?.ready && selectedForMode.value.length > 0 && !busy.value && !pending.value && !intentDamaged.value && !status.value.active && !modeProblem.value && !invalidPair.value && (!incremental.value || !invalidTarget.value));
 function identity() { const s = readAuthSession(); if (!s || s.status !== 'active') throw new Error('AUTH_SESSION_CHANGED'); return { sessionId: s.sessionId, tenantUuid: s.tenantUuid || '' }; }
 function sessionChanged() {
   const next = readAuthSession();
@@ -179,9 +203,9 @@ function action() { actionController?.abort(); actionController = new AbortContr
 async function check() {
   if (!canPreview.value) return; const signal = action();
   try {
-    const [hours, minutes] = dailyStart.value.split(':').map(Number);
     const plan = incremental.value ? {
-      ...(targetGiB.value !== '' && dailyStart.value ? { daily_start_utc_minute: (hours * 60 + minutes + offsetMinutes + 1440) % 1440 } : {}),
+      ...(targetGiB.value !== '' && dailyStart.value ? { daily_start_utc_minute: utcMinute(dailyStart.value) } : {}),
+      ...(secondWindow.value ? { other_daily_window: secondWindow.value } : {}),
       window_minutes: windowMinutes.value,
       ...(targetGiB.value === '' ? {} : { target_database_bytes: Number(targetGiB.value) * 2 ** 30 }),
     } : undefined;

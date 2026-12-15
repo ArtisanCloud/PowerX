@@ -30,6 +30,20 @@ func validDailyMinute(minute *int, target int64) bool {
 	return minute == nil || target > 0 && *minute >= 0 && *minute < 24*60
 }
 
+// Compare both distances around midnight, including windows crossing UTC days.
+// Keep the existing eight-hour ceiling across the entire daily plan.
+func validOtherWindow(start *int, minutes int, other *MaintenanceDailyWindow) bool {
+	if other == nil {
+		return true
+	}
+	if start == nil || other.StartUTCMinute == nil || *other.StartUTCMinute < 0 || *other.StartUTCMinute >= 1440 ||
+		other.WindowMinutes < 12 || other.WindowMinutes > maintenanceMaximumWindowMinutes-minutes {
+		return false
+	}
+	distance := (*other.StartUTCMinute - *start + 1440) % 1440
+	return minutes <= distance && other.WindowMinutes <= 1440-distance
+}
+
 func (v DatabaseMaintenanceRun) windowStart() time.Time {
 	if v.WindowStartsAt != nil {
 		return *v.WindowStartsAt
@@ -38,7 +52,7 @@ func (v DatabaseMaintenanceRun) windowStart() time.Time {
 }
 
 func (v DatabaseMaintenanceRun) validSchedule() bool {
-	if !validDailyMinute(v.DailyStartUTCMinute, v.TargetDatabaseBytes) {
+	if !validDailyMinute(v.DailyStartUTCMinute, v.TargetDatabaseBytes) || !validOtherWindow(v.DailyStartUTCMinute, v.WindowMinutes, v.OtherDailyWindow) {
 		return false
 	}
 	if v.DailyStartUTCMinute == nil {
@@ -56,6 +70,15 @@ func (v DatabaseMaintenanceRun) validSchedule() bool {
 
 func (v *DatabaseMaintenanceRun) setDailyWindow(at time.Time) {
 	start, end := dailyMaintenanceWindow(at, *v.DailyStartUTCMinute, v.WindowMinutes)
+	if other := v.OtherDailyWindow; other != nil {
+		// dailyMaintenanceWindow returns an open window, otherwise the next one.
+		otherStart, otherEnd := dailyMaintenanceWindow(at, *other.StartUTCMinute, other.WindowMinutes)
+		if otherStart.Before(start) {
+			v.OtherDailyWindow = &MaintenanceDailyWindow{StartUTCMinute: v.DailyStartUTCMinute, WindowMinutes: v.WindowMinutes}
+			v.DailyStartUTCMinute, v.WindowMinutes = other.StartUTCMinute, other.WindowMinutes
+			start, end = otherStart, otherEnd
+		}
+	}
 	v.WindowStartsAt, v.WindowEndsAt = &start, &end
 	if start.After(v.At) {
 		v.State = "scheduled"
@@ -70,7 +93,7 @@ func (v DatabaseMaintenanceRun) nextDailyWindow(now time.Time) DatabaseMaintenan
 		ScopeID: v.ScopeID, Actor: v.Actor, PreviewID: v.PreviewID, Mode: v.Mode, Tables: v.Tables,
 		At: now, UpdatedAt: now, Before: *v.After, PeakBytes: v.PeakBytes,
 		WindowMinutes: v.WindowMinutes, TargetDatabaseBytes: v.TargetDatabaseBytes,
-		DailyStartUTCMinute: v.DailyStartUTCMinute, RecoveryWAL: v.WALStop, Steps: []DatabaseMaintenanceStep{},
+		DailyStartUTCMinute: v.DailyStartUTCMinute, OtherDailyWindow: v.OtherDailyWindow, RecoveryWAL: v.WALStop, Steps: []DatabaseMaintenanceStep{},
 	}
 	if len(v.Tables) == 2 && len(v.Steps) == 1 {
 		switch v.Problem {

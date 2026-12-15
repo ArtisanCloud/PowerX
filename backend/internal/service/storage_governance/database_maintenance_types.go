@@ -77,7 +77,15 @@ type DatabaseMaintenanceWait struct {
 	WAL  *repo.IncrementalWALStop `json:"wal,omitempty"`
 }
 
+// The primary fields describe the current delivery. The other window is
+// carried forward under the same plan, never registered as a parallel job.
+type MaintenanceDailyWindow struct {
+	StartUTCMinute *int `json:"start_utc_minute"`
+	WindowMinutes  int  `json:"window_minutes"`
+}
+
 type DatabaseMaintenanceRun struct {
+	OtherDailyWindow          *MaintenanceDailyWindow   `json:"other_daily_window,omitempty"`
 	DeferTable                string                    `json:"defer_table,omitempty"`
 	DailyStartUTCMinute       *int                      `json:"daily_start_utc_minute,omitempty"`
 	RecoveryWAL               *repo.IncrementalWALStop  `json:"recovery_wal,omitempty"`
@@ -122,11 +130,12 @@ type DatabaseMaintenanceStatus struct {
 	Runs          []DatabaseMaintenanceRun  `json:"runs"`
 }
 type DatabaseMaintenancePreview struct {
-	DailyStartUTCMinute *int     `json:"daily_start_utc_minute,omitempty"`
-	WindowMinutes       int      `json:"window_minutes,omitempty"`
-	TargetDatabaseBytes int64    `json:"target_database_bytes,omitempty"`
-	Mode                string   `json:"mode"`
-	Tables              []string `json:"tables"`
+	OtherDailyWindow    *MaintenanceDailyWindow `json:"other_daily_window,omitempty"`
+	DailyStartUTCMinute *int                    `json:"daily_start_utc_minute,omitempty"`
+	WindowMinutes       int                     `json:"window_minutes,omitempty"`
+	TargetDatabaseBytes int64                   `json:"target_database_bytes,omitempty"`
+	Mode                string                  `json:"mode"`
+	Tables              []string                `json:"tables"`
 }
 type DatabaseMaintenanceRequest struct {
 	RequestID              string `json:"request_id"`

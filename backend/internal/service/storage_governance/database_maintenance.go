@@ -341,7 +341,8 @@ func (s *Service) PreviewDatabaseMaintenance(ctx context.Context, in DatabaseMai
 		return out, ErrRootRequired
 	}
 	if (in.Mode == repo.IncrementalMaintenanceMode && len(in.Tables) > 1 && in.DailyStartUTCMinute == nil) ||
-		!validMaintenanceWindow(in.Mode, in.WindowMinutes, in.TargetDatabaseBytes) || !validDailyMinute(in.DailyStartUTCMinute, in.TargetDatabaseBytes) {
+		!validMaintenanceWindow(in.Mode, in.WindowMinutes, in.TargetDatabaseBytes) || !validDailyMinute(in.DailyStartUTCMinute, in.TargetDatabaseBytes) ||
+		!validOtherWindow(in.DailyStartUTCMinute, in.WindowMinutes, in.OtherDailyWindow) {
 		return out, controlError(400, "DATABASE_MAINTENANCE_INPUT_INVALID")
 	}
 	if e := s.maintenanceReady(ctx); e != nil {
@@ -377,7 +378,7 @@ func (s *Service) PreviewDatabaseMaintenance(ctx context.Context, in DatabaseMai
 	now := s.opts.Now().UTC()
 	expiry := now.Add(5 * time.Minute)
 	out = DatabaseMaintenanceRun{ID: uuid.NewString(), Version: 1, ScopeID: s.opts.Control.opts.Scope.ID(), State: "preview", Mode: in.Mode, Actor: rootActor(ctx), At: now, UpdatedAt: now, ExpiresAt: &expiry, Tables: ids, Before: snapshot, PeakBytes: peak, Steps: []DatabaseMaintenanceStep{},
-		WindowMinutes: in.WindowMinutes, TargetDatabaseBytes: in.TargetDatabaseBytes, DailyStartUTCMinute: in.DailyStartUTCMinute}
+		WindowMinutes: in.WindowMinutes, TargetDatabaseBytes: in.TargetDatabaseBytes, DailyStartUTCMinute: in.DailyStartUTCMinute, OtherDailyWindow: in.OtherDailyWindow}
 	e = s.maintenanceLedger().Create(run, s.opts.DB, maintenanceRow(out))
 	return out, maintenanceError(e)
 }
@@ -610,6 +611,7 @@ func (s *Service) cancelUnregisteredMaintenance(ctx context.Context, id, preview
 		out.State = "cancelled"
 		out.CancelledBy = rootActor(ctx)
 		out.DailyStartUTCMinute = nil
+		out.OtherDailyWindow = nil
 		out.WindowMinutes = 0
 		out.TargetDatabaseBytes = 0
 		out.At = now

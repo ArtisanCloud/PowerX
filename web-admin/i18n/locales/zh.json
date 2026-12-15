@@ -1743,6 +1743,13 @@
     },
     "databaseMaintenance": "数据库空间维护",
     "dbMaintenance": {
+      "secondWindow": {
+        "enable": "每天增加一个维护时段",
+        "start": "第二次开始时间（{zone}）",
+        "duration": "第二次维护时长",
+        "label": "第二个维护时段",
+        "invalid": "请填写第二次开始时间。两个时段不能重叠，每天合计最多 8 小时。"
+      },
       "title": "数据库空间维护",
       "open": "打开数据库空间维护",
       "retention": "管理记录保留",
