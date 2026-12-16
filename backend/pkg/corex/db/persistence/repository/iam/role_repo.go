@@ -174,6 +174,40 @@ func (r *RoleRepository) FindPage(ctx context.Context, opt ListRoleOption) (item
 
 // ---------- 新增：删除安全性检查（是否被绑定/授权） ----------
 
+// DirectMemberCounts 一次统计当前页的直接成员。角色 UUID 全局唯一，
+// 查询仍按租户和角色成对限定，避免平台管理员跨租户查看时混入其他绑定。
+func (r *RoleRepository) DirectMemberCounts(ctx context.Context, roles []dbm.Role) (map[string]int64, error) {
+	keys := make([][]any, 0, len(roles))
+	for _, role := range roles {
+		if role.Scope == string(iam.RoleScopeTenant) && role.TenantUUID != "" {
+			keys = append(keys, []any{role.TenantUUID, role.UUID.String()})
+		}
+	}
+	counts := make(map[string]int64, len(keys))
+	if len(keys) == 0 {
+		return counts, nil
+	}
+	var rows []struct {
+		RoleUUID string
+		Total    int64
+	}
+	// 与成员直绑列表使用相同的 subject_id。保留停用成员，不按有效期或数据范围拆分。
+	err := r.db.WithContext(ctx).
+		Table((&dbm.RoleBinding{}).TableName()+" AS rb").
+		Select("rb.role_uuid, COUNT(DISTINCT m.id) AS total").
+		Joins("JOIN "+(&dbm.Member{}).TableName()+" AS m ON m.tenant_uuid = rb.tenant_uuid AND m.id = rb.subject_id AND m.deleted_at IS NULL").
+		Where("rb.subject_type = ? AND (rb.tenant_uuid, rb.role_uuid) IN ?", dbm.SubMember, keys).
+		Group("rb.tenant_uuid, rb.role_uuid").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		counts[row.RoleUUID] = row.Total
+	}
+	return counts, nil
+}
+
 // CountBindings 统计 iam_role_binding 引用数
 func (r *RoleRepository) CountBindings(ctx context.Context, tenantUUID *string, roleID uint64) (int64, error) {
 	var n int64

@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { ref, reactive, computed, h, resolveComponent, onMounted } from "vue";
+import { ref, reactive, computed, h, resolveComponent, watch } from "vue";
 import { watchDebounced } from "@vueuse/core";
 import { useI18n } from "#imports";
-import { isCoreManagedRootRole } from "~/utils/managedRole";
+import { directMemberCountLabel, isCoreManagedRootRole } from "~/utils/managedRole";
 import { useRoleStore } from "~/stores/role";
 import { useUserStore } from "~/stores/user";
 import { useOneShotAlert } from "~/composables/useOneShotAlert";
@@ -240,7 +240,7 @@ const columns = computed(() => {
             h(
               UBadge,
               { color: "blue", variant: "subtle", size: "xs" },
-              { default: () => "系统" }
+              { default: () => t(role.scope === "system" ? "organization.permission.systemRole" : "organization.permission.builtinRole") }
             ),
         ]);
       },
@@ -274,6 +274,11 @@ const columns = computed(() => {
           { default: () => (role.scope === "system" ? "系统" : "租户") }
         );
       },
+    },
+    {
+      id: "member_count",
+      header: t("organization.permission.directMembers"),
+      cell: ({ row }: { row: { original: Role } }) => directMemberCountLabel(row.original, t),
     },
     {
       id: "description",
@@ -343,9 +348,10 @@ const columns = computed(() => {
 });
 
 /* ================= 生命周期 ================= */
-onMounted(() => {
-  loadRoles();
-});
+watch(() => roleStore.contextKey, () => {
+  pagination.page = 1;
+  void loadRoles();
+}, { immediate: true });
 </script>
 
 <template>

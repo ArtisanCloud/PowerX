@@ -3437,6 +3437,10 @@
       },
       "edit": "역할 편집",
       "delete": "역할 삭제",
+      "builtinRole": "기본 제공",
+      "directMembers": "직접 할당된 멤버",
+      "directMemberCount": "직접 할당된 멤버 {count}명",
+      "notApplicable": "해당 없음",
       "systemRole": "시스템",
       "userCount": "사용자",
       "toast": {

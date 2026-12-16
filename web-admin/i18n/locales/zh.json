@@ -3282,6 +3282,10 @@
       "roleConfig": "角色权限配置",
       "configDesc": "为当前角色勾选并保存权限项。",
       "add": "新增角色",
+      "builtinRole": "内置",
+      "directMembers": "直接成员",
+      "directMemberCount": "{count} 名直接成员",
+      "notApplicable": "不适用",
       "systemRole": "系统",
       "userCount": "用户",
       "toast": {
