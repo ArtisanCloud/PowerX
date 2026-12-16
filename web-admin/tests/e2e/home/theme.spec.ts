@@ -17,17 +17,27 @@ async function checkTerminal(page: Page, mode: "light" | "dark") {
   await expect(panel).toHaveCSS("background-color", surface);
   const badges = panel.getByText(/THINKING|PROCESSING|AGENT_READY|LEARNING/);
   await expect(badges).toHaveCount(4);
-  const bounds = (await panel.boundingBox())!;
-  const boxes = [];
   for (const badge of await badges.all()) {
     await expect(badge).toHaveCSS("background-color", card);
-    const box = (await badge.boundingBox())!;
-    expect(box.x).toBeGreaterThanOrEqual(bounds.x);
-    expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width);
-    boxes.push(box);
+  }
+  // Read all edges in one frame, even if the panel is still sliding into view.
+  const { bounds, boxes } = await badges.evaluateAll((nodes) => {
+    const edges = (node: Element) => {
+      const { left, right } = node.getBoundingClientRect();
+      return { left, right };
+    };
+    return {
+      bounds: edges(nodes[0].closest('[data-testid="home-terminal"]')!),
+      boxes: nodes.map(edges),
+    };
+  });
+  expect(boxes).toHaveLength(4);
+  for (const box of boxes) {
+    expect(box.left).toBeGreaterThanOrEqual(bounds.left);
+    expect(box.right).toBeLessThanOrEqual(bounds.right);
   }
   for (const i of [0, 2]) {
-    expect(boxes[i].x + boxes[i].width).toBeLessThanOrEqual(boxes[i + 1].x);
+    expect(boxes[i].right).toBeLessThanOrEqual(boxes[i + 1].left);
   }
 }
 
