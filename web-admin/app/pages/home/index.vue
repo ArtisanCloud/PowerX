@@ -375,13 +375,13 @@ onUnmounted(() => {
       </div>
 
       <!-- 主要内容区域 - 全新科技感设计 -->
-      <div class="flex-1 flex items-center justify-center px-6 py-12">
+      <div class="flex-1 flex items-center justify-center px-3 sm:px-6 py-12">
         <div class="max-w-7xl mx-auto w-full">
           <!-- 中央科技面板 -->
           <div class="relative">
             <!-- 主控制台界面 -->
             <div
-              class="bg-white/20 dark:bg-slate-900/80 backdrop-blur-2xl rounded-3xl border border-white/20 dark:border-white/10 shadow-2xl shadow-black/10 dark:shadow-black/20 p-8 md:p-12 relative overflow-hidden transition-all duration-500"
+              class="bg-white/20 dark:bg-slate-900/80 backdrop-blur-2xl rounded-3xl border border-white/20 dark:border-white/10 shadow-2xl shadow-black/10 dark:shadow-black/20 p-4 sm:p-8 md:p-12 relative overflow-hidden transition-all duration-500"
             >
               <!-- 高级光效边框 -->
               <div class="absolute inset-0 rounded-3xl">
@@ -406,7 +406,7 @@ onUnmounted(() => {
 
               <!-- 顶部状态栏 -->
               <div class="flex justify-between items-center mb-8 relative z-10">
-                <div class="flex items-center space-x-4">
+                <div class="flex items-center space-x-2 sm:space-x-4">
                   <div
                     class="w-2 h-2 bg-emerald-400 rounded-full animate-pulse shadow-sm shadow-emerald-400/50"
                   ></div>
@@ -499,11 +499,12 @@ onUnmounted(() => {
                 <div class="relative animate-slide-in-right">
                   <!-- 主显示屏 -->
                   <div
-                    class="bg-black/80 dark:bg-black/90 rounded-2xl border border-green-400/30 p-6 relative overflow-hidden backdrop-blur-sm transition-all duration-500 shadow-2xl shadow-green-500/20"
+                    data-testid="home-terminal"
+                    class="relative overflow-hidden rounded-2xl border bg-[var(--bg-primary)] bg-radial from-emerald-400/10 to-transparent p-3 sm:p-6 shadow-sm transition-colors duration-300"
                   >
                     <!-- 黑客扫描线 -->
                     <div
-                      class="absolute inset-0 bg-gradient-to-b from-transparent via-green-400/20 to-transparent animate-scan-line transition-all duration-500"
+                      class="absolute inset-0 bg-gradient-to-b from-transparent via-emerald-400/5 dark:via-green-400/15 to-transparent animate-scan-line transition-all duration-500"
                     ></div>
 
                     <!-- 终端头部 -->
@@ -515,143 +516,81 @@ onUnmounted(() => {
                         <div class="w-3 h-3 bg-yellow-500 rounded-full"></div>
                         <div class="w-3 h-3 bg-green-500 rounded-full"></div>
                       </div>
-                      <div class="text-green-400 font-mono text-sm">
+                      <div class="text-emerald-800 dark:text-green-300 font-mono text-sm">
                         root@powerx:~$
                       </div>
                     </div>
 
                     <!-- 中央黑客机器人全息投影 -->
-                    <div class="h-80 flex items-center justify-center relative">
+                    <div class="h-80 flex items-center justify-center relative overflow-hidden">
                       <!-- 全息投影基座 -->
                       <div class="relative w-56 h-56">
                         <!-- 外层全息环 -->
                         <div
-                          class="absolute inset-0 border-2 border-green-400/40 rounded-full animate-spin-slow shadow-lg shadow-green-400/30"
+                          class="absolute inset-0 ring-2 ring-emerald-500/30 dark:ring-green-400/40 rounded-full animate-spin-slow shadow-lg shadow-emerald-400/10"
                         ></div>
                         <div
-                          class="absolute inset-4 border border-cyan-400/30 rounded-full animate-spin-reverse shadow-md shadow-cyan-400/20"
+                          class="absolute inset-4 ring-1 ring-cyan-600/25 dark:ring-cyan-400/30 rounded-full animate-spin-reverse"
                         ></div>
                         <div
-                          class="absolute inset-8 border border-blue-400/20 rounded-full animate-spin-slow delay-1000 shadow-sm shadow-blue-400/10"
+                          class="absolute inset-8 ring-1 ring-blue-500/20 dark:ring-blue-400/30 rounded-full animate-spin-slow delay-1000"
                         ></div>
 
-                        <!-- 中央AI智能体核心 -->
-                        <div
-                          class="absolute inset-0 flex items-center justify-center"
-                        >
-                          <div class="relative">
-                            <!-- 现代AI神经网络核心 -->
-                            <div class="w-40 h-40 relative">
-                              <!-- 主要神经网络节点 -->
-                              <div
-                                class="absolute inset-0 flex items-center justify-center"
-                              >
-                                <!-- 中央核心节点 -->
-                                <div class="relative">
-                                  <!-- 核心处理单元 -->
-                                  <div class="w-40 h-40 relative">
-                                    <!-- 中央Logo -->
-                                    <div
-                                      class="absolute inset-0 flex items-center justify-center"
-                                    >
-                                      <PowerXBrand compact size="hero" inverse class="drop-shadow-2xl animate-float-gentle" />
-                                    </div>
-                                  </div>
-                                </div>
-                              </div>
-                            </div>
+                        <div class="absolute inset-0 z-10 flex items-center justify-center">
+                          <PowerXBrand compact size="hero" class="animate-float-gentle" />
+                        </div>
 
-                            <!-- AI状态信息浮窗 -->
-                            <div
-                              class="absolute -top-12 -left-16 text-xs text-green-400 font-mono animate-float-data"
-                            >
-                              <div
-                                class="bg-black/90 border border-green-400/40 px-3 py-1 rounded-lg shadow-lg shadow-green-400/20"
+                        <!-- 智能体决策树可视化 -->
+                        <div class="absolute -inset-8 pointer-events-none opacity-60 dark:opacity-90">
+                          <!-- 决策分支线 -->
+                          <svg class="w-full h-full" viewBox="0 0 200 200">
+                            <defs>
+                              <linearGradient
+                                id="branchGradient"
+                                x1="0%"
+                                y1="0%"
+                                x2="100%"
+                                y2="100%"
                               >
-                                🧠 THINKING...
-                              </div>
-                            </div>
-                            <div
-                              class="absolute -top-8 -right-20 text-xs text-cyan-400 font-mono animate-float-data delay-1000"
-                            >
-                              <div
-                                class="bg-black/90 border border-cyan-400/40 px-3 py-1 rounded-lg shadow-lg shadow-cyan-400/20"
-                              >
-                                ⚡ PROCESSING
-                              </div>
-                            </div>
-                            <div
-                              class="absolute -bottom-12 left-4 text-xs text-blue-400 font-mono animate-float-data delay-2000"
-                            >
-                              <div
-                                class="bg-black/90 border border-blue-400/40 px-3 py-1 rounded-lg shadow-lg shadow-blue-400/20"
-                              >
-                                🤖 AGENT_READY
-                              </div>
-                            </div>
-                            <div
-                              class="absolute -bottom-8 -right-16 text-xs text-purple-400 font-mono animate-float-data delay-3000"
-                            >
-                              <div
-                                class="bg-black/90 border border-purple-400/40 px-3 py-1 rounded-lg shadow-lg shadow-purple-400/20"
-                              >
-                                🎯 LEARNING
-                              </div>
-                            </div>
-
-                            <!-- 智能体决策树可视化 -->
-                            <div class="absolute -inset-16 pointer-events-none">
-                              <!-- 决策分支线 -->
-                              <svg class="w-full h-full" viewBox="0 0 200 200">
-                                <defs>
-                                  <linearGradient
-                                    id="branchGradient"
-                                    x1="0%"
-                                    y1="0%"
-                                    x2="100%"
-                                    y2="100%"
-                                  >
-                                    <stop
-                                      offset="0%"
-                                      style="
-                                        stop-color: #10b981;
-                                        stop-opacity: 0.6;
-                                      "
-                                    />
-                                    <stop
-                                      offset="50%"
-                                      style="
-                                        stop-color: #06d6a0;
-                                        stop-opacity: 0.8;
-                                      "
-                                    />
-                                    <stop
-                                      offset="100%"
-                                      style="
-                                        stop-color: #0891b2;
-                                        stop-opacity: 0.6;
-                                      "
-                                    />
-                                  </linearGradient>
-                                </defs>
-                                <!-- 决策分支 -->
-                                <path
-                                  d="M100,100 L60,60 M100,100 L140,60 M100,100 L60,140 M100,100 L140,140"
-                                  stroke="url(#branchGradient)"
-                                  stroke-width="2"
-                                  fill="none"
-                                  class="animate-draw-line opacity-60"
+                                <stop
+                                  offset="0%"
+                                  style="
+                                    stop-color: #10b981;
+                                    stop-opacity: 0.6;
+                                  "
                                 />
-                                <path
-                                  d="M100,100 L80,40 M100,100 L120,40 M100,100 L40,80 M100,100 L160,80 M100,100 L80,160 M100,100 L120,160"
-                                  stroke="url(#branchGradient)"
-                                  stroke-width="1"
-                                  fill="none"
-                                  class="animate-draw-line delay-500 opacity-40"
+                                <stop
+                                  offset="50%"
+                                  style="
+                                    stop-color: #06d6a0;
+                                    stop-opacity: 0.8;
+                                  "
                                 />
-                              </svg>
-                            </div>
-                          </div>
+                                <stop
+                                  offset="100%"
+                                  style="
+                                    stop-color: #0891b2;
+                                    stop-opacity: 0.6;
+                                  "
+                                />
+                              </linearGradient>
+                            </defs>
+                            <!-- 决策分支 -->
+                            <path
+                              d="M100,100 L60,60 M100,100 L140,60 M100,100 L60,140 M100,100 L140,140"
+                              stroke="url(#branchGradient)"
+                              stroke-width="2"
+                              fill="none"
+                              class="animate-draw-line opacity-60"
+                            />
+                            <path
+                              d="M100,100 L80,40 M100,100 L120,40 M100,100 L40,80 M100,100 L160,80 M100,100 L80,160 M100,100 L120,160"
+                              stroke="url(#branchGradient)"
+                              stroke-width="1"
+                              fill="none"
+                              class="animate-draw-line delay-500 opacity-40"
+                            />
+                          </svg>
                         </div>
 
                         <!-- 环绕数据粒子 -->
@@ -677,8 +616,26 @@ onUnmounted(() => {
                         </div>
                       </div>
 
+                      <!-- AI 状态浮窗 -->
+                      <div
+                        class="absolute inset-x-0 inset-y-3 z-10 mx-auto grid max-w-sm grid-cols-2 content-between justify-items-start font-mono text-[10px] sm:text-xs"
+                      >
+                        <div class="animate-float-data rounded-lg border bg-[var(--card-bg)] px-2 sm:px-3 py-1 text-emerald-800 dark:text-green-300 shadow-sm">
+                          🧠 THINKING...
+                        </div>
+                        <div class="animate-float-data delay-1000 justify-self-end rounded-lg border bg-[var(--card-bg)] px-2 sm:px-3 py-1 text-cyan-800 dark:text-cyan-300 shadow-sm">
+                          ⚡ PROCESSING
+                        </div>
+                        <div class="animate-float-data delay-2000 rounded-lg border bg-[var(--card-bg)] px-2 sm:px-3 py-1 text-blue-800 dark:text-blue-300 shadow-sm">
+                          🤖 AGENT_READY
+                        </div>
+                        <div class="animate-float-data delay-3000 justify-self-end rounded-lg border bg-[var(--card-bg)] px-2 sm:px-3 py-1 text-purple-800 dark:text-purple-300 shadow-sm">
+                          🎯 LEARNING
+                        </div>
+                      </div>
+
                       <!-- 黑客数据流 -->
-                      <div class="absolute inset-0">
+                      <div class="absolute inset-0 opacity-25 dark:opacity-60">
                         <div
                           class="absolute top-1/4 left-0 w-full h-0.5 bg-gradient-to-r from-transparent via-green-400/80 to-transparent animate-data-flow"
                         ></div>
@@ -691,7 +648,7 @@ onUnmounted(() => {
                       </div>
 
                       <!-- 矩阵雨效果 -->
-                      <div class="absolute inset-0 pointer-events-none">
+                      <div class="absolute inset-0 pointer-events-none opacity-50 dark:opacity-100">
                         <div
                           class="absolute top-0 left-8 text-green-400 font-mono text-xs animate-matrix-rain opacity-30"
                         >
@@ -720,33 +677,19 @@ onUnmounted(() => {
                       </div>
                     </div>
 
-                    <!-- 底部黑客状态面板 -->
-                    <div class="mt-6 grid grid-cols-3 gap-4 text-center">
-                      <div
-                        class="bg-green-500/10 rounded-lg p-3 border border-green-400/30 backdrop-blur-sm transition-all duration-500"
-                      >
-                        <div class="text-green-400 font-mono text-xs">HACK</div>
-                        <div class="text-green-300 font-bold font-mono">
-                          100%
-                        </div>
+                    <!-- 底部状态面板 -->
+                    <div class="mt-6 grid grid-cols-3 gap-2 sm:gap-4 text-center font-mono text-[10px] sm:text-xs">
+                      <div class="rounded-lg border bg-emerald-50 text-emerald-800 dark:bg-green-500/10 dark:text-green-300 px-1 py-2 sm:p-3">
+                        HACK
+                        <div class="text-sm sm:text-base font-bold">100%</div>
                       </div>
-                      <div
-                        class="bg-red-500/10 rounded-lg p-3 border border-red-400/30 backdrop-blur-sm transition-all duration-500"
-                      >
-                        <div class="text-red-400 font-mono text-xs">BREACH</div>
-                        <div class="text-red-300 font-bold font-mono">
-                          READY
-                        </div>
+                      <div class="rounded-lg border bg-rose-50 text-rose-800 dark:bg-red-500/10 dark:text-red-300 px-1 py-2 sm:p-3">
+                        BREACH
+                        <div class="text-sm sm:text-base font-bold">READY</div>
                       </div>
-                      <div
-                        class="bg-cyan-500/10 rounded-lg p-3 border border-cyan-400/30 backdrop-blur-sm transition-all duration-500"
-                      >
-                        <div class="text-cyan-400 font-mono text-xs">
-                          STEALTH
-                        </div>
-                        <div class="text-cyan-300 font-bold font-mono">
-                          ACTIVE
-                        </div>
+                      <div class="rounded-lg border bg-cyan-50 text-cyan-800 dark:bg-cyan-500/10 dark:text-cyan-300 px-1 py-2 sm:p-3">
+                        STEALTH
+                        <div class="text-sm sm:text-base font-bold">ACTIVE</div>
                       </div>
                     </div>
                   </div>
@@ -958,11 +901,9 @@ onUnmounted(() => {
   0%,
   100% {
     transform: translateY(0px);
-    opacity: 0.8;
   }
   50% {
     transform: translateY(-10px);
-    opacity: 1;
   }
 }
 

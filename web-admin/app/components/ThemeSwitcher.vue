@@ -5,6 +5,8 @@ import { usePluginBridge } from "~/composables/usePluginBridge";
 
 type ThemeKey = "system" | "light" | "dark";
 
+defineProps<{ showLabel?: boolean }>();
+
 const colorMode = useColorMode();
 usePluginBridge(); // ensure bridge watchers stay active for theme sync
 
@@ -41,7 +43,7 @@ function apply(t: ThemeKey) {
           ? 'i-heroicons-sun-20-solid'
           : 'i-heroicons-computer-desktop-20-solid'"
       />
-      <span class="hidden sm:inline">{{ current }}</span>
+      <span :class="{ 'hidden sm:inline': !showLabel }">{{ current }}</span>
       <UIcon name="i-heroicons-chevron-down-20-solid" class="w-4 h-4" />
     </UButton>
   </UDropdownMenu>
