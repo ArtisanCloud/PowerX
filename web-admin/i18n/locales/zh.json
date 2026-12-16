@@ -1769,6 +1769,8 @@
       "lockTitle": "物理缩容会阻塞选定表读写",
       "lockHint": "每张表最多执行 15 分钟，取锁最多等待 2 秒。请安排维护窗口；取消会停止未完成的步骤，已完成的整理会保留。",
       "incrementalLockTitle": "归还空间时会短暂尝试锁住选定表",
+      "roundDuration": "每轮计划时长",
+      "roundHint": "到点后让当前批次完成。未达目标且窗口时间充足时，自动开始下一轮。",
       "maintenanceWindow": "维护窗口",
       "durationMinutes": "{count} 分钟",
       "targetSize": "目标数据库占用（GiB，选填）",
@@ -1781,7 +1783,7 @@
       "dailyLockHint": "在每天选定的维护时段整理已授权的表，直到整库达到目标。窗口外暂停并释放工作空间。你可以取消后续维护。",
       "targetProgress": "最近实测 {current}，目标 {target}",
       "nextWindow": "下次自动开始于 {time}",
-      "incrementalLockHint": "一次确认后在所选窗口内自动续跑。每轮最多 12 分钟，每批最多处理 16,384 个尾部页。空间或 WAL 暂时不足时自动等待，达到目标或窗口结束时停止。",
+      "incrementalLockHint": "每批最多处理 16,384 个尾部页。磁盘空间或 WAL 压力过大时等待，达到目标或窗口结束时停止。",
       "incrementalProgress": "已完成 {count} 批，已验证主表文件共减少 {space} 字节",
       "batchDetails": {
         "deferred": "因保护暂缓",

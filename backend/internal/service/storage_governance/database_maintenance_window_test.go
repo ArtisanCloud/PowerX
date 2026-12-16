@@ -124,9 +124,12 @@ func testMaintenanceWindowsOnTaskBus(t *testing.T, two bool) {
 	if two {
 		second := (minute + 360) % 1440
 		input.OtherDailyWindow = &MaintenanceDailyWindow{&second, 120}
+		pace := 20
+		input.RoundMinutes = &pace
 	}
 	preview, err := s.PreviewDatabaseMaintenance(ctx, input)
 	require.NoError(t, err)
+	require.Equal(t, input.RoundMinutes, preview.RoundMinutes)
 	first, err := s.StartDatabaseMaintenanceRequest(ctx, DatabaseMaintenanceRequest{RequestID: uuid.NewString(), PreviewID: preview.ID, Confirm: true, ExclusiveLockConfirmed: true})
 	require.NoError(t, err)
 
@@ -149,6 +152,7 @@ func testMaintenanceWindowsOnTaskBus(t *testing.T, two bool) {
 	require.NotNil(t, status.Active)
 	require.Equal(t, "scheduled", status.Active.State)
 	require.Equal(t, first.ID, status.Active.PlanID)
+	require.Equal(t, input.RoundMinutes, status.Active.RoundMinutes)
 	require.Equal(t, first.TargetDatabaseBytes, status.Active.TargetDatabaseBytes)
 	require.Equal(t, first.Tables, status.Active.Tables)
 	if two {
@@ -291,5 +295,15 @@ func TestTwoMaintenanceWindowsChooseOpenOrNext(t *testing.T) {
 		require.Equal(t, run.PlanID, next.PlanID)
 		require.Equal(t, run.TargetDatabaseBytes, next.TargetDatabaseBytes)
 		require.Equal(t, tc.start, run.WindowStartsAt.Format(time.RFC3339))
+	}
+}
+
+func TestDatabaseMaintenanceRoundDurationBounds(t *testing.T) {
+	other := &MaintenanceDailyWindow{WindowMinutes: 60}
+	require.True(t, validRoundMinutes(nil, 0, nil))
+	for _, minutes := range []int{-1, 0, 4, 5, 12, 60, 61, 120, 121} {
+		require.Equal(t, minutes >= 5 && minutes <= 60, validRoundMinutes(&minutes, 120, other))
+		require.Equal(t, minutes >= 5 && minutes <= 120, validRoundMinutes(&minutes, 120, nil))
+		require.False(t, validRoundMinutes(&minutes, 0, nil))
 	}
 }

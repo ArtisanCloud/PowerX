@@ -13,6 +13,9 @@
     <p v-if="run.other_daily_window && run.daily_start_utc_minute != null && run.window_minutes" class="text-sm tabular-nums" data-testid="maintenance-both-windows">
       {{ t('storageGov.dbMaintenance.dailySchedule') }} · {{ localWindow(run.daily_start_utc_minute, run.window_minutes) }} / {{ localWindow(run.other_daily_window.start_utc_minute, run.other_daily_window.window_minutes) }}
     </p>
+    <p v-if="run.window_minutes" class="text-sm" data-testid="maintenance-round-plan">
+      {{ t('storageGov.dbMaintenance.roundDuration') }} · {{ t('storageGov.dbMaintenance.durationMinutes', { count: run.round_minutes ?? 12 }) }}
+    </p>
     <p v-if="run.state === 'scheduled' && run.window_starts_at" role="status" class="text-sm">{{ t('storageGov.dbMaintenance.nextWindow', { time: new Date(run.window_starts_at).toLocaleString() }) }}</p>
     <p v-if="run.window_ends_at && ['queued', 'running'].includes(run.state)" class="text-xs text-muted">
       {{ t('storageGov.dbMaintenance.windowEndsAt', { time: new Date(run.window_ends_at).toLocaleTimeString() }) }}

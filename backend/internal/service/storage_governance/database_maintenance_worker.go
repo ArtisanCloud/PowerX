@@ -204,6 +204,9 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 		deadline = *v.WindowEndsAt
 		reservationTTL = time.Duration(v.WindowMinutes)*time.Minute + 3*time.Minute
 		plan = repo.MaintenanceIncrementalPlan{Until: deadline, TargetDatabaseBytes: v.TargetDatabaseBytes, Resume: &repo.MaintenanceIncrementalResume{}}
+		if v.RoundMinutes != nil {
+			plan.RoundDuration = time.Duration(*v.RoundMinutes) * time.Minute
+		}
 	}
 	timed, stopTimeout := context.WithDeadline(ctx, deadline)
 	defer stopTimeout()

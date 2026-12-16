@@ -38,7 +38,7 @@ export interface DatabaseMaintenanceRun {
   at: string; updated_at: string; expires_at?: string; preview_id?: string; tables: MaintenanceTableID[];
   before: MaintenanceSnapshot; after?: MaintenanceSnapshot; peak_bytes: number;
   daily_start_utc_minute?: number; window_starts_at?: string; plan_id?: string;
-  window_minutes?: number; window_ends_at?: string; target_database_bytes?: number;
+  window_minutes?: number; round_minutes?: number; window_ends_at?: string; target_database_bytes?: number;
   steps: {
     incremental?: { slices_completed: number; heap_reclaimed_bytes: number };
     incremental_batches?: MaintenanceIncrementalBatch[];
@@ -134,6 +134,8 @@ export function decodeDatabaseMaintenanceRun(raw: unknown, expectedID?: string):
       if (start.getUTCHours() * 60 + start.getUTCMinutes() !== d.daily_start_utc_minute || start.getUTCSeconds() || start.getUTCMilliseconds()) invalid();
     }
   } else if (d.plan_id !== undefined || d.window_starts_at !== undefined || ['scheduled', 'window_ended'].includes(d.state)) invalid();
+  if (d.round_minutes !== undefined && (!d.window_minutes || !size(d.round_minutes) || d.round_minutes < 5 ||
+      d.round_minutes > d.window_minutes || d.round_minutes > (d.other_daily_window?.window_minutes ?? d.window_minutes))) invalid();
   if (d.window_minutes !== undefined) {
     if (d.mode !== 'incremental' || !size(d.window_minutes) || d.window_minutes < 12 || d.window_minutes > 480 ||
         d.target_database_bytes !== undefined && (!size(d.target_database_bytes) || d.target_database_bytes > 2 ** 50)) invalid();
@@ -173,9 +175,10 @@ export function useStorageDatabaseMaintenanceService() {
   const config = (signal?: AbortSignal) => ({ signal, retry: 0, timeout: 15000, useGlobalLoading: false } as ApiRequestConfig);
   return {
     async status(signal?: AbortSignal) { return decodeDatabaseMaintenanceStatus(await api.get(path, config(signal))); },
-    async preview(mode: MaintenanceMode, tables: MaintenanceTableID[], signal?: AbortSignal, plan?: { window_minutes: number; target_database_bytes?: number; daily_start_utc_minute?: number; other_daily_window?: OtherDailyWindow }) {
+    async preview(mode: MaintenanceMode, tables: MaintenanceTableID[], signal?: AbortSignal, plan?: { window_minutes: number; round_minutes?: number; target_database_bytes?: number; daily_start_utc_minute?: number; other_daily_window?: OtherDailyWindow }) {
       const result = decodeDatabaseMaintenanceRun(await api.post(path + '/previews', { mode, tables, ...plan }, config(signal)));
-      if (result.other_daily_window?.start_utc_minute !== plan?.other_daily_window?.start_utc_minute ||
+      if (result.round_minutes !== plan?.round_minutes ||
+          result.other_daily_window?.start_utc_minute !== plan?.other_daily_window?.start_utc_minute ||
           result.other_daily_window?.window_minutes !== plan?.other_daily_window?.window_minutes) invalid();
       return result;
     },
