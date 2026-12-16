@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { usePluginBridge } from "~/composables/usePluginBridge";
 
+defineProps<{ showLabel?: boolean }>();
+
 const { t } = useI18n();
 const colorMode = useColorMode();
 const { public: config } = useRuntimeConfig();
@@ -27,6 +29,7 @@ const items = computed(() => themes.map(theme => ({
       variant="ghost"
       size="sm"
       :icon="active.icon"
+      :label="showLabel ? t(`header.theme.${active.key}`) : undefined"
       :aria-label="t('header.theme.label')"
       :title="t('header.theme.label')"
     />
