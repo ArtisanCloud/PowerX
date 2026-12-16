@@ -70,7 +70,7 @@ func TestIAM434SignedSessionCannotEscalateThroughAnyRoleRoute(t *testing.T) {
 		}
 		c.Status(200)
 	})
-	request := func(method, path string, body any, bearer string, expected int) {
+	request := func(method, path string, body any, bearer string, expected int) string {
 		t.Helper()
 		raw, err := json.Marshal(body)
 		require.NoError(t, err)
@@ -82,6 +82,7 @@ func TestIAM434SignedSessionCannotEscalateThroughAnyRoleRoute(t *testing.T) {
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, req)
 		require.Equal(t, expected, response.Code, "%s %s: %s", method, path, response.Body.String())
+		return response.Body.String()
 	}
 	base := fmt.Sprintf("/admin/iam/roles/%d", role.ID)
 	permissionIDs := map[string]any{"perm_ids": []uint64{backup.ID}}
@@ -119,7 +120,12 @@ func TestIAM434SignedSessionCannotEscalateThroughAnyRoleRoute(t *testing.T) {
 	require.NoError(t, db.Model(&m.RoleBinding{}).Count(&count).Error)
 	require.EqualValues(t, 1, count)
 	// Root retains access without a tenant management grant.
-	request("GET", base, nil, rootToken, 200)
+	require.Contains(t, request("GET", base, nil, rootToken, 200), `"member_count":1`)
+	require.Contains(t, request("GET", "/admin/iam/roles", nil, rootToken, 200), `"member_count":1`)
+	created := request("POST", "/admin/iam/roles", map[string]any{
+		"scope": "tenant", "code": "reviewer", "name": "Reviewer", "member_count": 99,
+	}, rootToken, 200)
+	require.Contains(t, created, `"member_count":0`)
 	// A custom delegated manager is authorized by live permissions, not JWT roles.
 	permission := m.Permission{Module: "iam", Resource: "role_management", Action: "write", Source: "platform_capability", Status: "active", Effect: "allow"}
 	require.NoError(t, db.Create(&permission).Error)

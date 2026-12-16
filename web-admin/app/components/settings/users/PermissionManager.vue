@@ -12,7 +12,8 @@ import {
 import { watchDebounced } from "@vueuse/core";
 import { useI18n } from "#imports";
 import { storeToRefs } from "pinia";
-import { isCoreManagedRootRole } from "~/utils/managedRole";
+import { directMemberCountLabel, isCoreManagedRootRole } from "~/utils/managedRole";
+import type { Role } from "~/composables/api/services/roleService";
 import { useRoleStore } from "~/stores/role";
 import { usePermissionStore } from "~/stores/permission"; // ✅ 权限 store
 import { useUserStore } from "~/stores/user";
@@ -30,16 +31,6 @@ const { notifyOnce, visible, title, description, color, variant, hide } =
 const tenantService = useTenantService();
 
 /** ====== 类型 ====== */
-type Role = {
-  id: number;
-  name: string;
-  code: string;
-  description?: string;
-  userCount?: number;
-  builtin?: boolean; // ✅ 与模板字段一致
-  scope?: string;
-};
-
 type Permission = {
   id: number;
   plugin?: string;
@@ -106,7 +97,6 @@ type CapabilitySourceGroup = {
 const roleStore = useRoleStore();
 const { roles: allRoles } = storeToRefs(roleStore);
 const roles = computed(() => allRoles.value.filter((role) => !isCoreManagedRootRole(role)));
-roleStore.ensureInitialized?.();
 
 const permissionStore = usePermissionStore();
 const { normalizedList, roleSelection, pluginCatalog } =
@@ -218,6 +208,10 @@ const PERMISSION_MANAGER_VIEW_STATE_KEY = "powerx.permission.manager.view.v1";
 const viewStateReady = ref(false);
 const restoredRoleId = ref<number | null>(null);
 const selectedRole = ref<Role | null>(null);
+watch(() => roleStore.contextKey, () => {
+  selectedRole.value = null;
+  void roleStore.fetchRoles();
+}, { immediate: true });
 watchEffect(() => {
   if (!viewStateReady.value) return;
   if (!selectedRole.value && roles.value.length > 0) {
@@ -1245,9 +1239,9 @@ const deleteRole = async (id: number) => {
 };
 
 const filteredRoles = computed<Role[]>(() => {
-  if (!searchQuery.value) return roles.value as any;
+  if (!searchQuery.value) return roles.value;
   const q = searchQuery.value.toLowerCase();
-  return (roles.value as any).filter(
+  return roles.value.filter(
     (r: Role) =>
       r.name.toLowerCase().includes(q) ||
       r.code.toLowerCase().includes(q) ||
@@ -2182,7 +2176,7 @@ const isFormModulePartiallySelected = (module: string) => {
 <template>
   <div>
     <!-- 权限管理头部 -->
-    <div class="flex justify-between items-center mb-6">
+    <div class="flex flex-wrap gap-3 justify-between items-center mb-6">
       <div>
         <h2 class="text-xl font-semibold text-gray-800">
           {{ $t("organization.permission.title") }}
@@ -2248,8 +2242,8 @@ const isFormModulePartiallySelected = (module: string) => {
                     : 'border-transparent',
                 ]"
               >
-                <div>
-                  <div class="flex items-center">
+                <div class="min-w-0 break-words">
+                  <div class="flex flex-wrap items-center">
                     <h4
                       :class="[
                         'font-medium',
@@ -2267,7 +2261,7 @@ const isFormModulePartiallySelected = (module: string) => {
                       size="sm"
                       class="ml-2"
                     >
-                      {{ $t("organization.permission.systemRole") }}
+                      {{ $t(role.scope === "system" ? "organization.permission.systemRole" : "organization.permission.builtinRole") }}
                     </UBadge>
                   </div>
                   <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">{{ role.code }}</p>
@@ -2279,8 +2273,7 @@ const isFormModulePartiallySelected = (module: string) => {
                       name="i-heroicons-users"
                       class="w-4 h-4 inline-block mr-1"
                     />
-                    {{ role.userCount ?? 0 }}
-                    {{ $t("organization.permission.userCount") }}
+                    {{ directMemberCountLabel(role, t) }}
                   </p>
                 </div>
                 <div class="flex space-x-1">
@@ -2304,7 +2297,12 @@ const isFormModulePartiallySelected = (module: string) => {
             </div>
 
             <!-- 空状态 -->
-            <div v-if="filteredRoles.length === 0" class="p-8 text-center">
+            <div v-if="roleStore.error && !roles.length" class="p-4" role="alert">
+              <p>{{ roleStore.error }}</p>
+              <UButton variant="outline" @click="roleStore.fetchRoles()">{{ $t("common.retry") }}</UButton>
+            </div>
+            <div v-else-if="roleStore.loading && !roles.length" class="p-4">{{ $t("common.loading") }}</div>
+            <div v-else-if="filteredRoles.length === 0" class="p-8 text-center">
               <UIcon
                 name="i-heroicons-user-group"
                 class="w-12 h-12 text-gray-400 mx-auto mb-4"

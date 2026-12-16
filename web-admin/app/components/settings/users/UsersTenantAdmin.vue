@@ -16,6 +16,7 @@ import SelectTree from "~/components/ui/SelectTree.vue";
 import { useDepartmentStore } from "~/stores/department";
 import { useUserStore } from "~/stores/user";
 import { useRoleService } from "~/composables/api/services/roleService";
+import { useRoleStore } from "~/stores/role";
 import {
   useUserService,
   type MemberWithProfile,
@@ -34,6 +35,7 @@ const departmentStore = useDepartmentStore();
 const rootUserService = useUserService();
 const tenantUserService = useTenantUserService();
 const roleService = useRoleService();
+const roleStore = useRoleStore();
 const userStore = useUserStore();
 const { user: currentUser, isRoot, isCurrentTenantAdmin } = storeToRefs(userStore);
 const userService = computed(() => isRoot.value
@@ -490,6 +492,7 @@ async function saveUser() {
       };
       await userService.value.createUser(createPayload);
     }
+    roleStore.resetState();
     showForm.value = false;
     await loadUsers(); // 重新加载数据
     toast.add({
@@ -578,6 +581,7 @@ async function deleteUser(userUuid: string) {
   if (!confirm(t("organization.user.confirmDelete"))) return;
   try {
     await userService.value.deleteUser(userUuid);
+    roleStore.resetState();
     await loadUsers(); // 重新加载数据
     toast.add({
       title: String(t("organization.user.toast.deleted")),

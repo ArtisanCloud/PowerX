@@ -106,7 +106,7 @@ onMounted(async () => {
                 :key="tab.id"
                 @click="activeTab = tab.id"
                 :class="[
-                  'px-6 py-4 text-sm font-medium flex items-center',
+                  'px-2 sm:px-6 py-4 text-sm font-medium flex items-center whitespace-nowrap',
                   activeTab === tab.id
                     ? 'border-b-2 border-primary-500 text-primary-600'
                     : 'text-gray-500 hover:text-gray-700 hover:border-b-2 hover:border-gray-300',
@@ -119,7 +119,7 @@ onMounted(async () => {
           </div>
 
           <!-- Root 用户选项卡内容 -->
-          <div class="p-6">
+          <div class="p-2 sm:p-6">
             <!-- 权限管理选项卡 -->
             <div v-if="activeTab === 'permissions'">
               <PermissionRoot />
