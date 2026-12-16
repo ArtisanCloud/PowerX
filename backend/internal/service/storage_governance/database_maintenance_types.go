@@ -85,6 +85,7 @@ type MaintenanceDailyWindow struct {
 }
 
 type DatabaseMaintenanceRun struct {
+	RoundMinutes              *int                      `json:"round_minutes,omitempty"`
 	OtherDailyWindow          *MaintenanceDailyWindow   `json:"other_daily_window,omitempty"`
 	DeferTable                string                    `json:"defer_table,omitempty"`
 	DailyStartUTCMinute       *int                      `json:"daily_start_utc_minute,omitempty"`
@@ -130,6 +131,7 @@ type DatabaseMaintenanceStatus struct {
 	Runs          []DatabaseMaintenanceRun  `json:"runs"`
 }
 type DatabaseMaintenancePreview struct {
+	RoundMinutes        *int                    `json:"round_minutes,omitempty"`
 	OtherDailyWindow    *MaintenanceDailyWindow `json:"other_daily_window,omitempty"`
 	DailyStartUTCMinute *int                    `json:"daily_start_utc_minute,omitempty"`
 	WindowMinutes       int                     `json:"window_minutes,omitempty"`

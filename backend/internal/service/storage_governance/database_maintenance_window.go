@@ -51,7 +51,15 @@ func (v DatabaseMaintenanceRun) windowStart() time.Time {
 	return v.At
 }
 
+// Omission preserves the default pace of existing plans. A round must fit either window.
+func validRoundMinutes(minutes *int, window int, other *MaintenanceDailyWindow) bool {
+	return minutes == nil || *minutes >= 5 && *minutes <= window && (other == nil || *minutes <= other.WindowMinutes)
+}
+
 func (v DatabaseMaintenanceRun) validSchedule() bool {
+	if !validRoundMinutes(v.RoundMinutes, v.WindowMinutes, v.OtherDailyWindow) {
+		return false
+	}
 	if !validDailyMinute(v.DailyStartUTCMinute, v.TargetDatabaseBytes) || !validOtherWindow(v.DailyStartUTCMinute, v.WindowMinutes, v.OtherDailyWindow) {
 		return false
 	}
@@ -92,7 +100,7 @@ func (v DatabaseMaintenanceRun) nextDailyWindow(now time.Time) DatabaseMaintenan
 	next := DatabaseMaintenanceRun{ID: uuid.NewString(), Version: 1, PlanID: v.PlanID,
 		ScopeID: v.ScopeID, Actor: v.Actor, PreviewID: v.PreviewID, Mode: v.Mode, Tables: v.Tables,
 		At: now, UpdatedAt: now, Before: *v.After, PeakBytes: v.PeakBytes,
-		WindowMinutes: v.WindowMinutes, TargetDatabaseBytes: v.TargetDatabaseBytes,
+		RoundMinutes: v.RoundMinutes, WindowMinutes: v.WindowMinutes, TargetDatabaseBytes: v.TargetDatabaseBytes,
 		DailyStartUTCMinute: v.DailyStartUTCMinute, OtherDailyWindow: v.OtherDailyWindow, RecoveryWAL: v.WALStop, Steps: []DatabaseMaintenanceStep{},
 	}
 	if len(v.Tables) == 2 && len(v.Steps) == 1 {

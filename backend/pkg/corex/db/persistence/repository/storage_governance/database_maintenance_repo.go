@@ -68,6 +68,7 @@ type MaintenanceIncrementalProgress struct {
 
 // MaintenanceIncrementalPlan binds a continuous run to the approved window and optional database size target.
 type MaintenanceIncrementalPlan struct {
+	RoundDuration       time.Duration // Scheduling cadence only. Until bounds the work itself.
 	Until               time.Time
 	TargetDatabaseBytes int64
 	Resume              *MaintenanceIncrementalResume

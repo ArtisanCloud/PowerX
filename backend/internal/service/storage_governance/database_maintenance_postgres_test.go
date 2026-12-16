@@ -316,6 +316,12 @@ FROM generate_series(1,160000) n`).Error)
 		t.Skip("incremental compaction requires PostgreSQL 16")
 	}
 	require.NoError(t, db.Exec("CREATE EXTENSION IF NOT EXISTS pg_freespacemap").Error)
+	// The target uses total database size. Reclaim the unrelated fixture's
+	// deleted tail before measuring, so autovacuum cannot meet it mid-run.
+	audit := pgx.Identifier{coremodel.PowerXSchema, "capability_registry_invocation_traces"}.Sanitize()
+	require.NoError(t, db.Exec("VACUUM (TRUNCATE TRUE) "+audit).Error)
+	var auditBytes int64
+	require.NoError(t, db.Raw("SELECT pg_relation_size(to_regclass(?))", audit).Scan(&auditBytes).Error)
 	auditBefore := maintenanceDataDigest(t, db, "capability_registry_invocation_traces")
 	businessBefore := maintenanceDataDigest(t, db, "orders")
 	digest := func() string {
@@ -487,6 +493,9 @@ WHERE a.application_name=? AND v.phase IN ('vacuuming indexes','scanning heap')`
 	require.Positive(t, afterBytes)
 	require.Less(t, afterBytes, beforeBytes)
 	require.NotNil(t, final.Steps[0].Incremental)
+	var auditAfter int64
+	require.NoError(t, db.Raw("SELECT pg_relation_size(to_regclass(?))", audit).Scan(&auditAfter).Error)
+	require.Equal(t, auditBytes, auditAfter)
 	require.Equal(t, 5, final.Steps[0].Incremental.SlicesCompleted)
 	require.Equal(t, beforeBytes-afterBytes, final.Steps[0].Incremental.HeapReclaimedBytes)
 	batches := final.Steps[0].IncrementalBatches

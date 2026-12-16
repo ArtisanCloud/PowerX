@@ -91,12 +91,24 @@ it('allows non-overlapping daily windows with a combined maximum of eight hours'
   const plan = { ...maintenanceRun(), mode: 'incremental', target_database_bytes: 25 * 2 ** 30,
     daily_start_utc_minute: 1080, window_minutes: 240, other_daily_window: { start_utc_minute: 420, window_minutes: 120 } };
   expect(decodeDatabaseMaintenanceRun(plan).other_daily_window).toEqual(plan.other_daily_window);
+  expect(decodeDatabaseMaintenanceRun({ ...plan, round_minutes: 20 }).round_minutes).toBe(20);
+  for (const round_minutes of [null, 0, 4, 5.1, '10', 121, 241]) {
+    expect(() => decodeDatabaseMaintenanceRun({ ...plan, round_minutes })).toThrow();
+  }
+  expect(() => decodeDatabaseMaintenanceRun({ ...maintenanceRun(), round_minutes: 12 })).toThrow();
   for (const other_daily_window of [null, {}, { start_utc_minute: 420, window_minutes: 241 },
     { start_utc_minute: 1440, window_minutes: 120 }, { start_utc_minute: 1150, window_minutes: 120 },
     { start_utc_minute: 1079, window_minutes: 120 }]) {
     expect(() => decodeDatabaseMaintenanceRun({ ...plan, other_daily_window })).toThrow();
   }
   expect(() => decodeDatabaseMaintenanceRun({ ...plan, daily_start_utc_minute: undefined })).toThrow();
+});
+
+it('refuses a preview that silently dropped the requested round duration', async () => {
+  const plan = { window_minutes: 60 };
+  api.post.mockResolvedValue({ ...maintenanceRun(), mode: 'incremental', ...plan });
+  await expect(useStorageDatabaseMaintenanceService().preview('incremental', ['capability-event-publications'], undefined,
+    { ...plan, round_minutes: 20 })).rejects.toThrow('DATABASE_MAINTENANCE_RESPONSE_INVALID');
 });
 
 it('refuses a preview that silently dropped the requested second window', async () => {

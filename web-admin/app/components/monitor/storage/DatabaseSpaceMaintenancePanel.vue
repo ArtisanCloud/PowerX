@@ -31,9 +31,13 @@
         <UFormField :label="t('storageGov.dbMaintenance.targetSize')" :error="invalidTarget ? t('storageGov.dbMaintenance.invalidTargetSize') : undefined">
           <UInput v-model="targetGiB" type="number" min="1" :max="2 ** 20" step="1" :disabled="planDisabled" class="w-full" data-testid="maintenance-target" />
         </UFormField>
+        <UFormField :label="t('storageGov.dbMaintenance.roundDuration')">
+          <USelect v-model="roundMinutes" :items="roundOptions" :disabled="planDisabled" class="w-full" data-testid="maintenance-round" />
+        </UFormField>
         <UFormField v-if="targetGiB !== ''" :label="t('storageGov.dbMaintenance.dailyWindow', { zone: localOffsetLabel })">
           <input v-model="dailyStart" type="time" :disabled="planDisabled" data-testid="maintenance-daily-start" class="rounded-md border border-default bg-default px-3 py-2" />
         </UFormField>
+        <p class="text-sm text-muted sm:col-span-2">{{ t('storageGov.dbMaintenance.roundHint') }}</p>
       </div>
       <div v-if="incremental && targetGiB !== '' && dailyStart" class="mt-4 max-w-2xl space-y-3">
         <UCheckbox v-model="useSecond" :disabled="planDisabled" :label="t('storageGov.dbMaintenance.secondWindow.enable')" data-testid="maintenance-second-enable" />
@@ -62,6 +66,7 @@
         <dl class="grid grid-cols-2 gap-3 text-sm"><dt>{{ t('storageGov.dbMaintenance.workSpace') }}</dt><dd class="tabular-nums">{{ bytes(preview.peak_bytes) }}</dd><dt>{{ t('storageGov.dbMaintenance.expires') }}</dt><dd>{{ new Date(preview.expires_at!).toLocaleTimeString() }}</dd></dl>
         <dl v-if="preview.window_minutes" class="grid grid-cols-2 gap-3 text-sm">
           <dt>{{ t('storageGov.dbMaintenance.maintenanceWindow') }}</dt><dd>{{ t('storageGov.dbMaintenance.durationMinutes', { count: preview.window_minutes }) }}</dd>
+          <dt>{{ t('storageGov.dbMaintenance.roundDuration') }}</dt><dd data-testid="maintenance-round-preview">{{ t('storageGov.dbMaintenance.durationMinutes', { count: preview.round_minutes ?? 12 }) }}</dd>
           <template v-if="preview.target_database_bytes"><dt>{{ t('storageGov.dbMaintenance.targetSize') }}</dt><dd>{{ bytes(preview.target_database_bytes) }}</dd></template>
           <template v-if="preview.daily_start_utc_minute !== undefined"><dt>{{ t('storageGov.dbMaintenance.dailySchedule') }}</dt><dd>{{ dailyTime(preview.daily_start_utc_minute) }}</dd></template>
           <template v-if="preview.other_daily_window">
@@ -69,7 +74,7 @@
             <dd data-testid="maintenance-second-preview">{{ dailyTime(preview.other_daily_window.start_utc_minute) }} · {{ t('storageGov.dbMaintenance.durationMinutes', { count: preview.other_daily_window.window_minutes }) }}</dd>
           </template>
         </dl>
-        <UAlert v-if="preview.mode !== 'reuse'" color="warning" :title="t('storageGov.dbMaintenance.' + (preview.mode === 'incremental' ? 'incrementalLockTitle' : 'lockTitle'))" :description="t('storageGov.dbMaintenance.' + (preview.daily_start_utc_minute !== undefined ? 'dailyLockHint' : preview.mode === 'incremental' ? 'incrementalLockHint' : 'lockHint'))" />
+        <UAlert v-if="preview.mode !== 'reuse'" color="warning" variant="soft" :ui="{ title: 'text-highlighted', description: 'text-default' }" :title="t('storageGov.dbMaintenance.' + (preview.mode === 'incremental' ? 'incrementalLockTitle' : 'lockTitle'))" :description="t('storageGov.dbMaintenance.' + (preview.daily_start_utc_minute !== undefined ? 'dailyLockHint' : preview.mode === 'incremental' ? 'incrementalLockHint' : 'lockHint'))" />
         <UCheckbox v-model="confirmed" :disabled="busy || !!pending" :label="t('storageGov.dbMaintenance.confirm')" data-testid="maintenance-confirm" />
         <UCheckbox v-if="preview.mode !== 'reuse'" v-model="exclusiveConfirmed" :disabled="busy || !!pending" :label="t('storageGov.dbMaintenance.confirmLock')" data-testid="maintenance-confirm-lock" />
         <p v-if="expired" role="alert" class="text-warning">{{ t('storageGov.dbMaintenance.expired') }}</p><p v-if="error" role="alert" class="text-error">{{ error }}</p>
@@ -132,6 +137,12 @@ function utcMinute(value: string) {
 }
 const secondWindow = computed(() => incremental.value && targetGiB.value !== '' && dailyStart.value && useSecond.value
   ? { start_utc_minute: utcMinute(secondStart.value), window_minutes: secondMinutes.value } : undefined);
+const roundMinutes = ref(12);
+const roundLimit = computed(() => Math.min(windowMinutes.value, secondWindow.value?.window_minutes ?? windowMinutes.value));
+const roundOptions = computed(() => [5, 10, 12, 15, 20, 30, 45, 60, 120, 240, 480]
+  .filter(value => value <= roundLimit.value)
+  .map(value => ({ value, label: t('storageGov.dbMaintenance.durationMinutes', { count: value }) })));
+watch(roundLimit, limit => { if (roundMinutes.value > limit) roundMinutes.value = limit; });
 const invalidPair = computed(() => !!secondWindow.value && !validWindowPair(utcMinute(dailyStart.value), windowMinutes.value, secondWindow.value));
 const invalidTarget = computed(() => targetGiB.value !== '' &&
   (!Number.isInteger(Number(targetGiB.value)) || Number(targetGiB.value) < 1 || Number(targetGiB.value) > 2 ** 20));
@@ -206,7 +217,7 @@ async function check() {
     const plan = incremental.value ? {
       ...(targetGiB.value !== '' && dailyStart.value ? { daily_start_utc_minute: utcMinute(dailyStart.value) } : {}),
       ...(secondWindow.value ? { other_daily_window: secondWindow.value } : {}),
-      window_minutes: windowMinutes.value,
+      window_minutes: windowMinutes.value, round_minutes: roundMinutes.value,
       ...(targetGiB.value === '' ? {} : { target_database_bytes: Number(targetGiB.value) * 2 ** 30 }),
     } : undefined;
     const value = await api.preview(mode.value, [...selectedForMode.value], signal, plan);

@@ -1482,6 +1482,8 @@
       "lockTitle": "Compaction blocks reads and writes on selected tables",
       "lockHint": "Each table has a 15-minute limit and a 2-second lock wait. Use a maintenance window. Cancellation stops unfinished steps; completed maintenance remains.",
       "incrementalLockTitle": "領域返却時に選択したテーブルの短時間ロックを試みます",
+      "roundDuration": "1 ラウンドの予定時間",
+      "roundHint": "予定時間を過ぎても実行中のバッチは完了まで続きます。目標未達で時間枠に余裕があれば、次のラウンドを自動で開始します。",
       "maintenanceWindow": "メンテナンス時間枠",
       "durationMinutes": "{count} 分",
       "targetSize": "目標データベース容量（GiB、任意）",
@@ -1494,7 +1496,7 @@
       "dailyLockHint": "データベースが目標に達するまで、毎日指定した時間帯に対象テーブルを整理します。時間外は作業領域を解放します。以降の実行はキャンセルできます。",
       "targetProgress": "直近の実測 {current}、目標 {target}",
       "nextWindow": "次回の自動開始 {time}",
-      "incrementalLockHint": "一度確認すると選択した時間枠内で自動継続します。各ラウンドは最長 12 分、各バッチは末尾 16,384 ページまでです。一時的な空き容量不足や WAL 負荷の解消を待ち、目標到達または時間枠終了で停止します。",
+      "incrementalLockHint": "各バッチは末尾 16,384 ページまでです。空き容量不足や WAL 負荷の解消を待ち、目標到達または時間枠終了で停止します。",
       "incrementalProgress": "{count} バッチ完了。確認済みのヒープ削減量は {space} バイトです。",
       "batchDetails": {
         "deferred": "保護により一時停止",

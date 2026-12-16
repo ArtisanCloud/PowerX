@@ -38,6 +38,7 @@ async function fixture(browser: Browser, baseURL: string, width: number) {
       const run = { ...maintenanceRun('queued', input.request_id), mode: preview.mode, preview_id: input.preview_id, tables: preview.tables };
       if (preview.window_minutes) {
         run.window_minutes = preview.window_minutes;
+        run.round_minutes = preview.round_minutes;
         run.window_ends_at = new Date(Date.parse(run.at) + preview.window_minutes * 60_000).toISOString();
         run.target_database_bytes = preview.target_database_bytes;
         run.other_daily_window = preview.other_daily_window;
@@ -134,7 +135,7 @@ for (const width of [1440, 390, 320]) test(`native maintenance confirmation, pus
     }
     await expect(page.getByTestId('maintenance-mode')).toContainText(label);
     await page.getByTestId('maintenance-preview').click();
-    const plan = incremental ? { window_minutes: 240, target_database_bytes: 30 * 2 ** 30, daily_start_utc_minute: 18 * 60 } : {};
+    const plan = incremental ? { window_minutes: 240, round_minutes: 12, target_database_bytes: 30 * 2 ** 30, daily_start_utc_minute: 18 * 60 } : {};
     await expect.poll(() => f.calls.previews).toEqual([{ mode, tables: [table], ...plan }]);
     if (incremental) await expect(page.getByTestId('maintenance-preview-detail')).toContainText('30 GiB');
     await expect(page.getByTestId('maintenance-start')).toBeDisabled();
@@ -264,6 +265,10 @@ for (const width of [1440, 390]) test(`daily rotation requires explicit selectio
     await page.getByTestId('maintenance-target').fill('30');
     await expect(rotate).not.toBeChecked();
     await rotate.check();
+    const pace = page.getByTestId('maintenance-round');
+    await expect(pace).toContainText('12 分钟');
+    await pace.click();
+    await page.getByRole('option', { name: '20 分钟', exact: true }).click();
     await page.getByTestId('maintenance-window').click();
     await page.getByRole('option', { name: '240 分钟', exact: true }).click();
     await expect(page.getByTestId('maintenance-second-start')).toHaveCount(0);
@@ -278,11 +283,14 @@ for (const width of [1440, 390]) test(`daily rotation requires explicit selectio
     await f.choose('数据库空间维护', 'databaseMaintenance');
     await expect(rotate).toBeChecked();
     await expect(second).toHaveValue('15:00');
+    await expect(pace).toContainText('20 分钟');
     await expect(page.getByTestId('maintenance-second-duration')).toContainText('120 分钟');
     await page.getByTestId('maintenance-preview').click();
     await expect(page.getByTestId('maintenance-preview-detail')).toContainText('能力调用审计');
     await expect(page.getByTestId('maintenance-preview-detail')).toContainText('调用结果通知');
     await expect(page.getByTestId('maintenance-second-preview')).toContainText('15:00 UTC+08:00 · 120 分钟');
+    await expect(page.getByTestId('maintenance-round-preview')).toContainText('20 分钟');
+    expect(f.calls.previews[0].round_minutes).toBe(20);
     expect(f.calls.previews[0].other_daily_window).toEqual({ start_utc_minute: 420, window_minutes: 120 });
     await page.screenshot({ animations: 'disabled', path: info.outputPath(`schedule-${width}.png`) });
     expect(f.calls.previews[0].tables).toEqual(['capability-event-publications', 'capability-invocation-traces']);
@@ -290,6 +298,7 @@ for (const width of [1440, 390]) test(`daily rotation requires explicit selectio
     await page.getByTestId('maintenance-confirm-lock').click();
     await page.getByTestId('maintenance-start').click();
     await expect(page.getByTestId('maintenance-rotation-plan')).toBeVisible();
+    await expect(page.getByTestId('maintenance-round-plan')).toContainText('20 分钟');
     await expect(page.getByTestId('maintenance-both-windows')).toContainText('02:00–06:00 / 15:00–17:00');
     await expect(page.getByTestId('database-maintenance-run')).toContainText('下次自动开始于');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);

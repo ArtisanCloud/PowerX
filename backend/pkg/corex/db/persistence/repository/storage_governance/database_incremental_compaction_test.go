@@ -79,6 +79,7 @@ func TestIncrementalResumesWithSmallerBatchAfterWALProtection(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
 	defer cancel()
 	resume := &MaintenanceIncrementalResume{pages: 4096}
+	plan := MaintenanceIncrementalPlan{Until: time.Now().Add(time.Hour), Resume: resume}
 	stop := &IncrementalWALStop{Phase: "relocation", Metric: "wal_file_bytes"}
 	var attempted []int64
 	var reclaimed bool
@@ -100,14 +101,14 @@ func TestIncrementalResumesWithSmallerBatchAfterWALProtection(t *testing.T) {
 	}
 
 	for _, pages := range []int64{4096, 2048} {
-		err := runIncrementalRounds(ctx, 64, true, targetReached, runSlice, report, resume)
+		err := runIncrementalRounds(ctx, 64, plan, targetReached, runSlice, report)
 		require.ErrorIs(t, err, stop)
 		var stopped *IncrementalBatchStop
 		require.ErrorAs(t, err, &stopped)
 		require.Equal(t, pages, stopped.Batch.TailPages)
 		require.Empty(t, reports)
 	}
-	require.NoError(t, runIncrementalRounds(ctx, 64, true, targetReached, runSlice, report, resume))
+	require.NoError(t, runIncrementalRounds(ctx, 64, plan, targetReached, runSlice, report))
 	require.Equal(t, []int64{4096, 2048, 1024}, attempted)
 	require.Len(t, reports, 2)
 	require.EqualValues(t, 1024, reports[0].Batch.TailPages)
@@ -214,6 +215,105 @@ func TestIncrementalTailExcludesProtectedPage(t *testing.T) {
 	require.Zero(t, start)
 }
 
+func TestIncrementalHealthyVacuumSurvivesRoundBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		pace time.Duration
+		want []int
+	}{
+		{"default", 0, []int{1, 1, 2}},
+		{"five minutes", 5 * time.Minute, []int{1, 2, 3}},
+		{"twenty minutes", 20 * time.Minute, []int{1, 1, 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 4*time.Hour)
+				defer cancel()
+				end, _ := ctx.Deadline()
+				progress := &MaintenanceIncrementalResume{pages: 4096}
+				plan := MaintenanceIncrementalPlan{Until: end, RoundDuration: tc.pace, Resume: progress}
+				// Reproduce the three growing slices, including the final VACUUM.
+				durations := []int{166874, 238965, 314100}
+				var rounds []int
+				err := runIncrementalRounds(ctx, 64, plan,
+					func(context.Context) (bool, error) { return len(rounds) == len(durations), nil },
+					func(work context.Context, batch *MaintenanceIncrementalBatch) error {
+						batch.TailPages = progress.pages
+						time.Sleep(time.Duration(durations[len(rounds)]) * time.Millisecond)
+						return work.Err()
+					}, func(r MaintenanceIncrementalReport) error {
+						if r.Batch == nil {
+							require.Equal(t, "target_reached", r.StopReason)
+						} else {
+							rounds = append(rounds, r.Batch.Round)
+							progress.pages *= 2
+						}
+						return nil
+					})
+				require.NoError(t, err)
+				require.Equal(t, tc.want, rounds)
+			})
+		})
+	}
+}
+
+func TestIncrementalKeepsProvenSizeNearWindowEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
+		defer cancel()
+		end, _ := ctx.Deadline()
+		progress := &MaintenanceIncrementalResume{pages: 4096}
+		plan := MaintenanceIncrementalPlan{Until: end, RoundDuration: 5 * time.Minute, Resume: progress}
+		var rounds []int
+		var reason string
+		err := runIncrementalRounds(ctx, 64, plan,
+			func(context.Context) (bool, error) { return false, nil },
+			func(work context.Context, batch *MaintenanceIncrementalBatch) error {
+				require.EqualValues(t, 4096, progress.pages)
+				batch.TailPages = progress.pages
+				time.Sleep(5*time.Minute + 10*time.Second)
+				return work.Err()
+			}, func(r MaintenanceIncrementalReport) error {
+				if r.Batch == nil {
+					reason = r.StopReason
+				} else {
+					rounds = append(rounds, r.Batch.Round)
+					progress.pages *= 2
+				}
+				return nil
+			})
+		require.NoError(t, err)
+		require.Equal(t, []int{1, 2}, rounds)
+		require.Equal(t, "time_budget", reason)
+	})
+}
+
+func TestIncrementalPacingRespectsHardStop(t *testing.T) {
+	for _, manual := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
+			defer cancel()
+			want := context.DeadlineExceeded
+			if manual {
+				time.AfterFunc(7*time.Minute, cancel)
+				want = context.Canceled
+			}
+			end, _ := ctx.Deadline()
+			err := runIncrementalRounds(ctx, 64, MaintenanceIncrementalPlan{Until: end, RoundDuration: 5 * time.Minute},
+				func(context.Context) (bool, error) { return false, nil },
+				func(work context.Context, batch *MaintenanceIncrementalBatch) error {
+					<-work.Done()
+					return work.Err()
+				}, func(MaintenanceIncrementalReport) error {
+					t.Fatal("cancelled work cannot be counted as complete")
+					return nil
+				})
+			require.ErrorIs(t, err, want)
+			require.ErrorIs(t, ctx.Err(), want)
+		})
+	}
+}
+
 func TestIncrementalContinuesAfterRoundTimeBudget(t *testing.T) {
 	for _, tt := range []struct {
 		name       string
@@ -253,7 +353,11 @@ func TestIncrementalContinuesAfterRoundTimeBudget(t *testing.T) {
 					}
 					return nil
 				}
-				require.NoError(t, runIncrementalRounds(ctx, 64, tt.continuous, targetReached, runSlice, report))
+				var plan MaintenanceIncrementalPlan
+				if tt.continuous {
+					plan.Until, _ = ctx.Deadline()
+				}
+				require.NoError(t, runIncrementalRounds(ctx, 64, plan, targetReached, runSlice, report))
 				require.Equal(t, tt.wantRounds, rounds)
 				require.Equal(t, tt.wantStop, reason)
 				if len(deadlines) == 3 {
@@ -270,7 +374,7 @@ func TestIncrementalDoesNotContinueAfterBatchProtection(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
 	defer cancel()
 	attempts := 0
-	err := runIncrementalRounds(ctx, 1, true, func(context.Context) (bool, error) { return false, nil },
+	err := runIncrementalRounds(ctx, 1, MaintenanceIncrementalPlan{Until: time.Now().Add(time.Hour)}, func(context.Context) (bool, error) { return false, nil },
 		func(_ context.Context, batch *MaintenanceIncrementalBatch) error {
 			attempts++
 			batch.StopPhase = "vacuum"
