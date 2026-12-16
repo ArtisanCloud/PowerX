@@ -63,10 +63,12 @@ for (const narrow of [false, true]) {
         .getByRole("row")
         .filter({ has: page.getByText("System Root", { exact: true }) });
       await expect(root).toContainText("由 Core 维护");
+      await expect(root).toContainText("不适用");
       await expect(root.getByRole("button")).toHaveCount(0);
       const admin = page
         .getByRole("row")
         .filter({ has: page.getByText("Tenant Admin", { exact: true }) });
+      await expect(admin).toContainText("2 名直接成员");
       await expect(
         admin.getByRole("button", { name: "编辑", exact: true }),
       ).toBeVisible();
@@ -83,6 +85,11 @@ for (const narrow of [false, true]) {
         .first()
         .click();
       await page.getByRole("button", { name: /角色配置/ }).click();
+      await expect(page.locator('[data-role-id="2"]')).toContainText("2 名直接成员");
+      await expect(page.locator('[data-role-id="3"]')).toContainText("0 名直接成员");
+      const counts = page.locator('[data-role-id="2"]').getByText("2 名直接成员");
+      await counts.scrollIntoViewIfNeeded();
+      await expect(counts).toBeInViewport();
       await expect(
         page.getByRole("heading", {
           name: "Tenant Admin",
@@ -107,6 +114,21 @@ for (const narrow of [false, true]) {
         ),
         fullPage: true,
       });
+      // A different user-management operation may have changed bindings since the last visit.
+      await page.route(/\/admin\/iam\/roles(?:\?.*)?$/, async route => {
+        const response = await route.fetch();
+        const json = await response.json();
+        for (const role of json.data.items) {
+          if (role.id === 2) role.member_count = 1;
+          if (role.id === 3) delete role.member_count;
+        }
+        await route.fulfill({ response, json });
+      });
+      await page.getByRole("button", { name: /权限管理/ }).first().click();
+      await page.getByRole("button", { name: /角色配置/ }).click();
+      await expect(page.locator('[data-role-id="2"]')).toContainText("1 名直接成员");
+      await expect(page.locator('[data-role-id="3"]')).toContainText("—");
+      await expect(page.locator('[data-role-id="3"]')).not.toContainText("0 名直接成员");
       expect(errors).toEqual([]);
     } finally {
       await context.close();

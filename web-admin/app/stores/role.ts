@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
-import { ref, computed } from "vue";
+import { ref, computed, watch } from "vue";
+import { useUserStore } from "~/stores/user";
 
 import {
   useRoleService,
@@ -12,6 +13,14 @@ import {
 
 export const useRoleStore = defineStore("role", () => {
   const roleService = useRoleService();
+  const user = useUserStore();
+  const contextKey = computed(() =>
+    JSON.stringify([user.contextSessionStamp?.sessionId, user.currentTenantUuid])
+  );
+  let generation = 0;
+  let listRequest = 0;
+  let detailRequest = 0;
+  let lastQuery = "";
 
   // 状态
   const roles = ref<Role[]>([]);
@@ -48,28 +57,23 @@ export const useRoleStore = defineStore("role", () => {
 
   const isInitialized = computed(() => initialized.value);
 
-  const needsRefresh = computed(() => {
-    if (!initialized.value) return true;
-    // 可以添加基于时间的缓存策略，比如5分钟后需要刷新
-    // const fiveMinutes = 5 * 60 * 1000;
-    // return lastFetchTime.value && (Date.now() - lastFetchTime.value) > fiveMinutes;
-    return false;
-  });
+  const needsRefresh = computed(() => !initialized.value);
 
   // 操作方法
-  const fetchRoles = async (params?: RoleListParams, force = false) => {
-    // 如果已经初始化且不强制刷新，则跳过
-    if (initialized.value && !force && !needsRefresh.value) {
-      return;
-    }
-
+  const fetchRoles = async (params?: RoleListParams) => {
+    const request = ++listRequest;
+    const query = JSON.stringify(params ?? {});
+    if (query !== lastQuery) roles.value = [];
+    initialized.value = false;
     loading.value = true;
     error.value = null;
 
     try {
       const response = await roleService.getRoles(params);
+      if (request !== listRequest) return;
 
       if (response.code === 200 && response.data) {
+        lastQuery = query;
         roles.value = response.data.items;
         pagination.value = response.data.pagination;
         initialized.value = true;
@@ -78,19 +82,23 @@ export const useRoleStore = defineStore("role", () => {
         throw new Error(response.message || "获取角色列表失败");
       }
     } catch (err) {
+      if (request !== listRequest) return;
+      roles.value = [];
       error.value = err instanceof Error ? err.message : "获取角色列表失败";
       console.error("获取角色列表失败:", err);
     } finally {
-      loading.value = false;
+      if (request === listRequest) loading.value = false;
     }
   };
 
   const fetchRole = async (id: number) => {
+    const request = ++detailRequest;
     loading.value = true;
     error.value = null;
 
     try {
       const response = await roleService.getRole(id);
+      if (request !== detailRequest) return;
 
       if (response.code === 200 && response.data) {
         currentRole.value = response.data;
@@ -99,11 +107,12 @@ export const useRoleStore = defineStore("role", () => {
         throw new Error(response.message || "获取角色信息失败");
       }
     } catch (err) {
+      if (request !== detailRequest) return;
       error.value = err instanceof Error ? err.message : "获取角色信息失败";
       console.error("获取角色信息失败:", err);
       throw err;
     } finally {
-      loading.value = false;
+      if (request === detailRequest) loading.value = false;
     }
   };
 
@@ -111,6 +120,7 @@ export const useRoleStore = defineStore("role", () => {
   const createRole = async (
     data: RoleCreateParams
   ): Promise<CreateRoleWithPermsResponse> => {
+    const started = generation;
     loading.value = true;
     error.value = null;
 
@@ -119,17 +129,9 @@ export const useRoleStore = defineStore("role", () => {
 
       if (response.code === 200 && response.data) {
         // 新的响应格式：{ role: Role, perm?: SetIDsResult }
-        const roleData = response.data.role || response.data;
-        const permResult = response.data.perm;
-
-        // 添加到本地状态
-        roles.value.push(roleData);
-
-        // 返回完整的创建结果（包含角色和权限信息）
-        return {
-          role: roleData,
-          perm: permResult,
-        };
+        const result = "role" in response.data ? response.data : { role: response.data };
+        if (started === generation) roles.value.push(result.role);
+        return result;
       } else {
         throw new Error(response.message || "创建角色失败");
       }
@@ -210,18 +212,22 @@ export const useRoleStore = defineStore("role", () => {
 
   // 确保已初始化（如果没有则自动加载）
   const ensureInitialized = async (params?: RoleListParams) => {
-    if (!initialized.value) {
+    if (!initialized.value || lastQuery !== JSON.stringify(params ?? {})) {
       await fetchRoles(params);
     }
   };
 
   // 强制刷新数据
   const forceRefresh = async (params?: RoleListParams) => {
-    await fetchRoles(params, true);
+    await fetchRoles(params);
   };
 
   // 重置状态
   const resetState = () => {
+    generation++;
+    listRequest++;
+    detailRequest++;
+    lastQuery = "";
     roles.value = [];
     currentRole.value = null;
     loading.value = false;
@@ -236,6 +242,9 @@ export const useRoleStore = defineStore("role", () => {
     };
   };
 
+  // 切换租户或重新登录时立即清空，旧请求即使晚返回也不能覆盖新会话。
+  watch(contextKey, resetState, { flush: "sync" });
+
   // 清除错误
   const clearError = () => {
     error.value = null;
@@ -244,6 +253,7 @@ export const useRoleStore = defineStore("role", () => {
   return {
     // 状态
     roles,
+    contextKey,
     currentRole,
     loading,
     error,
