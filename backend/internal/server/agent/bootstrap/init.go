@@ -15,6 +15,7 @@ import (
 	intent2 "github.com/ArtisanCloud/PowerX/internal/server/agent/factory/intent"
 	"github.com/ArtisanCloud/PowerX/internal/server/agent/intent"
 	agentrepo "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/repository"
+	agentruntime "github.com/ArtisanCloud/PowerX/internal/server/agent/runtime"
 	"github.com/ArtisanCloud/PowerX/internal/server/agent/schemas"
 	agentsvc "github.com/ArtisanCloud/PowerX/internal/service/agent"
 	agentauthz "github.com/ArtisanCloud/PowerX/internal/service/agent_authz"
@@ -188,7 +189,7 @@ func InitAgentTools(ctx context.Context, appConfig *appcfg.Config, db *gorm.DB) 
 		})
 		gAgentManager.SetToolingInvoker(func(ctx context.Context, in agent.ToolingInvokeInput) (*agent.ToolingInvokeOutput, error) {
 			if err := authorizeToolingCapabilityInvoke(ctx, authzSvc, in); err != nil {
-				return nil, err
+				return nil, agent.DenyTask(err)
 			}
 			result, err := capInvoker.Invoke(ctx, capservice.InvocationInput{
 				CapabilityID:      in.CapabilityID,
@@ -304,9 +305,9 @@ func authorizeSkillCapabilityInvoke(ctx context.Context, svc *agentauthz.Service
 	res, err := svc.AuthorizeCapability(ctx, agentauthz.AuthorizeInput{
 		Env:            firstNonEmptyString(in.Env, asStringFromMap(enrichedCtx, "env")),
 		TenantUUID:     firstNonEmptyString(in.TenantUUID, asStringFromMap(enrichedCtx, "tenant_uuid")),
-		UserUUID:       firstNonEmptyString(in.UserUUID, asStringFromMap(enrichedCtx, "user_uuid")),
-		MemberID:       firstPositiveUint64(reqctx.GetMemberID(ctx), uint64FromMap(enrichedCtx, "member_id"), uint64FromMap(enrichedCtx, "current_member_id")),
-		IsRoot:         reqctx.IsRoot(ctx) || boolFromMap(enrichedCtx, "is_root"),
+		UserUUID:       reqctx.GetUserUUID(ctx),
+		MemberID:       reqctx.GetMemberID(ctx),
+		IsRoot:         reqctx.IsRoot(ctx),
 		AgentID:        in.AgentID,
 		CapabilityID:   capabilityID,
 		PermissionCode: firstNonEmptyString(asStringFromMap(enrichedCtx, "permission_code"), asStringFromMap(enrichedCtx, "scope")),
@@ -317,7 +318,22 @@ func authorizeSkillCapabilityInvoke(ctx context.Context, svc *agentauthz.Service
 	if !res.Allowed {
 		return fmt.Errorf("agent.capability_denied: reason=%s capability_id=%s permission_code=%s", res.DenyReason, strings.TrimSpace(capabilityID), res.PermissionCode)
 	}
-	return nil
+	// A delegated call needs the grant on both agents at execution time.
+	if task, ok := agent.ExecutingTask(ctx); ok && task.NodeKind == "agent_handoff" {
+		parentID := uint64FromMap(enrichedCtx, "parent_agent_id")
+		if parentID == 0 || parentID == in.AgentID {
+			return agent.ErrTaskScope
+		}
+		parent, err := svc.AuthorizeCapability(ctx, agentauthz.AuthorizeInput{
+			Env: in.Env, TenantUUID: in.TenantUUID, UserUUID: reqctx.GetUserUUID(ctx),
+			MemberID: reqctx.GetMemberID(ctx), IsRoot: reqctx.IsRoot(ctx), AgentID: parentID,
+			CapabilityID: capabilityID, PermissionCode: res.PermissionCode,
+		})
+		if err != nil || !parent.Allowed || parent.CapabilityUUID != res.CapabilityUUID {
+			return agent.ErrTaskScope
+		}
+	}
+	return agentruntime.CheckLiveCapability(ctx, res.CapabilityUUID, capabilityID, res.Policy, in.Payload)
 }
 
 func authorizeToolingCapabilityInvoke(ctx context.Context, svc *agentauthz.Service, in agent.ToolingInvokeInput) error {
@@ -327,10 +343,10 @@ func authorizeToolingCapabilityInvoke(ctx context.Context, svc *agentauthz.Servi
 	res, err := svc.AuthorizeCapability(ctx, agentauthz.AuthorizeInput{
 		Env:            firstNonEmptyString(in.Env, asStringFromMap(in.Context, "env")),
 		TenantUUID:     firstNonEmptyString(in.TenantUUID, asStringFromMap(in.Context, "tenant_uuid")),
-		UserUUID:       firstNonEmptyString(asStringFromMap(in.Context, "user_uuid"), reqctx.GetUserUUID(ctx)),
-		MemberID:       firstPositiveUint64(reqctx.GetMemberID(ctx), uint64FromMap(in.Context, "member_id"), uint64FromMap(in.Context, "current_member_id")),
-		IsRoot:         reqctx.IsRoot(ctx) || boolFromMap(in.Context, "is_root"),
-		AgentID:        firstPositiveUint64FromString(asStringFromMap(in.Context, "agent_id")),
+		UserUUID:       reqctx.GetUserUUID(ctx),
+		MemberID:       reqctx.GetMemberID(ctx),
+		IsRoot:         reqctx.IsRoot(ctx),
+		AgentID:        uint64FromMap(in.Context, "agent_id"),
 		CapabilityID:   in.CapabilityID,
 		PermissionCode: firstNonEmptyString(asStringFromMap(in.Context, "permission_code"), asStringFromMap(in.Context, "scope")),
 	})
@@ -340,7 +356,7 @@ func authorizeToolingCapabilityInvoke(ctx context.Context, svc *agentauthz.Servi
 	if !res.Allowed {
 		return fmt.Errorf("agent.capability_denied: reason=%s capability_id=%s permission_code=%s", res.DenyReason, strings.TrimSpace(in.CapabilityID), res.PermissionCode)
 	}
-	return nil
+	return agentruntime.CheckLiveCapability(ctx, res.CapabilityUUID, in.CapabilityID, res.Policy, in.Payload)
 }
 
 func resolveSkillPreferredProtocol(payload map[string]any, ctx map[string]any) string {
@@ -470,10 +486,10 @@ func newDefinitionManifestExecutor(
 			}
 			authzInput := agent.SkillInvokeInput{
 				TenantUUID: in.TenantUUID, Env: env, AgentID: agentID, SkillID: in.SkillID,
-				TraceID: in.TraceID, Context: in.Context,
+				TraceID: in.TraceID, Context: in.Context, Payload: in.Payload,
 			}
 			if err := authorizeSkillCapabilityInvoke(ctx, authz, authzInput, in.CapabilityID, in.Context); err != nil {
-				return nil, err
+				return nil, agent.DenyTask(err)
 			}
 			out, err := capabilities.Invoke(ctx, capservice.InvocationInput{
 				CapabilityID: in.CapabilityID, TenantUUID: in.TenantUUID, PreferredProtocol: "core_internal",

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ArtisanCloud/PowerX/internal/server/agent"
 	"github.com/google/uuid"
 )
 
@@ -107,7 +108,7 @@ func ContextWithResourceSnapshot(ctx context.Context, snapshot *ResourceSnapshot
 	if ctx == nil || snapshot == nil {
 		return ctx
 	}
-	return context.WithValue(ctx, resourceSnapshotContextKey{}, snapshot)
+	return agent.WithTaskGuard(context.WithValue(ctx, resourceSnapshotContextKey{}, snapshot), guardSnapshotTask)
 }
 
 func ResourceSnapshotFromContext(ctx context.Context) (*ResourceSnapshot, bool) {

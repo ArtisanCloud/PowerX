@@ -916,15 +916,6 @@ func (e *Engine) runResolvedPlan(ctx context.Context, plan *flowschema.Execution
 					return err
 				}
 			}
-			if normalizeNodeKind(task.NodeKind) == "tooling" && snapshot != nil {
-				capabilityUUID, err := taskCapabilityUUID(task)
-				if err != nil {
-					return err
-				}
-				if err := requireTaskApproval(ctx, snapshot, capabilityUUID); err != nil {
-					return err
-				}
-			}
 			taskTraceNodes.Store(task.TaskID, taskTraceNode{
 				nodeID: tr.startNode(ctx, normalizeNodeKind(task.NodeKind), normalizeNodeRef(task), map[string]any{
 					"task_id": task.TaskID,

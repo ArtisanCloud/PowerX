@@ -53,9 +53,7 @@ func TestSchedulerCompletionVerifierReadsBackTenantJob(t *testing.T) {
 
 func TestRunApprovedResumeExecutesSchedulerAndPersistsVerifiedCompletion(t *testing.T) {
 	agentconfig.SetGlobalAIConfig(&agentconfig.AIConfig{Defaults: agentconfig.AIDefaults{LLM: agentconfig.LLMDefaults{RequestTimeout: 5 * time.Minute}}, Runtime: agentconfig.AIRuntime{MaxPlanRevisions: 2, MaxObservations: 4, MaxSteps: 16, MaxCapabilityCalls: 8, MaxConcurrentTasks: 4}})
-	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, db.Exec("ATTACH DATABASE ':memory:' AS public").Error)
+	db := approvalTestDB(t)
 	require.NoError(t, db.Exec(`CREATE TABLE public.scheduler_jobs (id integer primary key, uuid text, created_at datetime, updated_at datetime, deleted_at datetime, tenant_uuid text, owner_type text, owner_id text, name text, schedule_type text, schedule_expr text, timezone text, topic text, payload_json json, status text, next_run_at datetime, last_run_at datetime, misfire_policy text, overlap_policy text, retry_policy_json json, idempotency_key text, actor_type text, actor_user_id integer, actor_user_uuid text, actor_member_id integer, actor_member_uuid text, created_by text, updated_by text, last_error text, trace_id text, revision integer NOT NULL DEFAULT 1)`).Error)
 	require.NoError(t, db.Exec(`CREATE TABLE public.agent_verification_evidences (id integer primary key, uuid text, created_at datetime, updated_at datetime, deleted_at datetime, env text, tenant_uuid text, run_uuid text, snapshot_uuid text, task_refs json, verdict_class text, reason_code text, user_action text, required_input_fields json, required_permission_codes json, artifact_ref text)`).Error)
 
@@ -83,8 +81,13 @@ func TestRunApprovedResumeExecutesSchedulerAndPersistsVerifiedCompletion(t *test
 	ctx = context.WithValue(ctx, "runtime_approved_resume", true)
 	ctx = context.WithValue(ctx, "session_id", uuid.NewString())
 	ctx = context.WithValue(ctx, "message_id", uuid.NewString())
-	ctx, err = ContextWithCapabilityApprovals(ctx, []CapabilityApproval{{ApprovalUUID: uuid.New(), CapabilityUUID: capabilityUUID, EvidenceRef: "approval:test"}})
-	require.NoError(t, err)
+	ctx = reqctx.WithUserUUID(ctx, uuid.NewString())
+	ctx = context.WithValue(ctx, "env", "test")
+	ctx = context.WithValue(ctx, "session_uuid", ctx.Value("session_id"))
+	ctx = context.WithValue(ctx, "message_uuid", ctx.Value("message_id"))
+	ctx = context.WithValue(ctx, "runtime_snapshot_uuid", snapshot.SnapshotUUID.String())
+	approvals := NewCapabilityApprovalService(db)
+	ctx = ContextWithCapabilityApprovalService(ctx, approvals)
 
 	mgr := agent.NewAgentManager()
 	mgr.SetToolingInvoker(func(callCtx context.Context, in agent.ToolingInvokeInput) (*agent.ToolingInvokeOutput, error) {
@@ -110,6 +113,15 @@ func TestRunApprovedResumeExecutesSchedulerAndPersistsVerifiedCompletion(t *test
 		Params: map[string]any{"capability_uuid": capabilityUUID.String(), "capability_id": runtimescheduler.CapabilityID, "payload": map[string]any{}},
 	}}}
 	sink := &captureSink{}
+	var needed *ApprovalRequiredError
+	require.ErrorAs(t, guardSnapshotTask(ctx, plan.Tasks[0], agentschema.ExecutionMeta{TenantUUID: tenantUUID}), &needed)
+	scope, err := approvalScopeFromRuntime(ctx, snapshot)
+	require.NoError(t, err)
+	require.NoError(t, approvals.Approve(ctx, scope, needed.ApprovalUUID, uuid.NewString()))
+	proofs, err := approvals.ResolveApproved(ctx, scope, []uuid.UUID{needed.ApprovalUUID})
+	require.NoError(t, err)
+	ctx, err = ContextWithCapabilityApprovals(ctx, proofs)
+	require.NoError(t, err)
 	require.NoError(t, engine.RunApprovedResume(ctx, plan, sink))
 
 	var persisted dbmodel.AgentVerificationEvidence

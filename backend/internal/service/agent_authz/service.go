@@ -151,9 +151,11 @@ type AuthorizeInput struct {
 }
 
 type AuthorizeResult struct {
-	Allowed        bool   `json:"allowed"`
-	DenyReason     string `json:"deny_reason,omitempty"`
-	PermissionCode string `json:"permission_code"`
+	CapabilityUUID uuid.UUID `json:"-"`
+	Policy         []byte    `json:"-"`
+	Allowed        bool      `json:"allowed"`
+	DenyReason     string    `json:"deny_reason,omitempty"`
+	PermissionCode string    `json:"permission_code"`
 }
 
 func (s *Service) ListGrantableCapabilities(ctx context.Context, tenantUUID string) ([]GrantableCapability, error) {
@@ -611,7 +613,7 @@ func (s *Service) AuthorizeCapability(ctx context.Context, in AuthorizeInput) (r
 	if !userAllowed {
 		return AuthorizeResult{Allowed: false, DenyReason: "user_permission_missing", PermissionCode: permissionCode}, nil
 	}
-	return AuthorizeResult{Allowed: true, PermissionCode: permissionCode}, nil
+	return AuthorizeResult{Allowed: true, PermissionCode: permissionCode, CapabilityUUID: rec.UUID, Policy: rec.Policy}, nil
 }
 
 func isProtectedCoreAgent(agent *agentmodel.Agent) bool {
