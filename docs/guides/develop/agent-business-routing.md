@@ -1,0 +1,147 @@
+# 插件业务分发接入指南
+
+## 1. 功能背景与目标
+
+以「查询打样进度」为例，先确认插件能在 PowerX 使用自己的 Agent，再准备让同一个业务按钮和自然语言问题选中同一查询。**当前可核对注册和会话基线，离线校验 v1 路由包、策略与决定。路由包尚不能上传启用，现有会话接口不接受动作输入。**
+
+## 2. 角色与适用范围
+
+插件开发者提供查询 Skill 和只读 Handler，Framework 维护者对齐同步及会话客户端，Core 负责授权、规划和追踪。QA 仅使用隔离租户、测试对象和无真实副作用的服务。下文是一条接入链的分段核对。
+
+## 3. 整体架构与模块关系
+
+```mermaid
+flowchart LR
+  A[插件后端] -->|定义及绑定| B[Framework 注册代理]
+  B --> C[Core Registry]
+  A -->|已认证的会话请求| D[Core Session]
+  C --> E[Runtime 读取有效定义]
+  D --> E
+  E -->|目标已授权| F[插件业务 Handler]
+  F -->|真实回执| E
+  E -->|可见结果| A
+```
+
+## 4. 核心流程
+
+```mermaid
+flowchart TD
+  A[准备插件查询定义] --> B[同步 Skill 和插件托管 Agent]
+  B --> C{同一插件能创建 Session 吗}
+  C -->|不能| D[核对归属、状态和 STS 授权]
+  D --> B
+  C -->|可以| E[基线通过]
+  E --> F[离线预检路由包和依赖]
+  F -->|失败| G[保留原绑定并修正定义]
+  G --> F
+  F -->|通过| H[待接入注册和运行时后对照两个入口的查询回执]
+```
+
+## 5. 跨角色协作流程
+
+```mermaid
+flowchart LR
+  subgraph Plugin[业务插件]
+    A[声明动作和 Skill]
+    B[按客户归属查询]
+  end
+  subgraph Framework[Framework 021]
+    C[解析定义与同步]
+    D[保存 UUID 和版本]
+  end
+  subgraph Core[PowerX 024]
+    E[校验并注册 Agent]
+    F[解析业务目标并复核权限]
+    G[验证回执并记录 Trace]
+  end
+  A --> C --> E
+  E -->|返回同步结果| D
+  D -->|会话请求| F
+  F -->|已授权查询| B
+  B -->|返回业务证据| G
+  G -->|返回可见结果| D
+```
+
+## 6. 前置条件与依赖
+
+- 插件已在测试租户启用，已发布查询能力、有可运行的 Skill 和已授权的测试客户。用另一个无访问权的客户验证拒绝路径。
+- 注册使用获准的插件同步身份。API Key 需分别核对 `_scope.plugin.skill_registry.sync`、`_scope.plugin.agent_registry.sync` 和实际路由权限。管理界面使用用户 JWT 与 RBAC。
+- 正式插件 Session 使用该插件的有效 STS 服务身份。创建和执行分别核对 `com.corex.agent.session.manage` 和 `com.corex.agent.invoke` 所需授权。不要将 Gateway API Key 或人工会话当作插件 Session。
+- 路由 v1 暂无已交付的开关或同步端点。准备定义时以[合同中的完整示例](../../../specs/024-ai-engineering-skills/contracts/business-routing-contract.md#example)为准。
+
+## 7. 操作步骤
+
+### 7.1 核对现有注册和页面
+
+| 动作与入口 | 预期 | 失败处理 |
+| --- | --- | --- |
+| 插件后端按 [Bridge 指南](plugin_agent_skill_bridge.md) 发布能力并通过 `POST /api/v1/admin/skills/plugin-registry/sync` 同步 Skill | 记录可运行的 Skill ID | 查发布状态、依赖及同步权限 |
+| 经授权代理调用 `POST /api/v1/admin/agents`，带 `key`、`name`、`env`、`ownerPluginId`、`managedByPlugin: true`、`skillIds`，先使用 `status: draft` | 持久化返回的 Agent UUID 和同步状态 | 出错先查是否已创建部分记录，已有 UUID 走 `PATCH /api/v1/admin/agents/{uuid}` 更新 |
+| 管理员在 `/settings/ai/agents` 核对归属和绑定，检查 `GET /api/v1/admin/agents/{uuid}/grants`，确认权限后调用 `POST /api/v1/admin/agents/{uuid}/enable` | 回读状态为 `active`，所属插件与会话主体一致 | 发现额外能力立即停止启用，核对同插件授权路径 |
+| 需要人工对照时，在上述管理页点击「新建智能体」，按[单 Agent 验收指南](../features/024-ai-engineering-skills/guide.md#page-test)创建独立测试记录 | 能在 `/agent/sessions` 选中该记录 | 查环境和租户。人工记录不能替代下步的插件托管 Agent |
+
+### 7.2 核对插件会话
+
+在已授权的隔离联调环境中由后端使用 `CORE_BASE`（不含 `/api/v1`）、短期 `PLUGIN_STS` 和已同步的 `AGENT_UUID`。以下命令会创建测试会话，不触发模型推理。不要开启 shell 调试输出或记录令牌。
+
+```sh
+curl --fail-with-body --silent --show-error \
+  -H "Authorization: Bearer $PLUGIN_STS" \
+  -H 'Content-Type: application/json' \
+  --data "{\"agent_uuid\":\"$AGENT_UUID\"}" \
+  "$CORE_BASE/api/v1/tenant/agent/sessions"
+```
+
+成功返回 HTTP 201，数据片段如下，UUID 仅作示意。
+
+```json
+{"data":{"session_uuid":"74a0294c-b5cd-47ca-bb17-b56870b667aa","agent_uuid":"234acf3b-ea31-4cb3-a3ef-100000000001"}}
+```
+
+按[Session OpenAPI](../../../specs/007-integration-gateway-and-mcp/contracts/agent-session.http-openapi.yaml)追加用户消息，使用返回的 `message_uuid` 发起 Invocation。分别绑定幂等键。事件断开只续订已有 Invocation。授权失败先核对环境、主体、归属和启用状态，不能把租户或插件身份塞进请求头。
+
+### 7.3 隔离基线与后续接入
+
+在 PowerX 工作区使用既有 Home 隔离测试入口。以下命令仅用于已可用且获准的开发环境，启动既有 Go 测试，不启动或切换共享实例。
+
+```sh
+powerx-home test -count=1 -v -run 'TestInvocationIdempotencyDisconnectAndCancel|TestApprovalGateRequiresTrustedEvidenceForApprovedCapability' ./internal/service/agent_session ./internal/server/agent/runtime
+```
+
+日志应同时出现两个具名用例的 `PASS`。若无匹配或失败，核对快照和包路径。这两个用例只证明已有行为。正式联调再按 `trace_id` 对照执行回执及 `/agent/traces` 中有权限查看的记录。
+
+按 [024 离线校验步骤](../../../specs/024-ai-engineering-skills/quickstart.md#routing-offline)核对路由包、示例决定和拒绝用例。[Core 校验包](../../../backend/pkg/corex/agent/routing/)要求由宿主提供明确授权的依赖目录，预检成功不会创建绑定或授予调用权。
+
+**待实现的 Framework 021 交接**　建议在 `specs/021-powerx-agent-skill-bridge/` 记录对齐任务，在 `docs/guides/develop/agent-skill-bridge/` 提供打样样例。包加载器读取 `routing.yaml` 并离线校验三份 Schema，预检动作、归属和依赖。同步客户端要回读生效修订、保存失败原因、支持重复同步和租户覆盖。local 模拟与 delegated 使用同版合同，分开保留授权与验收结果。不得让前端直接调用管理 API。
+
+## 8. 预期结果与验收标准
+
+现有基线与 T210 离线校验通过后，按 [T211～T219](../../../specs/024-ai-engineering-skills/tasks.md#business-routing) 的接入顺序验证下列条件。
+
+- 「我的样品做到哪一步了」与绑定动作选择同一查询目标。两个入口均核对真实对象归属，结果与插件回执相符。
+- 租户 B 的客户或同插件未获查询权的 Agent 都不能读取租户 A 的样品。候选列表、Trace 和错误消息也不暴露其详情。
+- 故意发布一个同时包含 `target` 和 `resolver` 的定义，预期拒绝且旧修订仍可用。撤权后恢复旧任务，预期阻断。
+
+## 9. 代码实现映射
+
+以下路径相对 `backend/internal/`，列出接入点及需核对的实现。
+
+| 检查项 | 代码路径 |
+| --- | --- |
+| 注册、归属和绑定 | `transport/http/admin/agent/agent_handler.go`、`transport/http/admin/skills/routes.go` |
+| 权限范围 | `service/agent/agent_service.go`、`service/agent_authz/service.go` |
+| 插件会话 | `transport/http/openapi/agent_session/handler.go`、`service/agent_session/service.go` |
+| 规划和审批 | `server/agent/runtime/invoke_plan_builder.go`、`server/agent/runtime/approval.go` |
+| Worker 与业务回执 | `server/agent/runtime/manager_task_invoker.go`、`server/agent/manager_execute.go` |
+
+## 10. 常见问题与排障
+
+创建成功却无法执行时，先核对 `ownerPluginId` 和 `active`。通用 `agents/instantiate` 创建路径未按插件托管路径填入所有权。只绑定查询 Skill 仍出现写能力时，核对 `ReplacePluginRegistryGrantsFromSkills` 和 `baselineGrantAllowed`，暂停该 Agent 的业务写入验收。
+
+## 11. 回滚与风险控制
+
+现阶段由管理员停用异常测试 Agent，保留原始记录和 Trace。未来发布失败保持上一绑定，撤权仍即时生效。未知副作用先核对业务回执，禁止重复提交。严禁将本指南中的路由样例直接作为现有会话请求。
+
+## 12. 变更记录
+
+2026-12-17 · Core Agent 设计与插件接入团队 · v1 提案。新增注册基线、Framework 021 交接和隔离验收说明。

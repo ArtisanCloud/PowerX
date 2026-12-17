@@ -28,6 +28,8 @@ Phase 23 的 [T199 工具与证据合同](../../../../specs/024-ai-engineering-s
 
 ## 2. Skill 的使用原理
 
+[业务分发 v1](../agent/agent_business_task_routing.md) 将业务入口与 Skill 定义分开。一个 Skill 可被多个路由复用。路由只选择已发布目标，输入 Schema、补参、prepare、依赖能力和完成条件仍归 Skill。现有 `SKILL.md` 无须增加强制分类字段。
+
 ### 2.1 发现与装载
 
 Skill 的执行通常遵循“元数据先发现、正文后加载”的模式：

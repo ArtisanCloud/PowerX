@@ -69,6 +69,8 @@ PowerX 按 locale 统一渲染：结论 → 原文提取 → 工具计算 → �
 
 ## 3. 整体架构与模块关系
 
+拟议 [RoutingDecision](agent_business_task_routing.md) 约束业务目标。ResponsePlan 负责依据执行证据选择回复内容与形式。业务分类与 Response Mode 各自演进，禁止把路由选中当作操作成功。
+
 ```mermaid
 flowchart LR
     Channel[Channel / Plugin Chat / Web Chat] --> Session[Agent Session]
@@ -103,6 +105,8 @@ flowchart LR
 | Agent Trace | 保存节点输入输出摘要和报告 artifact | Local File / Loki |
 
 ## 4. 核心流程
+
+路由 v1 的复合请求按目标汇总。查询成功、取消待批、通知未执行时分别陈述三者的真实状态。简单反馈允许零业务任务，仍遵循正式最终答复合同。
 
 ```mermaid
 flowchart TD
@@ -208,6 +212,8 @@ const (
 4. `error_explain` 不得直接复述内部 error code、executor path、stack、Trace ID 或模型结构校验细节；可自动修复、可替代、缺数据和无权访问应分别优先进入恢复、`partial`、`clarify_params` 或 `blocked` 语义。
 
 ## 7. ResponsePlan 合同
+
+v1 路由提案仅向回复规划提供脱敏后的决策原因和可见证据引用。原始候选池、审批凭证和策略内部细节不可进入回复。未升级严格 DTO 前不新增传输字段。
 
 ResponsePlanner 输出必须是结构化 JSON：
 

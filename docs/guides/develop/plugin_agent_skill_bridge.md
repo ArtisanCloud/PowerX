@@ -55,6 +55,8 @@ PowerX Capability Invocation
 
 ## 3. 插件侧必须声明什么
 
+可扩展业务路由属于可选增量。现行 Agent 和 Skill 同步仍按本节执行。路由包、Resolver 和策略的目标合同与交接步骤见[插件业务分发接入指南](agent-business-routing.md)。
+
 ### 3.1 Agent Registry
 
 插件可以维护开发态 Agent 记录，但运行态权威在 PowerX Core。
@@ -321,6 +323,8 @@ local 模式只用于插件独立开发。
 - 不允许用空列表、默认假数据或隐式 fallback 掩盖配置错误。
 
 ## 8. 权限模型
+
+对计划启用业务路由的插件，应分开核验注册权限、会话执行身份、目标能力和业务对象归属。尤其要用同插件的两个 Agent 验证最小权限。当前实现差距见[风险与审核](../../plan/ai_engineering/agent/agent_business_task_routing.md#9-权限与审核)。
 
 最终执行权限是交集：
 

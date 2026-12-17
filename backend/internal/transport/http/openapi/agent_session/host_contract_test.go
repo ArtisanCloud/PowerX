@@ -3,9 +3,9 @@ package agent_session
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,12 +28,10 @@ import (
 	"gorm.io/gorm"
 )
 
-type contractExecutor struct{ fail bool }
+type contractExecutor struct{ calls atomic.Int32 }
 
-func (e contractExecutor) Execute(context.Context, service.Session, service.Message) (string, error) {
-	if e.fail {
-		return "", errors.New("test_dependency_failure")
-	}
+func (e *contractExecutor) Execute(context.Context, service.Session, service.Message) (string, error) {
+	e.calls.Add(1)
 	return "contract-output", nil
 }
 
@@ -73,7 +71,8 @@ func TestSignedSTSHTTPContract(t *testing.T) {
 	token := sign(tenant, "plugin.test", "powerx-sts", "powerx:api")
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	h := NewHandler(service.NewServiceWithExecutor(db, contractExecutor{}))
+	executor := &contractExecutor{}
+	h := NewHandler(service.NewServiceWithExecutor(db, executor))
 	h.Register(router.Group("/api/v1", middleware.JwtMiddleware(secret, "powerx-sts", []string{"powerx:api"}, nil, nil)))
 	const base = "/api/v1/tenant/agent/sessions"
 	request := func(method, path, body, auth, key string, headers map[string]string) *httptest.ResponseRecorder {
@@ -125,6 +124,11 @@ func TestSignedSTSHTTPContract(t *testing.T) {
 	}
 	w = request("POST", path+"/messages", `{"role":"system","content":"test"}`, token, "m", nil)
 	require.Equal(t, 400, w.Code)
+	// 业务分发 v1 未扩展旧 Session DTO，动作和策略不能经 meta 等字段注入。
+	for _, extra := range []string{`"action":"com.example.craft.progress.open"`, `"meta":{"routing":{}}`, `"routing_decision":{}`} {
+		w = request("POST", path+"/messages", `{"role":"user","content":"test",`+extra+`}`, token, "m", nil)
+		require.Equal(t, 400, w.Code, w.Body.String())
+	}
 	w = request("POST", path+"/messages", `{"role":"user","content":"test"}`, token, "m", nil)
 	require.Equal(t, 201, w.Code, w.Body.String())
 	var message struct {
@@ -133,6 +137,11 @@ func TestSignedSTSHTTPContract(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &message))
 	w = request("POST", path+"/messages", `{"role":"user","content":"different"}`, token, "m", nil)
 	require.Equal(t, 409, w.Code)
+	for _, extra := range []string{`"target":{}`, `"policy":{"approval":false}`, `"resolver_result":{}`, `"contract_version":1`} {
+		w = request("POST", path+"/invocations", `{"message_uuid":"`+message.Data.MessageUUID.String()+`",`+extra+`}`, token, "run", nil)
+		require.Equal(t, 400, w.Code, w.Body.String())
+	}
+	require.Zero(t, executor.calls.Load())
 	w = request("POST", path+"/invocations", `{"message_uuid":"`+message.Data.MessageUUID.String()+`"}`, token, "run", nil)
 	require.Equal(t, 202, w.Code, w.Body.String())
 	var invocation struct {
@@ -194,6 +203,7 @@ func TestSignedSTSHTTPContract(t *testing.T) {
 	require.Equal(t, 200, w.Code, w.Body.String())
 	require.Contains(t, w.Body.String(), "id: 5\nevent: agent_run.snapshot")
 	require.Contains(t, w.Body.String(), `"tasks":[]`)
+	require.EqualValues(t, 1, executor.calls.Load(), "重连和快照回读不得重新执行")
 	// Existing signed tokens lose access immediately when persisted grants change.
 	require.NoError(t, db.Model(&setting.PluginInstanceConfig{}).Where("tenant_uuid = ? AND plugin_id = ?", tenant, "plugin.test").Update("value_json", datatypes.JSON([]byte(`{"client_id":"plugin.test","allowed_capabilities":[]}`))).Error)
 	w = request("GET", path, "", token, "", nil)

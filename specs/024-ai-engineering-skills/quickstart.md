@@ -2,6 +2,23 @@
 
 当前 024 / V5 的单 Agent 页面验收请先使用[单 Agent 页面验收指南](../../docs/guides/features/024-ai-engineering-skills/guide.md)。该指南覆盖创建 Agent、可复制原始/替换材料、缺口、历史与 Trace；下文保留各阶段开发和接入回归，不能把旧示例或旧事件清单当成本轮全部验收标准。
 
+<a id="routing-offline"></a>
+
+## 业务任务分发 v1 离线校验
+
+先阅读[路由包与决策示例](contracts/business-routing-contract.md#example)及[兼容与授权矩阵](contracts/business-routing-contract.md#4-宿主和传输边界)。在 Mac 的 Core 仓库根目录发起下列 Home 隔离测试。校验器不需要运行中的 Core、插件或业务数据库。
+
+```sh
+powerx-home test -race -cover -vet=all ./pkg/corex/agent/routing
+powerx-home test -v -race -run '^(TestBusinessRoutingApprovalAndRevocation|TestSignedSTSHTTPContract|TestWorkerRecoveryNeverRepeatsUncertainBusinessExecution)$' ./internal/server/agent/runtime ./internal/transport/http/openapi/agent_session ./internal/service/agent_run
+```
+
+第一条应通过三份 Schema、预检和单目标决定的正反例。第二条应显示三个具名用例通过，分别检查确认与审批、会话传输与重连、未知回执恢复。用例使用模拟执行器或隔离数据。
+
+文档或 Schema 变化时，同步更新 `backend/pkg/corex/agent/routing/contracts/` 中对应的 Schema。常规 `powerx-home test` 快照只含后端。另在保留同版 `specs/` 的 Home 隔离源码目录中，从 `backend/` 运行 `go test -count=1 -vet=all ./tests/contract/routing ./internal/transport/http/openapi/agent_session`，核对原件、三个文档示例及现有 OpenAPI 绑定。
+
+接入现有托管 Agent 和 STS 会话见[插件接入指南](../../docs/guides/develop/agent-business-routing.md)。现有同步接口暂不接收路由包。后续运行时接入和隔离验收见 [Phase 26](tasks.md#business-routing)。
+
 ## 1. 前置条件
 
 - Go 1.26.7、Node 20、Nuxt 4 开发环境可用

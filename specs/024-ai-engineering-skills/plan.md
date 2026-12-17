@@ -281,6 +281,19 @@ Reference: [`docs/plan/ai_engineering/agent/agent_run_state_protocol.md`](../../
 
 目标规格、数据模型、实施顺序和验收门槛统一见 [`specs/031-agent-runtime-durable-scheduling`](../031-agent-runtime-durable-scheduling/spec.md)。Phase 22 已交付的是 UI 状态协议和当前快照，不代表 Redis RunStore、带租约的 Worker、共享模型池、跨实例恢复或归档已经完成。现有 SSE 执行入口需迁移为提交 Run 后订阅；同一消息的串行/并行任务仍归属于一个 Run。
 
+## Phase 26 – 可扩展业务任务分发（实施中）
+
+对应 US9、FR-087～096、SC-032～034。参见[主设计](../../docs/plan/ai_engineering/agent/agent_business_task_routing.md)、[合同](contracts/business-routing-contract.md)和[任务清单](tasks.md#business-routing)。
+
+| 顺序 | 交付 | 进入下一步的证据 |
+| --- | --- | --- |
+| A | 校验合同、授权范围、同步与 Worker 审批 | 三份 Schema 正反例，未授权操作零副作用 |
+| B | 注册、版本、绑定和只读决策 | 隔离租户两种入口命中同一真实查询 |
+| C | Resolver、复合计划、确认及恢复 | 失效证据、变更条件、结果未知均安全处置 |
+| D | Framework 对齐、事件与生命周期 | 跨插件、撤权、升级和回滚记录 |
+
+T210 已完成[离线预检与决定校验](quickstart.md#routing-offline)，现有 Session、OpenAPI 和 Proto 保持原有传输约定。运行时接入复用 031 持久化任务调度及现有 Session。阶段 A 仍需验证托管 Agent 权限及所有执行路径的审批。Framework 021 单独接收[协作清单](../../docs/guides/develop/agent-business-routing.md)。
+
 ## Implementation Backwrite (2026-03-19)
 
 - 已完成 `T046`：新增 `backend/internal/service/skills/lifecycle_integrity_invoke_test.go`，覆盖状态机、完整性策略、默认版本解析单元测试。

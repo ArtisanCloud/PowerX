@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.powerx.example/024/routing-policy.v1.schema.json",
+  "title": "PowerX routing policy v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["effect", "risk", "confirmation", "approval"],
+  "properties": {
+    "effect": { "enum": ["none", "read", "write", "external"] },
+    "risk": { "enum": ["low", "medium", "high", "critical"] },
+    "confirmation": { "type": "boolean" },
+    "approval": { "type": "boolean" }
+  }
+}

@@ -22,6 +22,10 @@ PowerX 是工具执行与治理平台。固有示例、用户自建 Agent/Team�
 
 所有用户/Agent 可见名称、提示、错误说明和 Prompt 使用 locale 资源；业务对象关联使用稳定 UUID。机器语义的 capability key、协议版本、表达式变量和 Trace 标识不作为默认业务展示名称。
 
+### 2.1 可扩展业务分发（目标边界）
+
+[路由包 v1](../../../specs/024-ai-engineering-skills/contracts/business-routing-contract.md)由插件描述业务意图和候选目标。Framework 负责解析与同步，Core 限定可见范围并生成可信决定。领域判断由只读 Capability 提供，Skill 准备参数，正式业务 Handler 复核对象并写入。插件不能用路由替换执行、审批、Trace 或最终答复。
+
 ## 3. 通用计算的边界
 
 通用计算工具可以提供受限表达式求值、精度与舍入控制、类型及单位校验、除零和资源限制。工具只知道运算语义；“哪些订单属于增量收入”“ROI 采用哪个成本口径”由 Skill 或领域工具定义。

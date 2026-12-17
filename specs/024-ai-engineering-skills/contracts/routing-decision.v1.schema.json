@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.powerx.example/024/routing-decision.v1.schema.json",
+  "title": "PowerX trusted per-goal routing decision v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract_version", "outcome", "reason_code"],
+  "properties": {
+    "contract_version": { "const": 1 },
+    "outcome": { "enum": ["selected", "clarify", "blocked", "no_match"] },
+    "reason_code": { "$ref": "business-routing.v1.schema.json#/$defs/id" },
+    "route_id": { "$ref": "business-routing.v1.schema.json#/$defs/id" },
+    "revision": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807 },
+    "category": { "$ref": "business-routing.v1.schema.json#/$defs/id" },
+    "target": { "$ref": "business-routing.v1.schema.json#/$defs/target" },
+    "policy": { "$ref": "routing-policy.v1.schema.json" },
+    "resolver_result": { "$ref": "business-routing.v1.schema.json#/$defs/resolver_result" }
+  },
+  "if": { "properties": { "outcome": { "const": "selected" } } },
+  "then": { "required": ["route_id", "revision", "category", "target", "policy"] },
+  "else": {
+    "properties": {
+      "target": false, "policy": false, "resolver_result": false,
+      "route_id": false, "revision": false, "category": false
+    }
+  }
+}

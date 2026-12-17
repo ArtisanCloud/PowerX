@@ -51,6 +51,8 @@ Run 只能以 `completed`、`partial`、`needs_input`、`blocked`、`failed`、`
 
 ## 4. 目标合同与数据模型
 
+业务任务分发增量使用 [024 v1 合同](../../../../specs/024-ai-engineering-skills/contracts/business-routing-contract.md)及[路由数据模型](../../../../specs/024-ai-engineering-skills/data-model.md#business-routing)。当前阶段仅设计，不新增运行表和入口。
+
 以下合同先以 Go 类型和按数据职责划分的持久化模型落地，再由 Admin/Plugin API 公开所需只读字段；不得先让前端或模型猜测自由 JSON。活动 Run/Task/事件及租约以 Redis 为权威；下表已有的 PostgreSQL Snapshot/Observation/Verification 表是低频治理与证据记录，不作为任务排队、心跳或进度主存储。
 
 | 合同 | 核心字段 | 初始落点 |
@@ -139,6 +141,8 @@ Run 只能以 `completed`、`partial`、`needs_input`、`blocked`、`failed`、`
 
 ## 6. 推荐实施顺序与依赖
 
+路由增量单列 [Phase 26](../../../../specs/024-ai-engineering-skills/tasks.md#business-routing)。先验证同插件 Agent 权限隔离和 Worker 审批，再开放静态查询、只读 Resolver 和条件写任务。依赖不齐时只准在隔离环境验证。
+
 ```text
 P0 Outcome/Report
   -> P0.5 Redis Run Store + Queue/Worker + Resource Pool
@@ -162,6 +166,8 @@ P0 可以立即开始，且应先于营销 Skill 的继续扩展；P0.5 解决�
 6. P4：离线评测阈值、审批、灰度、回滚和版本比较。
 
 上线看板至少包含：`verified_completion_rate`、`partial_rate`、`needs_input_rate`、`recovery_success_rate`、`budget_exhausted_rate`、`raw_internal_error_exposure_rate`、越权发现/调用拒绝率、排队 P95/P99、租约回收率、资源池利用率、归档积压和回归失败率。
+
+路由切片单独验收「按钮和自然语言查询同一对象」。同一身份两种入口命中同一授权目标，受限身份经两条路径均不能读取该对象。保留实际调用、拒绝原因和历史回放记录。
 
 ## 8. 首个实施切片
 

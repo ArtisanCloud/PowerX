@@ -4,6 +4,7 @@
 
 ## 阅读入口
 
+- [可扩展业务任务分发](./agent_business_task_routing.md)（拟议 v1）将用户目标映射到已授权的 Skill、知识、工作流或其他能力。参阅 [024 合同](../../../../specs/024-ai-engineering-skills/contracts/business-routing-contract.md)和[插件接入指南](../../../guides/develop/agent-business-routing.md)。
 - [Agent Runtime 闭环设计](./agent_runtime_loop_design.md)：面向业务 Agent 的观察、规划、执行、验证与受控演进目标架构。
 - [Agent Runtime 实施计划](./agent_runtime_implementation_plan.md)：基于当前代码的差距、代码改造顺序、合同、验收与首个实施切片。
 - [持久化调度与模型容量](./agent_runtime_durable_scheduling.md)：Redis 默认运行态、跨实例队列、资源池、预算、恢复与验收门槛。
