@@ -26,10 +26,12 @@ func (p optionalReadPair) verified() bool {
 	if json.Unmarshal(p.Payload, &event) != nil || json.Unmarshal(p.RequestPayload, &req) != nil || json.Unmarshal(p.ResponsePayload, &res) != nil {
 		return false
 	}
+	_, hasError := event["error"]
+	_, hasKey := event["idempotency_key"]
 	if p.TraceID == "" || event["tenant_uuid"] != p.TenantUUID || event["trace_id"] != p.TraceID ||
 		event["capability_id"] != p.CapabilityID || event["plugin_id"] != "corex.platform" ||
 		event["protocol_used"] != "core_internal" || event["status"] != "completed" || event["fallback_used"] != false ||
-		event["error"] != nil || event["idempotency_key"] != nil {
+		hasError || hasKey {
 		return false
 	}
 	switch p.CapabilityID {
@@ -91,30 +93,34 @@ func expireOptionalReads(tx *gorm.DB, c RetentionCutoffs, apply bool, keys []int
 		progress.Next.Traces = rows[room].TraceKey - 1
 		rows = rows[:room]
 	}
+	// 将主键和租户成对绑定，避免每条记录都往返数据库；两表按同一批次提交。
+	traceKeys, eventKeys := make([][]any, 0, len(rows)), make([][]any, 0, len(rows))
 	for _, p := range rows {
-		if !p.verified() {
-			continue
+		if p.verified() {
+			traceKeys = append(traceKeys, []any{p.TraceKey, p.TenantUUID})
+			eventKeys = append(eventKeys, []any{p.EventKey, p.TenantUUID})
 		}
-		if apply {
-			// 仍在 BatchWindow 事务内，任一删除落空则整批回滚，避免遗留孤立通知。
-			result := tx.Unscoped().Where("tenant_uuid=? AND id=?", p.TenantUUID, p.TraceKey).Delete(&m.InvocationTrace{})
-			if result.Error != nil {
-				return result.Error
-			}
-			if result.RowsAffected != 1 {
-				return errors.New("retention_trace_changed")
-			}
-			result = tx.Unscoped().Where("tenant_uuid=? AND id=?", p.TenantUUID, p.EventKey).
-				Where("NOT EXISTS (SELECT 1 FROM " + tr + " AS ref WHERE ref.event_publication_id=" + ep + ".uuid)").Delete(&m.CapabilityEventPublication{})
-			if result.Error != nil {
-				return result.Error
-			}
-			if result.RowsAffected != 1 {
-				return errors.New("retention_publication_changed")
-			}
-		}
-		out.Traces++
-		out.Events++
 	}
+	count := int64(len(traceKeys))
+	if apply && count > 0 {
+		result := tx.Unscoped().Where("(id,tenant_uuid) IN ?", traceKeys).Delete(&m.InvocationTrace{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != count {
+			return errors.New("retention_trace_changed")
+		}
+		// 删除前再次检查其他引用。任何一条落空均回滚，不能遗留孤立通知。
+		result = tx.Unscoped().Where("(id,tenant_uuid) IN ?", eventKeys).
+			Where("NOT EXISTS (SELECT 1 FROM " + tr + " AS ref WHERE ref.event_publication_id=" + ep + ".uuid)").Delete(&m.CapabilityEventPublication{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != count {
+			return errors.New("retention_publication_changed")
+		}
+	}
+	out.Traces += count
+	out.Events += count
 	return nil
 }

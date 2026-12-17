@@ -113,6 +113,22 @@ func TestRetentionOptionalReads(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, RetentionBatch{Traces: 3, Events: 3}, counts)
 	assertPresent(1)
+	if db.Dialector.Name() == "postgres" {
+		// 其他事务正在处理通知时，两条记录都跳过；释放锁后可由下一轮复查。
+		holder := db.Begin()
+		require.NoError(t, holder.Error)
+		t.Cleanup(func() { holder.Rollback() })
+		require.NoError(t, holder.Exec("SELECT 1 FROM "+ep.TableName()+" WHERE uuid=? FOR UPDATE", ep.UUID).Error)
+		tx := db.Begin()
+		require.NoError(t, tx.Error)
+		t.Cleanup(func() { tx.Rollback() })
+		skipped, err := NewRetentionRepository(tx).Batch(ctx, cut, true)
+		require.NoError(t, err)
+		require.Equal(t, RetentionBatch{Traces: 2, Events: 2}, skipped)
+		require.NoError(t, tx.Rollback().Error)
+		require.NoError(t, holder.Rollback().Error)
+		assertPresent(1)
+	}
 	// 模拟通知删除失败，整批连同已经删除的审计一起回滚。
 	const hook = "test:fail_notification_delete"
 	require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register(hook, func(tx *gorm.DB) {
@@ -153,4 +169,10 @@ func TestRetentionOptionalReads(t *testing.T) {
 	again, err := repo.Batch(ctx, cut, true)
 	require.NoError(t, err)
 	require.Equal(t, RetentionBatch{}, again)
+	// 普通异常到期后仍应由原失败期限处理，不能因本次白名单而永远保留。
+	cut.Failure = old.Add(time.Hour)
+	expired, err := repo.Batch(ctx, cut, true)
+	require.NoError(t, err)
+	require.Positive(t, expired.Events)
+	require.Positive(t, expired.Traces)
 }
