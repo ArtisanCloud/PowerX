@@ -305,3 +305,7 @@ T210 已完成[离线预检与决定校验](quickstart.md#routing-offline)，现
 
 
 2026-10-15 T205 完成：真实 Ollama 两组材料六次请求、真实 native 插件十八次成功计算与一次 HTTP 超时、依赖/漂移/来源防伪/撤权拒绝及原件前端回归通过。本机 PostgreSQL 已集中迁移并幂等发布 V5；临时同源 Core 的真实页面得到 1.35/0.85，替换材料得到 3/0.5，完成实时展示、刷新后历史回读及 Trace 200。验收修复中文单位边界、通用原文传递、任务结果原始字节摘要和 Planner 异常协议处理；测试数据与临时进程已清理。日常 JWT 公开默认值仍须单独修复，远程部署和其他插件各自安装升级未执行；详见 [验收记录](evidence-acceptance.md)。
+
+### 业务分发持久化
+
+T213 的定义、当前指针及租户约束通过 `pkg/corex/db/database/migration.go` 的 `MigrateCoreModels` 统一挂载。Agent 审批表继续由既有 `MigrateAgentModels` 注册。部署前需在获准环境验证增量迁移、有效授权范围、旧审批重新申请和回退。隔离验证只在测试内存库建表。

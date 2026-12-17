@@ -742,9 +742,9 @@ T204 归档 metadata 可选 `agent_uuid` 固定实际受权 Agent；读取 capab
 
 <a id="business-routing"></a>
 
-## 业务任务分发逻辑模型（拟议 v1）
+## 业务任务分发逻辑模型（v1）
 
-下表为逻辑约束，物理表、索引和迁移待评审。[合同](contracts/business-routing-contract.md)中的路由包不携带可信主体。
+[修订、绑定与覆盖模型](../../backend/pkg/corex/db/persistence/model/agent/business_routing_gorm.go)通过 Core 集中迁移挂载。[合同](contracts/business-routing-contract.md)中的路由包不携带可信主体。
 
 | 记录 | 身份和关系 | 不变量 |
 | --- | --- | --- |
@@ -755,6 +755,10 @@ T204 归档 metadata 可选 `agent_uuid` 固定实际受权 Agent；读取 capab
 | 待确认与审批关联 | 决策 UUID、任务、会话、主体、对象 UUID 与版本、参数摘要、有效期 | 复用已有状态和审批记录，原子消费，原始凭证不进 Trace |
 
 发布时以预期旧版本进行并发校验，完整准备后原子切换绑定。未准备完成的跨存储内容不可见。停用保留历史引用，禁止新任务使用。重规划追加决策，执行时重新验证实时权限，任务仍引用原执行幂等键。
+
+### 发布与启用（T213）
+
+`agent_routing_revisions` 冻结来源、合同、摘要、执行策略、分类和依赖版本。`agent_routing_bindings` 每个环境、租户、Agent 占一行，通过 `generation` 一并校验所有命名空间的动作占用。`agent_routing_overrides` 按环境、租户和命名空间单列可用路由、最低要求和停用状态。发布和回滚不写覆盖行。停用时递增 `epoch`，启用也不会恢复旧 Run。注册命令上限 1 MiB，只接收严格 JSON。YAML 仍作为离线定义格式使用。
 
 ### 执行审批（T212）
 
