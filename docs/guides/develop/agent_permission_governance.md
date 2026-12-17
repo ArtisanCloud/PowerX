@@ -12,13 +12,13 @@ effective_allowed = agent_access_allowed && user_allowed && agent_allowed && ten
 
 - `agent_access_allowed`：当前成员或其角色是否被授权使用该 Agent。
 - `user_allowed`：成员通过 IAM 角色绑定获得的权限，由 `RBACService.Enforce` 判断。
-- `agent_allowed`：Agent 自身允许调用该能力。底座能力和 Agent 所属插件能力是基线能力，默认允许；其他插件能力通过 Agent grants 增量授权。
+- `agent_allowed`：Agent 自身允许调用该能力。底座能力保留基线。所有插件能力需要与 Agent、发布者、能力 UUID、逻辑 ID 和权限码一致的有效授权。
 - `tenant_enabled`：当前租户是否启用该 capability。
 - `policy_allowed`：能力策略是否允许 Agent 使用。
 
 ## 生效权限计算规则
 
-生效权限预览不落库为结果快照。接口每次读取配置、IAM、Capability Registry 后动态计算，并使用 PowerX Cache 做短 TTL 缓存。
+生效权限预览不落库为结果快照。接口按配置、IAM 与 Capability Registry 动态计算。托管和有插件归属的 Agent 直接读取当前权限，其他 Agent 使用短期缓存。
 
 计算入口：
 
@@ -116,8 +116,10 @@ HTTP action 规则：
 `agent_allowed` 的基线规则：
 
 - PowerX/CoreX 底座能力默认允许。
-- Agent 所属插件能力默认允许。
-- 其他插件能力必须通过 `agent_capability_grants` 显式授权。
+- 所属插件用于判定归属。同插件能力与跨插件能力都需要 `agent_capability_grants`。启用策略、最新租户注册和用户权限分别复核。
+- 插件托管 Agent 的 `plugin_registry` 授权仅来自相同环境和租户的有效 Skill 绑定、已发布的当前修订与固定的同插件能力依赖。同步时在同一事务内验证并更新。跨插件引用需管理员明确授权。手工禁用优先，重复同步不会恢复。
+- 升级前按环境、租户和 Agent UUID 调用 [PluginGrantPreview](../../../backend/internal/service/agent_authz/plugin_grants.go)。逐项审查 `Proposed` 和 `Withdrawn`，分别核对旧自动记录及隐式归属授权。缺少可信修订或归属时先修正绑定。预检只读，失效记录在重新同步前也不能调用。禁止将撤下的权限批量补写为手工授权。
+- [隔离用例](../../../backend/internal/service/agent/plugin_registry_grants_test.go)中，查询 Agent 保留一条读取授权，撤下一个旧写入授权和两条隐式权限。同插件写入 Agent 保留自己的授权。实际实例清单须在获准迁移前单独核对。
 
 注意：`com.powerx.plugins.base.local` 和 `com.powerx.plugins.base` 是两个独立插件实体，不能合并判断。
 

@@ -55,6 +55,18 @@ func NewRuntimeSkillTools(db *gorm.DB, plugins PluginRuntimeProvider) (*Dependen
 	return checks, tools
 }
 
+// ForAgentBinding 保留部署支持的执行器与实现校验器，在同一事务内读取目录、授权和证据表。
+func (s *DependencyService) ForAgentBinding(tx *gorm.DB) *DependencyService {
+	if s == nil || tx == nil {
+		return nil
+	}
+	opts := s.options
+	opts.Catalog = skillrepo.NewToolCatalogRepository(tx)
+	opts.Authorize = runtimeToolAuthorizer(agentauthz.NewServiceWithCache(tx, nil), iamsvc.NewRBACService(tx))
+	opts.EvidenceReady = evidencesvc.NewService(tx).Ready
+	return NewDependencyService(opts)
+}
+
 func NewRuntimeToolService() *evidence.ToolService {
 	return evidence.NewToolService(evidence.ToolServiceOptions{})
 }

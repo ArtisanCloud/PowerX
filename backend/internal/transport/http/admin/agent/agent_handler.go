@@ -309,15 +309,14 @@ func (h *AgentHandler) CreateAgent(c *gin.Context) {
 	}
 	skillIDs := firstNonEmptyStringSlice(req.SkillIDs, extractMetaStringSlice(req.Meta, "skill_ids", "skillIds"), extractMetaParameterStringSlice(req.Meta, "skill_ids", "skillIds"))
 	knowledgeIDs := firstNonEmptyStringSlice(req.KnowledgeBaseIDs, extractMetaStringSlice(req.Meta, "knowledge_base_ids", "knowledgeBaseIds"), extractMetaParameterStringSlice(req.Meta, "knowledge_base_ids", "knowledgeBaseIds"))
-	if err := h.srv.ReplaceSkillBindings(c.Request.Context(), req.Env, tenantRef, out.ID, skillIDs); err != nil {
-		dtoRequest.ResponseError(c, 400, "sync skill bindings failed", err)
-		return
-	}
 	if out.ManagedByPlugin {
 		if err := h.srv.ReplacePluginRegistryGrantsFromSkills(c.Request.Context(), req.Env, tenantRef, out.UUID, strings.TrimSpace(pointerStringValue(out.OwnerPluginID)), skillIDs, reqctx.GetUserUUID(c.Request.Context())); err != nil {
 			dtoRequest.ResponseError(c, 400, "sync agent capability grants failed", err)
 			return
 		}
+	} else if err := h.srv.ReplaceSkillBindings(c.Request.Context(), req.Env, tenantRef, out.ID, skillIDs); err != nil {
+		dtoRequest.ResponseError(c, 400, "sync skill bindings failed", err)
+		return
 	}
 	if err := h.srv.ReplaceKnowledgeBindings(c.Request.Context(), req.Env, tenantRef, out.ID, knowledgeIDs); err != nil {
 		dtoRequest.ResponseError(c, 400, "sync knowledge bindings failed", err)
@@ -489,12 +488,6 @@ func (h *AgentHandler) UpdateAgent(c *gin.Context) {
 		}
 		dtoRequest.ResponseError(c, 400, err.Error(), nil)
 		return
-	}
-	if out.ManagedByPlugin && req.SkillIDs != nil {
-		if err := h.srv.ReplacePluginRegistryGrantsFromSkills(c.Request.Context(), env, tenantRef, out.UUID, strings.TrimSpace(pointerStringValue(out.OwnerPluginID)), *req.SkillIDs, reqctx.GetUserUUID(c.Request.Context())); err != nil {
-			dtoRequest.ResponseError(c, 400, "sync agent capability grants failed", err)
-			return
-		}
 	}
 	dtoRequest.ResponseSuccess(c, out)
 }

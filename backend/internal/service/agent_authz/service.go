@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -163,6 +164,19 @@ func (s *Service) ListGrantableCapabilities(ctx context.Context, tenantUUID stri
 	if tenantUUID == "" {
 		return nil, fmt.Errorf("tenant_uuid is required")
 	}
+	if claimed := reqctx.GetTenantUUID(ctx); claimed != "" && claimed != tenantUUID {
+		return nil, ErrCapabilityNotGrantable
+	}
+	// 只有本租户的最新注册可产生候选，不能用旧的 active 行掩盖撤权。
+	var registrations []capmodels.CapabilityRegistration
+	if err := s.db.WithContext(ctx).Select("capability_id", "status", "version").
+		Where("tenant_uuid = ?", tenantUUID).Order("version ASC").Find(&registrations).Error; err != nil {
+		return nil, err
+	}
+	registered := make(map[string]bool, len(registrations))
+	for _, reg := range registrations {
+		registered[reg.CapabilityID] = registrationEnabled(reg.Status)
+	}
 	var records []capmodels.CapabilityRecord
 	if err := s.db.WithContext(ctx).
 		Model(&capmodels.CapabilityRecord{}).
@@ -178,7 +192,10 @@ func (s *Service) ListGrantableCapabilities(ctx context.Context, tenantUUID stri
 			continue
 		}
 		agentUsable := agentUsableFromRecord(rec)
-		tenantEnabled := s.tenantCapabilityEnabled(ctx, tenantUUID, rec.CapabilityID)
+		tenantEnabled, inTenant := registered[rec.CapabilityID]
+		if !inTenant && !isCoreCapabilityPlugin(rec.PluginID) {
+			continue
+		}
 		risk := riskLevelFromRecord(rec)
 		module := moduleFromRecord(rec)
 		titleI18n := annotationLocaleTextMap(rec, "title_i18n")
@@ -207,10 +224,11 @@ func (s *Service) ListGrantableCapabilities(ctx context.Context, tenantUUID stri
 }
 
 func (s *Service) ListAgentGrants(ctx context.Context, env, tenantUUID string, agentUUID uuid.UUID) ([]AgentGrantView, error) {
-	if err := s.requireAgent(ctx, env, tenantUUID, agentUUID); err != nil {
+	ag, err := s.agentByUUID(ctx, env, tenantUUID, agentUUID)
+	if err != nil {
 		return nil, err
 	}
-	rows, err := s.grants.ListByAgent(ctx, env, tenantUUID, agentUUID)
+	rows, err := s.validatedGrants(ctx, ag)
 	if err != nil {
 		return nil, err
 	}
@@ -415,20 +433,24 @@ func (s *Service) ReplaceAgentGrants(ctx context.Context, env, tenantUUID string
 }
 
 func (s *Service) ResolveEffectivePermissions(ctx context.Context, env, tenantUUID, userUUID, memberUUID string, memberID uint64, isRoot bool, agentUUID uuid.UUID) (EffectivePermissionsResult, error) {
-	if cached, ok, err := s.getCachedEffectivePermissions(ctx, env, tenantUUID, userUUID, memberUUID, memberID, isRoot, agentUUID); err != nil {
-		return EffectivePermissionsResult{}, err
-	} else if ok {
-		return cached, nil
-	}
 	agent, err := s.agentByUUID(ctx, env, tenantUUID, agentUUID)
 	if err != nil {
 		return EffectivePermissionsResult{}, err
+	}
+	// 托管 Agent 依赖当前 Skill 修订和最新注册，不能复用过期授权或历史归属基线。
+	cacheable := !agent.ManagedByPlugin && pluginOwner(agent) == ""
+	if cacheable {
+		if cached, ok, err := s.getCachedEffectivePermissions(ctx, env, tenantUUID, userUUID, memberUUID, memberID, isRoot, agentUUID); err != nil {
+			return EffectivePermissionsResult{}, err
+		} else if ok {
+			return cached, nil
+		}
 	}
 	catalog, err := s.ListGrantableCapabilities(ctx, tenantUUID)
 	if err != nil {
 		return EffectivePermissionsResult{}, err
 	}
-	grants, err := s.grants.ListByAgent(ctx, env, tenantUUID, agentUUID)
+	grants, err := s.validatedGrants(ctx, agent)
 	if err != nil {
 		return EffectivePermissionsResult{}, err
 	}
@@ -436,10 +458,10 @@ func (s *Service) ResolveEffectivePermissions(ctx context.Context, env, tenantUU
 	if err != nil {
 		return EffectivePermissionsResult{}, err
 	}
-	agentAllowed := map[string]bool{}
+	agentAllowed := map[string]agentmodel.AgentCapabilityGrant{}
 	for _, grant := range grants {
 		if strings.EqualFold(grant.Status, agentmodel.AgentCapabilityGrantStatusEnabled) {
-			agentAllowed[grantableKey(grant.CapabilityUUID, grant.PermissionCode)] = true
+			agentAllowed[grantableKey(grant.CapabilityUUID, grant.PermissionCode)] = grant
 		}
 	}
 	items := make([]EffectivePermissionItem, 0, len(catalog))
@@ -448,7 +470,9 @@ func (s *Service) ResolveEffectivePermissions(ctx context.Context, env, tenantUU
 		if err != nil {
 			return EffectivePermissionsResult{}, err
 		}
-		agAllowed := baselineGrantAllowed(agent, cap.PluginID) || agentAllowed[grantableKey(cap.CapabilityUUID, cap.PermissionCode)]
+		grant, explicit := agentAllowed[grantableKey(cap.CapabilityUUID, cap.PermissionCode)]
+		agAllowed := baselineGrantAllowed(agent, cap.PluginID) || (explicit && grant.PluginID == cap.PluginID &&
+			grant.CapabilityID == cap.CapabilityID && grant.PermissionCode == cap.PermissionCode)
 		policyAllowed := cap.AgentUsable
 		effective := accessAllowed && userAllowed && agAllowed && cap.TenantEnabled && policyAllowed && parseOK
 		deny := ""
@@ -490,8 +514,10 @@ func (s *Service) ResolveEffectivePermissions(ctx context.Context, env, tenantUU
 		AgentAccessAllowed: accessAllowed,
 		Items:              items,
 	}
-	if err := s.setCachedEffectivePermissions(ctx, env, tenantUUID, userUUID, memberUUID, memberID, isRoot, agentUUID, result); err != nil {
-		return EffectivePermissionsResult{}, err
+	if cacheable {
+		if err := s.setCachedEffectivePermissions(ctx, env, tenantUUID, userUUID, memberUUID, memberID, isRoot, agentUUID, result); err != nil {
+			return EffectivePermissionsResult{}, err
+		}
 	}
 	return result, nil
 }
@@ -548,6 +574,9 @@ func (s *Service) AuthorizeCapability(ctx context.Context, in AuthorizeInput) (r
 	if err != nil {
 		return AuthorizeResult{Allowed: false, DenyReason: "capability_missing"}, err
 	}
+	if !slices.Contains([]string{"active", "published", "ready"}, rec.Status) || !agentUsableFromRecord(*rec) {
+		return AuthorizeResult{DenyReason: "capability_policy_denied"}, nil
+	}
 	permissionCode := strings.TrimSpace(in.PermissionCode)
 	if permissionCode == "" {
 		codes := permissionCodesFromRecord(*rec)
@@ -556,17 +585,21 @@ func (s *Service) AuthorizeCapability(ctx context.Context, in AuthorizeInput) (r
 		}
 	}
 	module, resource, action, ok := ParsePermissionCodeForPlugin(permissionCode, rec.PluginID)
-	if !ok {
+	if !ok || !slices.Contains(permissionCodesFromRecord(*rec), permissionCode) {
 		return AuthorizeResult{Allowed: false, DenyReason: "permission_code_invalid", PermissionCode: permissionCode}, nil
 	}
 	if !s.tenantCapabilityEnabled(ctx, tenantUUID, capabilityID) {
 		return AuthorizeResult{Allowed: false, DenyReason: "tenant_capability_disabled", PermissionCode: permissionCode}, nil
 	}
 	if !baselineGrantAllowed(agent, rec.PluginID) {
-		hasGrant, err := s.grants.HasEnabledGrant(ctx, env, tenantUUID, agentUUID, capabilityID, permissionCode)
+		grants, err := s.validatedGrants(ctx, agent)
 		if err != nil {
 			return AuthorizeResult{Allowed: false, DenyReason: "agent_grant_check_failed", PermissionCode: permissionCode}, err
 		}
+		hasGrant := slices.ContainsFunc(grants, func(g agentmodel.AgentCapabilityGrant) bool {
+			return g.CapabilityUUID == rec.UUID && g.CapabilityID == capabilityID && g.PluginID == rec.PluginID &&
+				g.PermissionCode == permissionCode && g.Status == agentmodel.AgentCapabilityGrantStatusEnabled
+		})
 		if !hasGrant {
 			return AuthorizeResult{Allowed: false, DenyReason: "agent_grant_missing", PermissionCode: permissionCode}, nil
 		}
@@ -613,11 +646,7 @@ func truthyMetaBool(meta datatypes.JSONMap, key string) bool {
 }
 
 func (s *Service) requireAgent(ctx context.Context, env, tenantUUID string, agentUUID uuid.UUID) error {
-	if strings.TrimSpace(env) == "" || strings.TrimSpace(tenantUUID) == "" || agentUUID == uuid.Nil {
-		return fmt.Errorf("env, tenant_uuid and agent_uuid are required")
-	}
-	tenantRef := strings.TrimSpace(tenantUUID)
-	_, err := s.agents.FindByScopeUUID(ctx, strings.TrimSpace(env), &tenantRef, agentUUID)
+	_, err := s.agentByUUID(ctx, env, tenantUUID, agentUUID)
 	return err
 }
 
@@ -758,6 +787,9 @@ func restIAMRequirementsFromCapability(cap GrantableCapability) []iamRequirement
 }
 
 func (s *Service) agentByUUID(ctx context.Context, env, tenantUUID string, agentUUID uuid.UUID) (*agentmodel.Agent, error) {
+	if claimed := reqctx.GetTenantUUID(ctx); claimed != "" && claimed != strings.TrimSpace(tenantUUID) {
+		return nil, gorm.ErrRecordNotFound
+	}
 	if strings.TrimSpace(env) == "" || strings.TrimSpace(tenantUUID) == "" || agentUUID == uuid.Nil {
 		return nil, fmt.Errorf("env, tenant_uuid and agent_uuid are required")
 	}
@@ -793,12 +825,10 @@ func (s *Service) capabilityByID(ctx context.Context, capabilityID string) (*cap
 }
 
 func (s *Service) tenantCapabilityEnabled(ctx context.Context, tenantUUID, capabilityID string) bool {
-	var count int64
-	err := s.db.WithContext(ctx).
-		Model(&capmodels.CapabilityRegistration{}).
-		Where("tenant_uuid = ? AND capability_id = ? AND status IN ?", strings.TrimSpace(tenantUUID), strings.TrimSpace(capabilityID), []string{"active", "published", "ready", "enabled"}).
-		Count(&count).Error
-	return err == nil && count > 0
+	var reg capmodels.CapabilityRegistration
+	err := s.db.WithContext(ctx).Select("status").Where("tenant_uuid = ? AND capability_id = ?", strings.TrimSpace(tenantUUID), strings.TrimSpace(capabilityID)).
+		Order("version DESC").First(&reg).Error
+	return err == nil && registrationEnabled(reg.Status)
 }
 
 func permissionCodesFromRecord(rec capmodels.CapabilityRecord) []string {
@@ -894,14 +924,8 @@ func firstPermissionCodeFromRecord(rec capmodels.CapabilityRecord) string {
 }
 
 func baselineGrantAllowed(agent *agentmodel.Agent, pluginID string) bool {
-	pluginID = strings.TrimSpace(pluginID)
-	if isCoreCapabilityPlugin(pluginID) {
-		return true
-	}
-	if agent == nil || agent.OwnerPluginID == nil {
-		return false
-	}
-	return strings.EqualFold(strings.TrimSpace(*agent.OwnerPluginID), pluginID)
+	// 归属仅用于核对发布者。插件能力一律要求精确的 Agent 授权。
+	return isCoreCapabilityPlugin(pluginID) && (pluginOwner(agent) == "" || !strings.EqualFold(pluginOwner(agent), strings.TrimSpace(pluginID)))
 }
 
 func isCoreCapabilityPlugin(pluginID string) bool {
@@ -914,7 +938,7 @@ func isCoreCapabilityPlugin(pluginID string) bool {
 		normalized == "corex.platform" ||
 		normalized == "powerx" ||
 		strings.HasPrefix(normalized, "corex.") ||
-		strings.HasPrefix(normalized, "com.powerx.core") ||
+		normalized == "com.powerx.core" || strings.HasPrefix(normalized, "com.powerx.core.") ||
 		strings.HasPrefix(normalized, "com.corex.")
 }
 

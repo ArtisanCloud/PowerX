@@ -1,13 +1,13 @@
 <template>
   <div class="space-y-6 p-4">
-    <div class="flex items-center justify-between">
+    <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h1 class="text-lg font-semibold text-[var(--text-primary)]">{{ t('agent.management.title') }}</h1>
         <p class="text-sm text-[var(--text-secondary)]">
           {{ t('agent.management.description') }}
         </p>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
 		<UButton variant="soft" icon="i-heroicons-shield-check" :to="localePath('/settings/ai/capability-approvals')">
 			{{ t('agentCapabilityApprovals.title') }}
 		</UButton>
@@ -325,7 +325,7 @@
                 <div v-else class="space-y-2">
                   <div
                     v-for="item in visibleGrantableCapabilities"
-                    :key="grantKey(item.capability_uuid, item.permission_code)"
+                    :key="grantKey(item)"
                     class="flex items-start justify-between gap-4 rounded-md border border-[var(--border-color)] bg-[var(--bg-elevated)] p-3"
                   >
                     <div class="min-w-0 space-y-1">
@@ -359,6 +359,7 @@
                       </div>
                     </div>
                     <USwitch
+                      :aria-label="item.permission_code"
                       :model-value="isGrantSelected(item)"
                       :disabled="isGrantBaselineLocked(item) || !item.tenant_enabled || !item.agent_usable"
                       @update:model-value="setGrantSelected(item, Boolean($event))"
@@ -457,7 +458,7 @@
             <div v-else class="space-y-2">
               <div
                 v-for="item in visibleGrantableCapabilities"
-                :key="grantKey(item.capability_uuid, item.permission_code)"
+                :key="grantKey(item)"
                 class="flex items-start justify-between gap-4 rounded-md border border-[var(--border-color)] bg-[var(--bg-elevated)] p-3"
               >
                 <div class="min-w-0 space-y-1">
@@ -491,6 +492,7 @@
                   </div>
                 </div>
                 <USwitch
+                  :aria-label="item.permission_code"
                   :model-value="isGrantSelected(item)"
                   :disabled="isGrantBaselineLocked(item) || !item.tenant_enabled || !item.agent_usable"
                   @update:model-value="setGrantSelected(item, Boolean($event))"
@@ -503,7 +505,7 @@
       <template #footer>
         <div class="flex justify-end gap-2">
           <UButton variant="soft" @click="permissionOpen = false">{{ t('common.cancel') }}</UButton>
-          <UButton color="primary" :loading="permissionSubmitting" @click="submitPermissions">
+          <UButton color="primary" :loading="permissionSubmitting" :disabled="grantLoading || !!grantError || !dirtyGrantKeys.size" @click="submitPermissions">
             {{ t('common.save') }}
           </UButton>
         </div>
@@ -545,6 +547,8 @@ const permissionSubmitting = ref(false)
 const grantLoading = ref(false)
 const grantError = ref('')
 const grantableCapabilities = ref<AgentGrantableCapability[]>([])
+let grantRequest = 0
+const initialGrantKeys = new Set<string>()
 const selectedGrantKeys = reactive(new Set<string>())
 const dirtyGrantKeys = reactive(new Map<string, boolean>())
 const grantSearch = ref('')
@@ -834,29 +838,6 @@ const readableCapabilityText = (value?: string, capabilityID?: string) => {
   return text
 }
 
-watch(
-  () => visibleAgents.value.length,
-  (total) => {
-    const maxPage = Math.max(1, Math.ceil(total / pageSize))
-    if (currentPage.value > maxPage) currentPage.value = maxPage
-  }
-)
-
-watch([agentSearch, agentSourceFilter, agentStatusFilter], () => {
-  activeAgentCategory.value = '__all__'
-  currentPage.value = 1
-})
-
-watch(activeAgentCategory, () => {
-  currentPage.value = 1
-})
-
-watch(agentCategoryFilterItems, (items) => {
-  if (!items.some((item) => item.value === activeAgentCategory.value)) {
-    activeAgentCategory.value = '__all__'
-  }
-})
-
 const agentAvatar = (agent: Agent) => {
   const meta = agent.meta || {}
   return String(meta.avatar || meta.avatar_url || meta.icon_url || '').trim() || undefined
@@ -1054,7 +1035,7 @@ const openPermissionForm = async (agent: Agent) => {
 }
 
 const submitPermissions = async () => {
-  if (!permissionUUID.value) return
+  if (!permissionUUID.value || grantLoading.value || grantError.value || permissionSubmitting.value || !dirtyGrantKeys.size) return
   try {
     permissionSubmitting.value = true
     await updateAgentGrants(permissionUUID.value, grantPayload())
@@ -1119,7 +1100,7 @@ const submitEdit = async () => {
       skillIds: parseCommaValues(editForm.skillIdsText),
       knowledgeBaseIds: parseCommaValues(editForm.knowledgeBaseIdsText),
     })
-    await updateAgentGrants(editUUID.value, grantPayload())
+    if (dirtyGrantKeys.size) await updateAgentGrants(editUUID.value, grantPayload())
     toast.add({ title: t('agent.management.edit.updated'), color: 'success' })
     editOpen.value = false
     await load()
@@ -1131,7 +1112,10 @@ const submitEdit = async () => {
 }
 
 const loadAgentGrantState = async (agentUUID: string) => {
+  const request = ++grantRequest
   try {
+    grantableCapabilities.value = []
+    initialGrantKeys.clear()
     grantLoading.value = true
     grantError.value = ''
     selectedGrantKeys.clear()
@@ -1140,16 +1124,20 @@ const loadAgentGrantState = async (agentUUID: string) => {
       fetchGrantableCapabilities(),
       fetchAgentGrants(agentUUID),
     ])
+    if (request !== grantRequest) return
     grantableCapabilities.value = catalog
     for (const grant of grants) {
-      if (grant.status === 'enabled') {
-        selectedGrantKeys.add(grantKey(grant.capability_uuid, grant.permission_code))
-      }
+      if (grant.status !== 'enabled' || grant.agent_uuid !== agentUUID) continue
+      initialGrantKeys.add(grantKey(grant))
+    }
+    for (const item of catalog) {
+      const key = grantKey(item)
+      if (initialGrantKeys.has(key)) selectedGrantKeys.add(key)
     }
   } catch (e: any) {
-    grantError.value = e?.message || t('agent.management.grants.loadFailed')
+    if (request === grantRequest) grantError.value = e?.message || t('agent.management.grants.loadFailed')
   } finally {
-    grantLoading.value = false
+    if (request === grantRequest) grantLoading.value = false
   }
 }
 
@@ -1178,7 +1166,7 @@ const isCoreCapabilityPlugin = (pluginID?: string) => {
     normalized === 'corex.platform' ||
     normalized === 'powerx' ||
     normalized.startsWith('corex.') ||
-    normalized.startsWith('com.powerx.core') ||
+    normalized === 'com.powerx.core' || normalized.startsWith('com.powerx.core.') ||
     normalized.startsWith('com.corex.')
 }
 
@@ -1203,33 +1191,56 @@ watch(grantCategoryTab, () => {
   grantPluginFilter.value = '__all__'
 })
 
-const grantKey = (capabilityUUID: string, permissionCode: string) =>
-  `${String(capabilityUUID || '').toLowerCase()}|${String(permissionCode || '').toLowerCase()}`
+const grantKey = (item: { capability_uuid: string, capability_id: string, plugin_id?: string, permission_code: string }) =>
+  JSON.stringify([item.capability_uuid, item.capability_id, item.plugin_id || '', item.permission_code])
 
-const isGrantBaselineLocked = (item: AgentGrantableCapability) => {
-  const pluginID = String(item.plugin_id || '').trim()
-  return isCoreCapabilityPlugin(pluginID) || (!!activeAgentPluginID.value && pluginID === activeAgentPluginID.value)
-}
+// 所属插件只决定分组，实际勾选来自当前 Agent 的有效授权。
+const isGrantBaselineLocked = (item: AgentGrantableCapability) =>
+  isCoreCapabilityPlugin(item.plugin_id) && (!activeAgentPluginID.value || item.plugin_id !== activeAgentPluginID.value)
 
 const isGrantSelected = (item: AgentGrantableCapability) =>
-  isGrantBaselineLocked(item) || selectedGrantKeys.has(grantKey(item.capability_uuid, item.permission_code))
+  isGrantBaselineLocked(item) || selectedGrantKeys.has(grantKey(item))
 
 const setGrantSelected = (item: AgentGrantableCapability, selected: boolean) => {
-  if (isGrantBaselineLocked(item)) return
-  const key = grantKey(item.capability_uuid, item.permission_code)
+  if (isGrantBaselineLocked(item) || !item.tenant_enabled || !item.agent_usable || grantLoading.value || permissionSubmitting.value) return
+  const key = grantKey(item)
   if (selected) selectedGrantKeys.add(key)
   else selectedGrantKeys.delete(key)
-  dirtyGrantKeys.set(key, selected)
+  if (initialGrantKeys.has(key) === selected) dirtyGrantKeys.delete(key)
+  else dirtyGrantKeys.set(key, selected)
 }
 
 const grantPayload = () =>
   grantableCapabilities.value
-    .filter((item) => dirtyGrantKeys.has(grantKey(item.capability_uuid, item.permission_code)))
+    .filter((item) => dirtyGrantKeys.has(grantKey(item)))
     .map((item) => ({
       capability_uuid: item.capability_uuid,
       permission_code: item.permission_code,
-      enabled: Boolean(dirtyGrantKeys.get(grantKey(item.capability_uuid, item.permission_code))),
+      enabled: Boolean(dirtyGrantKeys.get(grantKey(item))),
     }))
+
+watch(
+  () => visibleAgents.value.length,
+  (total) => {
+    const maxPage = Math.max(1, Math.ceil(total / pageSize))
+    if (currentPage.value > maxPage) currentPage.value = maxPage
+  }
+)
+
+watch([agentSearch, agentSourceFilter, agentStatusFilter], () => {
+  activeAgentCategory.value = '__all__'
+  currentPage.value = 1
+})
+
+watch(activeAgentCategory, () => {
+  currentPage.value = 1
+})
+
+watch(agentCategoryFilterItems, (items) => {
+  if (!items.some((item) => item.value === activeAgentCategory.value)) {
+    activeAgentCategory.value = '__all__'
+  }
+})
 
 onMounted(load)
 

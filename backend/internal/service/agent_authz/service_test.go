@@ -96,7 +96,8 @@ func TestBaselineGrantAllowed(t *testing.T) {
 
 	require.True(t, baselineGrantAllowed(agent, "corex.platform"))
 	require.True(t, baselineGrantAllowed(agent, "corex.iam"))
-	require.True(t, baselineGrantAllowed(agent, "com.powerx.plugins.base.local"))
+	require.False(t, baselineGrantAllowed(agent, "com.powerx.plugins.base.local"))
+	require.False(t, baselineGrantAllowed(agent, "com.powerx.coreevil"))
 	require.False(t, baselineGrantAllowed(agent, "com.powerx.plugins.ecommerce"))
 	require.False(t, baselineGrantAllowed(&agentmodel.Agent{}, "com.powerx.plugins.base.local"))
 }
@@ -157,7 +158,7 @@ func TestEffectivePermissionsCacheInvalidatesByAgentVersion(t *testing.T) {
 	require.NotContains(t, string(publicJSON), "agent.invocation/v1")
 	key, err := svc.effectivePermissionsCacheKey(ctx, "dev", result.TenantUUID, result.UserUUID, result.MemberUUID, 100, false, agentUUID)
 	require.NoError(t, err)
-	oldKey := strings.Replace(key, ":v3:", ":v2:", 1)
+	oldKey := strings.Replace(key, ":v4:", ":v3:", 1)
 	require.NoError(t, svc.cache.Delete(ctx, key))
 	require.NoError(t, svc.cache.Set(ctx, oldKey, publicJSON, time.Minute))
 	_, ok, err = svc.getCachedEffectivePermissions(ctx, "dev", result.TenantUUID, result.UserUUID, result.MemberUUID, 100, false, agentUUID)
