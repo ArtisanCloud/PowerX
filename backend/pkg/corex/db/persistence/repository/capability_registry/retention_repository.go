@@ -308,7 +308,7 @@ func (r *RetentionRepository) BatchWindow(ctx context.Context, c RetentionCutoff
 				}
 			}
 		}
-		return nil
+		return expireOptionalReads(tx, c, apply, traceKeys, &progress, &out)
 	})
 	if err != nil {
 		return RetentionBatch{}, RetentionProgress{}, err
