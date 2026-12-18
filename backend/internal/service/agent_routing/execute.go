@@ -53,8 +53,18 @@ func (o *Router) check(ctx context.Context, db *gorm.DB, run Run, g goal) (Resou
 		return Resource{}, ErrDenied
 	}
 	b := bindings[0]
+	var primary Resource
+	for _, def := range b.pkg.Definitions() {
+		if def.ID == g.Decision.RouteID {
+			primary, err = o.liveRoute(ctx, db, run, &b, def)
+			break
+		}
+	}
+	if err != nil || primary.UUID == uuid.Nil {
+		return Resource{}, ErrDenied
+	}
 	res, err := b.resource(*g.Decision.Target)
-	if err != nil || o.registry.live(ctx, db, run.Scope, g.Pin.Source, res) != nil {
+	if err != nil {
 		return Resource{}, ErrDenied
 	}
 	// An upgrade may keep a pinned version alive. A stronger current policy
@@ -66,8 +76,7 @@ func (o *Router) check(ctx context.Context, db *gorm.DB, run Run, g goal) (Resou
 	trusted := r.Goal{RouteID: g.Decision.RouteID, Action: g.Action, Minimum: minimum,
 		TargetVersion: res.Binding.Version, Evidence: g.Evidence, Now: time.Now().UTC()}
 	if g.Evidence != nil {
-		checker, err := b.resource(r.Target{Type: "capability", ID: g.Evidence.CapabilityID})
-		if err != nil || !checker.Binding.CanResolve || o.registry.live(ctx, db, run.Scope, g.Pin.Source, checker) != nil {
+		if !primary.Binding.CanResolve || primary.Target.ID != g.Evidence.CapabilityID {
 			return Resource{}, ErrDenied
 		}
 		trusted.Scope = r.EvidenceScope{TenantUUID: run.Tenant, InvocationUUID: g.Evidence.Scope.InvocationUUID,

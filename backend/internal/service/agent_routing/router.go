@@ -261,18 +261,22 @@ func (o *Router) candidates(ctx context.Context, run Run, packages []boundPackag
 				continue
 			}
 			entry := option{Candidate: Candidate{ID: def.ID, Description: def.Description, Examples: def.Examples}, binding: b, def: def}
-			if !o.liveOption(ctx, run, &entry) {
+			primary, err := o.liveRoute(ctx, o.registry.db, run, b, def)
+			if err != nil {
 				unavailable = true
 				continue
 			}
+			entry.Fields, entry.group = primary.Fields, primary.ExclusiveGroup
 			available = append(available, entry)
 		}
 	}
 	return available, unavailable
 }
 
-func (o *Router) liveOption(ctx context.Context, run Run, opt *option) bool {
-	b, def := opt.binding, opt.def
+// liveRoute verifies the complete declared route, including alternatives
+// that a resolver did not select. Dispatch uses the task transaction here.
+func (o *Router) liveRoute(ctx context.Context, db *gorm.DB, run Run, b *boundPackage, def r.DefinitionView) (Resource, error) {
+	var primary Resource
 	targets := []r.Target{def.Target}
 	if def.ResolverID != "" {
 		targets = []r.Target{{Type: "capability", ID: def.ResolverID}}
@@ -282,14 +286,14 @@ func (o *Router) liveOption(ctx context.Context, run Run, opt *option) bool {
 	}
 	for index, target := range targets {
 		res, err := b.resource(target)
-		if err != nil || o.registry.live(ctx, o.registry.db, run.Scope, b.pin.Source, res) != nil {
-			return false
+		if err != nil || o.registry.live(ctx, db, run.Scope, b.pin.Source, res) != nil {
+			return Resource{}, ErrDenied
 		}
 		if index == 0 {
-			opt.Fields, opt.group = res.Fields, res.ExclusiveGroup
+			primary = res
 		}
 	}
-	return true
+	return primary, nil
 }
 
 // Selection and read-only calls may take time. Recheck the pinned source,
@@ -303,7 +307,8 @@ func (o *Router) refresh(ctx context.Context, run Run, opt *option) bool {
 		return false
 	}
 	opt.binding = &entries[0]
-	return o.liveOption(ctx, run, opt)
+	_, err = o.liveRoute(ctx, o.registry.db, run, opt.binding, opt.def)
+	return err == nil
 }
 
 func (o *Router) proposals(ctx context.Context, req Request, options []option, choose Selector) ([]proposal, error) {

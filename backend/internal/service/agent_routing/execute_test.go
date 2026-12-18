@@ -141,7 +141,7 @@ func TestConditionsConfirmationUnknownAndReplay(t *testing.T) {
 }
 
 func TestQueuedTaskRevalidatesLiveAuthority(t *testing.T) {
-	for _, cause := range []string{"revoked", "disabled", "object", "actor", "tenant", "agent", "target", "approval", "scope", "confirmation"} {
+	for _, cause := range []string{"revoked", "disabled", "object", "actor", "tenant", "agent", "target", "unselected_choice", "approval", "scope", "confirmation"} {
 		t.Run(cause, func(t *testing.T) {
 			ctx, o, d, src, h, run := businessFixture(t)
 			h.register(t, ctx, o, src, run.Scope)
@@ -175,6 +175,8 @@ func TestQueuedTaskRevalidatesLiveAuthority(t *testing.T) {
 				run.Agent = uuid.New()
 			case "target":
 				delete(d.resources, h.write)
+			case "unselected_choice":
+				delete(d.resources, h.query)
 			case "approval":
 				h.proofDigest = "wrong"
 			case "scope":
@@ -182,6 +184,13 @@ func TestQueuedTaskRevalidatesLiveAuthority(t *testing.T) {
 			}
 			p, err = o.Execute(ctx, run, plan.ID, id)
 			require.True(t, err != nil || p.Status == "denied")
+			if cause == "unselected_choice" {
+				require.NoError(t, err)
+				require.Equal(t, "routing.revoked", p.Reason)
+				require.True(t, h.approved, "must not consume the approval after revocation")
+				require.EqualValues(t, 1, h.judgments.Load())
+				require.Zero(t, h.reads.Load())
+			}
 			require.Zero(t, h.writes.Load())
 		})
 	}
