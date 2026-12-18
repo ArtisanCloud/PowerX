@@ -1,6 +1,6 @@
 # 业务分发在 Home 共享开发库的迁移记录
 
-2026-12-18 在 `home-pc-ubuntu` 的 `powerx-home` 实例上完成 T210～T219 所需的数据库增量。已有 PostgreSQL 16.16 的 `public` 结构已补齐。应用仍运行 `image-c748e80ae3f8`，业务路由尚未启用。[隔离验收](business-routing-acceptance.md)与本次共享库变更分开记录。
+2026-12-18 在 `home-pc-ubuntu` 的 `powerx-home` 实例上完成 T210～T219 所需的数据库增量。已有 PostgreSQL 16.16 的 `public` 结构已补齐。当时运行的应用为 `image-c748e80ae3f8`。之后完成了[开发版前后端更新](business-routing-home-update.md)，实际业务路由尚未启用。[隔离验收](business-routing-acceptance.md)与本次共享库变更分开记录。
 
 ## 结构与数据
 
@@ -35,10 +35,10 @@
 - `powerx-home test` 的 10 个定向用例通过，无跳过。Go 1.26.7、Linux amd64 构建的 `database` 工具 SHA-256 为 `d39fd330f675b3039ff05c708e456e86d11d185d0c99861133b91305dc257172`。5 组错误参数均在读取配置前被拒绝。`gofmt`、`go vet` 和 `upgrade_registry.py --check` 通过。固定提交仅更新了 Core、Agent 两个载荷摘要，Knowledge 和 Catalog 未变。
 - XDocker 调度号及各构建目录记录在 `acceptance.json`。提交任务 `43aa5b10e5e14509becd476cefe31fe7`。5 个构建与测试目录、导出工具和 2 个执行临时目录已清理。未创建测试数据库或新监听端口。预检命令 `powerx-home dev status` 自动启动过一个断网、只读的后端版本检查容器，已自动移除。后续检查复用登记的现有容器。共享缓存和原有服务保留。
 
-## 运行核对和下一步
+## 迁移时的运行核对
 
 Mac 与 Home 经 VPN 直连 [标准入口](https://powerx.home.test)，证书验证通过。产品信息、安装状态、前端指纹和登录页均为 HTTP 200。沿用终端默认代理时 TLS 连接失败，未修改代理配置。前后端指纹与迁移前一致，PostgreSQL、前后端和三款托管插件的进程均未重启，插件 API 与管理端检查通过。未切换应用、制作正式包或更新 200。
 
 - 现有 5 个活跃 Agent 都不由插件托管，12 条有效 Skill 绑定，0 条活跃 Agent 能力授权记录。没有需要运行 [PluginGrantPreview](../../docs/guides/develop/agent_permission_governance.md) 的托管对象。1,266 条已发布能力中没有 `policy.business_routing` 声明。
 - AI Craft 0.1.82 和电商 0.4.14 有相符的成功安装及修订。`com.artisan.cloud.base` 0.1.8 未找到同租户的匹配成功安装记录，不能代填安装身份或将其作为已验证来源。
-- **下一步先核对运行版热修复来源**。运行版源标识为 `c748e80ae3f822ef61456b86b903bf56174f17ab`，本次检查的 Mac 和 Home Git 仓库均未解析到该对象。没有登记的上一开发版本。核对候选提交保留旧版功能、排除无关改动，并验证现版可回退后，才能安排组件切换。选择具备真实安装证据、明确声明及授权的只读目标，按[接入指南](../../docs/guides/develop/agent-business-routing.md)核对租户、发布者和路由修订，验收文本与动作入口及回执重放。
+- 迁移时，Mac 与 Home 的 Git 仓库均未解析到运行版源标识 `c748e80ae3f822ef61456b86b903bf56174f17ab`。后续通过既有受限归档核对了原版源码、程序和静态资源，并完成组件切换。见[当前版本、回退目标及第一条真实查询的条件](business-routing-home-update.md)。
