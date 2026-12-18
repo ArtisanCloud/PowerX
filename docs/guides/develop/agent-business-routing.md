@@ -10,7 +10,7 @@
 
 ## 3. 整体架构与模块关系
 
-Framework 021 的 Go SDK 与 Core 024 已按下图完成隔离联测。受信任的宿主审核声明并注册，插件后端独立发起会话。样品表和插件安装记录均为进程内测试数据。真实插件生命周期由 T219 验收。
+Framework 021 的 Go SDK 与 Core 024 已按下图完成隔离联测。受信任的宿主审核声明并注册，插件后端独立发起会话。样品表和插件安装记录均为进程内测试数据。[T219](../../../specs/024-ai-engineering-skills/business-routing-acceptance.md#routing-live) 另用两款专用原生插件核验实际安装、停用、升级、回滚和卸载。
 
 ```mermaid
 flowchart LR
@@ -154,9 +154,18 @@ Framework 代码在 Home 的 PowerXPlugin 仓库，分支 `025-framework-busines
 3. 在服务端用 `NewRuntimeSessions` 接入进程 STS，将会话实现传给 `agent.WithSessions`。`craft.Ask` 复用同一轮次的幂等键。`craft.Await` 处理原会话事件和 031 事件，以原调用回读终态及结构化回复。按钮经 `craft.Action` 交给可信消费者。现有 Session v1 不接收按钮动作。
 4. local 和 delegated 分别验证启动适配器。跨仓用例将两种实现都接到经过鉴权的进程内 Core，核对同插件与供应商的回执。Skeleton 页面代理未在本轮接入持久化事件。
 
+<a id="routing-rebind"></a>
+
+### 7.6 升级或回滚插件后恢复路由
+
+1. 先核对当前租户的启用实例、成功安装 UUID、`installed_revision`、包摘要、发布者、Agent 的显式授权和租户限制。保留可验证的旧包。按插件管理流程处理活跃租户后才能替换安装。
+2. 只更换目标插件时，来源不变。为新依赖发布更高的路由修订。只停用再启用原安装时，新请求可使用原绑定。已排队的任务仍被拒绝。结果未知的操作先核对原回执，切勿改用新身份重发。
+3. 来源插件产生新安装 UUID 时，受信任的 Core 管理员先调用 `registry.Disable(ctx, scope, previous, generation)`，然后用返回的代次调用 `registry.RebindPluginInstallation(ctx, scope, previous, next, disabled.Generation, document)`。旧来源必须完全匹配，两个来源须为同一插件的不同安装。此操作重新检查依赖和授权，保留租户覆盖。失败时原绑定保持停用，先检查原因并回读代次。插件 STS 无权交接绑定。
+4. 恢复旧制品时同样核对实际安装 UUID。新安装须走交接流程。回读授权、绑定和覆盖，分别以新文本和受信任动作查询测试对象，核对操作号、回执、Trace 与业务计数。流程及证据见 [T219](../../../specs/024-ai-engineering-skills/business-routing-acceptance.md#routing-live)。
+
 ## 8. 预期结果与验收标准
 
-将 [T218 的隔离结果](../../../specs/024-ai-engineering-skills/business-routing-acceptance.md#framework-021)作为对照。在获准的真实插件环境中，按 [T219 清单](../../../specs/024-ai-engineering-skills/business-routing-acceptance.md#routing-live)核对下列条件。
+将 [T218 的隔离结果](../../../specs/024-ai-engineering-skills/business-routing-acceptance.md#framework-021)作为对照。在获准的真实插件环境中，按 [T219 验收记录](../../../specs/024-ai-engineering-skills/business-routing-acceptance.md#routing-live)核对下列条件。
 
 - 「我的样品做到哪一步了」与绑定动作选择同一查询目标。两个入口均核对真实对象归属，结果与插件回执相符。
 - 租户 B 的客户或同插件未获查询权的 Agent 都不能读取租户 A 的样品。候选列表、Trace 和错误消息也不暴露其详情。
@@ -186,6 +195,8 @@ Framework 代码在 Home 的 PowerXPlugin 仓库，分支 `025-framework-busines
 注册失败保留上一绑定。受信任的 Core 管理调用方可用 `Registry.Disable` 停用来源，或用 `Registry.Activate` 和当前代次显式切回可用旧修订。停用后再启用不会恢复旧任务的执行权。保留原始记录和 Trace，单独处理已发生的业务操作。未知副作用先核对业务回执，禁止重复提交。严禁将本指南中的路由样例直接作为现有会话请求。
 
 ## 12. 变更记录
+
+2026-12-18 · Core Agent · 补充 T219 的插件启用身份、安装交接、租户授权及旧任务处理。
 
 2026-12-18 · Core 与 Framework Agent · 记录 T218 双模式、跨插件和持久化恢复联测。明确注册身份和会话权限。
 

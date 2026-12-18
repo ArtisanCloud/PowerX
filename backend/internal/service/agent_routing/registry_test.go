@@ -204,3 +204,62 @@ func TestConcurrentPublicationCASAndOwnership(t *testing.T) {
 	require.NoError(t, registry.db.Model(&m.RoutingRevision{}).Count(&count).Error)
 	require.EqualValues(t, 3, count)
 }
+
+func TestRebindPluginInstallationRequiresExplicitDisabledSource(t *testing.T) {
+	ctx, registry, d, original, target := fixture(t)
+	scope := d.scope
+	documentV1 := document(original.Namespace, 1)
+	before, err := registry.Publish(ctx, scope, original, 0, documentV1)
+	require.NoError(t, err)
+	views, _, err := registry.open(ctx, registry.db, scope, nil)
+	require.NoError(t, err)
+	pinned := views[0].pin
+	limits := Constraints{Minimum: r.Policy{Effect: "none", Risk: "high", Approval: true}}
+	require.NoError(t, registry.SetOverride(ctx, scope, original, 0, limits))
+
+	next := original
+	next.ID = uuid.New()
+	d.owners[next.Namespace] = next
+	_, err = registry.RebindPluginInstallation(ctx, scope, original, next, before.Generation, documentV1)
+	require.ErrorIs(t, err, ErrDenied)
+	d.owners[next.Namespace] = original
+	off, err := registry.Disable(ctx, scope, original, before.Generation)
+	require.NoError(t, err)
+	d.owners[next.Namespace] = next
+	_, err = registry.Publish(ctx, scope, next, off.Generation, documentV1)
+	require.ErrorIs(t, err, ErrDenied)
+	for _, actor := range []context.Context{reqctx.WithIsRoot(ctx, false), WithServicePrincipal(ctx, ServicePrincipal{Plugin: next.Namespace, Actor: "client:test"})} {
+		_, err = registry.RebindPluginInstallation(actor, scope, original, next, off.Generation, documentV1)
+		require.ErrorIs(t, err, ErrDenied)
+	}
+	for _, bad := range []Source{next, {Kind: "plugin", Namespace: next.Namespace, ID: uuid.New()},
+		{Kind: "tenant", Namespace: next.Namespace, ID: original.ID}, {Kind: "plugin", Namespace: "org.other", ID: original.ID}} {
+		_, err = registry.RebindPluginInstallation(ctx, scope, bad, next, off.Generation, documentV1)
+		require.ErrorIs(t, err, ErrDenied)
+	}
+	_, err = registry.RebindPluginInstallation(ctx, scope, original, next, before.Generation, documentV1)
+	require.ErrorIs(t, err, ErrConflict)
+	resource := d.resources[target]
+	delete(d.resources, target)
+	_, err = registry.RebindPluginInstallation(ctx, scope, original, next, off.Generation, documentV1)
+	require.ErrorIs(t, err, ErrDependency)
+	var count int64
+	require.NoError(t, registry.db.Model(&m.RoutingRevision{}).Count(&count).Error)
+	require.EqualValues(t, 1, count)
+	d.resources[target] = resource
+	after, err := registry.RebindPluginInstallation(ctx, scope, original, next, off.Generation, documentV1)
+	require.NoError(t, err)
+	require.False(t, after.Disabled)
+	require.NotEqual(t, before.Revision, after.Revision)
+	require.Equal(t, before.Digest, after.Digest)
+	require.Equal(t, off.Generation+1, after.Generation)
+	_, err = registry.RebindPluginInstallation(ctx, scope, original, next, after.Generation, documentV1)
+	require.ErrorIs(t, err, ErrDenied)
+	views, _, err = registry.open(ctx, registry.db, scope, nil)
+	require.NoError(t, err)
+	require.Equal(t, next, views[0].pin.Source)
+	require.Equal(t, limits, views[0].constraints)
+	require.Greater(t, views[0].pin.Epoch, pinned.Epoch)
+	_, _, err = registry.open(ctx, registry.db, scope, &pinned)
+	require.ErrorIs(t, err, ErrDisabled)
+}

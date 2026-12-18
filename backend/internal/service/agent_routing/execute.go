@@ -44,6 +44,19 @@ func condition(tx *gorm.DB, run Run, plan uuid.UUID, goals []goal, g goal) (bool
 	return true, nil
 }
 
+func (o *Router) liveGoal(ctx context.Context, db *gorm.DB, run Run, b *boundPackage, g goal) (Resource, error) {
+	for _, def := range b.pkg.Definitions() {
+		if def.ID == g.Decision.RouteID {
+			primary, activation, err := o.liveRoute(ctx, db, run, b, def)
+			if err == nil && activation == g.Activation {
+				return primary, nil
+			}
+			break
+		}
+	}
+	return Resource{}, ErrDenied
+}
+
 func (o *Router) check(ctx context.Context, db *gorm.DB, run Run, g goal) (Resource, error) {
 	if !run.valid(ctx) || g.Decision.Outcome != "selected" || g.Decision.Target == nil || g.Decision.Policy == nil {
 		return Resource{}, ErrDenied
@@ -53,13 +66,7 @@ func (o *Router) check(ctx context.Context, db *gorm.DB, run Run, g goal) (Resou
 		return Resource{}, ErrDenied
 	}
 	b := bindings[0]
-	var primary Resource
-	for _, def := range b.pkg.Definitions() {
-		if def.ID == g.Decision.RouteID {
-			primary, err = o.liveRoute(ctx, db, run, &b, def)
-			break
-		}
-	}
+	primary, err := o.liveGoal(ctx, db, run, &b, g)
 	if err != nil || primary.UUID == uuid.Nil {
 		return Resource{}, ErrDenied
 	}
@@ -331,8 +338,11 @@ func (o *Router) Reconcile(ctx context.Context, run Run, id uuid.UUID, goalID st
 	if err != nil || len(bindings) != 1 || bindings[0].actor != run.Subject || !bindings[0].contains(g.Decision.RouteID) {
 		return Projection{}, ErrDenied
 	}
+	if _, err := o.liveGoal(ctx, db, run, &bindings[0], g); err != nil {
+		return Projection{}, ErrDenied
+	}
 	res, err := bindings[0].resource(*g.Decision.Target)
-	if err != nil || o.registry.live(ctx, db, run.Scope, g.Pin.Source, res) != nil {
+	if err != nil {
 		return Projection{}, ErrDenied
 	}
 	call := Call{Run: run, Goal: goalID, Resource: res, Object: g.Object, Operation: *task.Operation}

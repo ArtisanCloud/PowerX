@@ -188,6 +188,8 @@ const (
 
 // 运行期模型（用于对外返回）
 type Plugin struct {
+	// ActivationID 只用于宿主内部区分两次启用，不代替安装修订或对外授权。
+	ActivationID              string                            `json:"-" yaml:"-"`
 	DataLifecycle             map[string]DatasetObservationSpec `json:"-"`
 	NotificationPresentations []NotificationPresentationSpec    `json:"notification_presentations,omitempty"`
 	Provider                  ProviderIdentity                  `json:"provider"`

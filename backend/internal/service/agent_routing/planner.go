@@ -173,7 +173,7 @@ func (o *Router) decide(ctx context.Context, run Run, req Request, choose Select
 			g.Decision = stop("clarify", "ambiguous")
 			continue
 		}
-		g.Pin, g.Inputs = opt.binding.pin, p.Inputs
+		g.Pin, g.Inputs, g.Activation = opt.binding.pin, p.Inputs, opt.activation
 		g.Decision = o.selectGoal(ctx, run, opt, g, &budget)
 	}
 	return goals

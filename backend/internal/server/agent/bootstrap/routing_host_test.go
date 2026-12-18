@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	pluginmanager "github.com/ArtisanCloud/PowerX/internal/infra/plugin/manager"
 	agentmodel "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/model"
 	routing "github.com/ArtisanCloud/PowerX/internal/service/agent_routing"
 	capservice "github.com/ArtisanCloud/PowerX/internal/service/capability_registry"
@@ -17,7 +19,9 @@ import (
 	m "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/agent"
 	capmodel "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/capability_registry"
 	plugininstall "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/plugin_install"
+	settings "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/setting"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
+	"github.com/ArtisanCloud/PowerX/pkg/plugin_mgr"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
@@ -61,7 +65,7 @@ func TestBusinessRoutingPublishedCapabilityRead(t *testing.T) {
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	require.NoError(t, db.AutoMigrate(&agentmodel.AgentCapabilityGrant{}, &capmodel.CapabilityRecord{}, &capmodel.CapabilityRegistration{},
-		&capmodel.AdapterEndpoint{}, &capmodel.RoutingPolicy{}, &capmodel.FallbackPlan{}, &plugininstall.Installation{},
+		&capmodel.AdapterEndpoint{}, &capmodel.RoutingPolicy{}, &capmodel.FallbackPlan{}, &plugininstall.Installation{}, &settings.PluginInstanceConfig{},
 		&m.RoutingRevision{}, &m.RoutingBinding{}, &m.RoutingOverride{}, &m.RoutingPlan{}, &m.RoutingTask{}, &m.RoutingOperation{}, &m.RoutingEvent{}))
 	require.NoError(t, db.Exec(`CREATE TABLE agents (id INTEGER PRIMARY KEY, uuid TEXT, env TEXT, tenant_uuid TEXT, key TEXT, status TEXT, owner_plugin_id TEXT, owner_tenant_uuid TEXT, managed_by_plugin BOOLEAN, deleted_at DATETIME)`).Error)
 	run := routing.Run{Scope: routing.Scope{Tenant: uuid.New(), Agent: uuid.New(), Env: "dev"}, ID: uuid.New(), Subject: uuid.NewString(), Revision: uuid.New(),
@@ -76,7 +80,10 @@ func TestBusinessRoutingPublishedCapabilityRead(t *testing.T) {
 	}
 	installed := plugininstall.Installation{TenantUUID: tenant, ActorID: 1, ActorUUID: run.Subject, PluginID: ns, Version: "1.0", Status: "succeeded", RequestID: uuid.NewString(), PrivateRequest: []byte("{}")}
 	installed.UUID = uuid.New()
+	installed.InstalledRevision = installed.UUID.String()
 	require.NoError(t, db.Create(&installed).Error)
+	instance := settings.PluginInstanceConfig{TenantUUID: tenant, PluginID: ns, Key: "auth.credentials", Enabled: true}
+	require.NoError(t, db.Create(&instance).Error)
 	src := routing.Source{Kind: "plugin", Namespace: ns, ID: installed.UUID}
 	record := capmodel.CapabilityRecord{UUID: uuid.New(), CapabilityID: ns + ".sample.read", PluginID: ns, PluginVersion: "1.0", Title: "查询", Status: "published",
 		Annotations: []byte(`{"permission_codes":["com.example.craft.sample:read"],"agent_usable":true,"risk_level":"low"}`),
@@ -98,8 +105,14 @@ func TestBusinessRoutingPublishedCapabilityRead(t *testing.T) {
 	object := uuid.NewString()
 	require.NoError(t, db.Exec("INSERT INTO samples VALUES (?,?,?,'ready')", tenant, run.Subject, object).Error)
 
-	version := "1.0"
-	dir := routingDirectory{version: func(context.Context, string) (string, error) { return version, nil }}
+	plugins := pluginmanager.NewJSONRegistry(filepath.Join(t.TempDir(), "plugins.json"))
+	desc := pluginmanager.Descriptor{Revision: installed.InstalledRevision, Manifest: plugin_mgr.Manifest{ID: ns, Version: installed.Version}}
+	require.NoError(t, plugins.Put(ctx, desc, plugin_mgr.StateInstalled))
+	require.NoError(t, plugins.UpdateState(ctx, ns, installed.Version, plugin_mgr.StateEnabled))
+	previous := pluginmanager.CurrentPluginManager()
+	pluginmanager.ResetGlobalForTest(pluginmanager.New(pluginmanager.Options{Registry: plugins}))
+	t.Cleanup(func() { pluginmanager.ResetGlobalForTest(previous) })
+	dir := routingDirectory{}
 	reader := &isolatedStatusReader{db: db}
 	dispatch := capservice.NewInvocationService(capservice.InvocationServiceOptions{Catalog: capservice.NewRegistryService(capservice.RegistryServiceOptions{DB: db}),
 		Router: caprouter.NewService(caprouter.ServiceOptions{DB: db}), CoreInvoker: reader})
@@ -153,16 +166,42 @@ func TestBusinessRoutingPublishedCapabilityRead(t *testing.T) {
 		require.Equal(t, "样品就绪", p.Value, p.Reason)
 	}
 	require.Equal(t, 2, reader.reads)
+	t.Run("disabled and re-enabled while queued", func(t *testing.T) {
+		run.ID = uuid.New()
+		queued, _, err := router.Plan(ctx, run, action, nil)
+		require.NoError(t, err)
+		require.Equal(t, "selected", queued.Goals[0].Outcome)
+		require.NoError(t, plugins.UpdateState(ctx, ns, installed.Version, plugin_mgr.StateDisabled))
+		require.NoError(t, plugins.UpdateState(ctx, ns, installed.Version, plugin_mgr.StateEnabled))
+		got, err := router.Execute(ctx, run, queued.ID, queued.Goals[0].ID)
+		require.NoError(t, err)
+		require.Equal(t, "routing.revoked", got.Reason)
+		require.Equal(t, 2, reader.reads)
+	})
+	t.Run("same version replaced under a different installation", func(t *testing.T) {
+		defer func() { require.NoError(t, db.Model(&installed).Update("installed_revision", desc.Revision).Error) }()
+		require.NoError(t, db.Model(&installed).Update("installed_revision", uuid.NewString()).Error)
+		_, err := dir.Authorize(ctx, db, run.Scope, src, routing.Use)
+		require.ErrorIs(t, err, routing.ErrDenied)
+	})
+	t.Run("tenant instance must be enabled", func(t *testing.T) {
+		defer func() { require.NoError(t, db.Model(&instance).Update("enabled", true).Error) }()
+		require.NoError(t, db.Model(&instance).Update("enabled", false).Error)
+		_, err := dir.Authorize(ctx, db, run.Scope, src, routing.Use)
+		require.ErrorIs(t, err, routing.ErrDenied)
+		_, err = dir.Resolve(ctx, db, run.Scope, src, target, "1.0")
+		require.ErrorIs(t, err, routing.ErrDependency)
+	})
 	// Switching the physical adapter after planning cannot turn a read into
 	// another operation or cause generic fallback execution.
 	require.NoError(t, db.Model(&adapter).Update("endpoint", "core://fixture/private").Error)
 	_, err = host.Invoke(ctx, routing.Call{Run: run, Resource: bound, Inputs: action.Action.Inputs, Operation: uuid.New()})
 	require.Error(t, err)
 	require.Equal(t, 2, reader.reads)
-	version = "2.0"
+	require.NoError(t, db.Model(&record).Update("plugin_version", "2.0").Error)
 	_, err = dir.Resolve(ctx, db, run.Scope, src, target, "1.0")
 	require.Error(t, err)
-	version = "1.0"
+	require.NoError(t, db.Model(&record).Update("plugin_version", "1.0").Error)
 	run.ID = uuid.New()
 	plan, _, err := router.Plan(ctx, run, action, nil)
 	require.NoError(t, err)

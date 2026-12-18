@@ -148,22 +148,24 @@ type proposedPlan struct {
 
 type option struct {
 	Candidate
-	binding *boundPackage
-	def     r.DefinitionView
-	group   string
+	binding    *boundPackage
+	def        r.DefinitionView
+	group      string
+	activation string
 }
 
 type goal struct {
-	ID        string
-	Decision  r.Decision
-	Action    string
-	Pin       pin
-	Object    Object
-	Inputs    map[string]any
-	Evidence  *r.Evidence
-	DependsOn []int
-	When      string
-	Missing   []string
+	Activation string `json:",omitempty"`
+	ID         string
+	Decision   r.Decision
+	Action     string
+	Pin        pin
+	Object     Object
+	Inputs     map[string]any
+	Evidence   *r.Evidence
+	DependsOn  []int
+	When       string
+	Missing    []string
 }
 
 func stop(outcome, reason string) r.Decision {
@@ -261,12 +263,12 @@ func (o *Router) candidates(ctx context.Context, run Run, packages []boundPackag
 				continue
 			}
 			entry := option{Candidate: Candidate{ID: def.ID, Description: def.Description, Examples: def.Examples}, binding: b, def: def}
-			primary, err := o.liveRoute(ctx, o.registry.db, run, b, def)
+			primary, activation, err := o.liveRoute(ctx, o.registry.db, run, b, def)
 			if err != nil {
 				unavailable = true
 				continue
 			}
-			entry.Fields, entry.group = primary.Fields, primary.ExclusiveGroup
+			entry.Fields, entry.group, entry.activation = primary.Fields, primary.ExclusiveGroup, activation
 			available = append(available, entry)
 		}
 	}
@@ -275,8 +277,9 @@ func (o *Router) candidates(ctx context.Context, run Run, packages []boundPackag
 
 // liveRoute verifies the complete declared route, including alternatives
 // that a resolver did not select. Dispatch uses the task transaction here.
-func (o *Router) liveRoute(ctx context.Context, db *gorm.DB, run Run, b *boundPackage, def r.DefinitionView) (Resource, error) {
+func (o *Router) liveRoute(ctx context.Context, db *gorm.DB, run Run, b *boundPackage, def r.DefinitionView) (Resource, string, error) {
 	var primary Resource
+	var activations map[string]string
 	targets := []r.Target{def.Target}
 	if def.ResolverID != "" {
 		targets = []r.Target{{Type: "capability", ID: def.ResolverID}}
@@ -286,14 +289,29 @@ func (o *Router) liveRoute(ctx context.Context, db *gorm.DB, run Run, b *boundPa
 	}
 	for index, target := range targets {
 		res, err := b.resource(target)
-		if err != nil || o.registry.live(ctx, db, run.Scope, b.pin.Source, res) != nil {
-			return Resource{}, ErrDenied
+		if err != nil {
+			return Resource{}, "", ErrDenied
+		}
+		activation, err := o.registry.live(ctx, db, run.Scope, b.pin.Source, res)
+		if err != nil {
+			return Resource{}, "", ErrDenied
+		}
+		if activation != "" {
+			if activations == nil {
+				activations = make(map[string]string)
+			}
+			activations[target.Type+"\x00"+target.ID] = activation
 		}
 		if index == 0 {
 			primary = res
 		}
 	}
-	return primary, nil
+	if len(activations) == 0 {
+		return primary, "", nil
+	}
+	// 判断器分支存于 map，摘要必须与遍历顺序无关。
+	fingerprint, err := digest(activations)
+	return primary, fingerprint, err
 }
 
 // Selection and read-only calls may take time. Recheck the pinned source,
@@ -307,8 +325,8 @@ func (o *Router) refresh(ctx context.Context, run Run, opt *option) bool {
 		return false
 	}
 	opt.binding = &entries[0]
-	_, err = o.liveRoute(ctx, o.registry.db, run, opt.binding, opt.def)
-	return err == nil
+	_, activation, err := o.liveRoute(ctx, o.registry.db, run, opt.binding, opt.def)
+	return err == nil && activation == opt.activation
 }
 
 func (o *Router) proposals(ctx context.Context, req Request, options []option, choose Selector) ([]proposal, error) {

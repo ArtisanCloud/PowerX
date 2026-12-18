@@ -196,7 +196,7 @@ func TestResolverRequiresCompatibleAlternatives(t *testing.T) {
 }
 
 func TestResolverRevalidatesAfterSelection(t *testing.T) {
-	for _, reason := range []string{"revoked", "disabled", "changed_choice"} {
+	for _, reason := range []string{"revoked", "disabled", "changed_choice", "reactivated_resolver"} {
 		t.Run(reason, func(t *testing.T) {
 			ctx, o, d, src, h, run := businessFixture(t)
 			h.register(t, ctx, o, src, run.Scope)
@@ -210,6 +210,10 @@ func TestResolverRevalidatesAfterSelection(t *testing.T) {
 					require.NoError(t, err)
 				case "changed_choice":
 					delete(d.resources, h.write)
+				case "reactivated_resolver":
+					current := d.resources[h.resolver]
+					current.Activation = uuid.NewString()
+					d.resources[h.resolver] = current
 				}
 				return h.selectText(h.pick(src.Namespace+".change"))(ctx, text, choices)
 			}

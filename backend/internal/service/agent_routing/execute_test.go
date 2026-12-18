@@ -113,6 +113,15 @@ func TestConditionsConfirmationUnknownAndReplay(t *testing.T) {
 	_, err = o.Reconcile(ctx, expired, plan.ID, plan.Goals[1].ID)
 	require.Error(t, err)
 	d.denied = false
+	// A different activation on an unselected alternative also revokes a
+	// receipt lookup. Never address the current process with the old reference.
+	previous := d.resources[h.query]
+	newProcess := previous
+	newProcess.Activation = uuid.NewString()
+	d.resources[h.query] = newProcess
+	_, err = o.Reconcile(ctx, expired, plan.ID, plan.Goals[1].ID)
+	require.ErrorIs(t, err, ErrDenied)
+	d.resources[h.query] = previous
 	require.Zero(t, h.checks.Load())
 	result, err := o.Reconcile(ctx, expired, plan.ID, plan.Goals[1].ID)
 	require.NoError(t, err)
@@ -141,7 +150,7 @@ func TestConditionsConfirmationUnknownAndReplay(t *testing.T) {
 }
 
 func TestQueuedTaskRevalidatesLiveAuthority(t *testing.T) {
-	for _, cause := range []string{"revoked", "disabled", "object", "actor", "tenant", "agent", "target", "unselected_choice", "approval", "scope", "confirmation"} {
+	for _, cause := range []string{"revoked", "disabled", "object", "actor", "tenant", "agent", "target", "unselected_choice", "reactivated_choice", "reinstalled_resolver", "approval", "scope", "confirmation"} {
 		t.Run(cause, func(t *testing.T) {
 			ctx, o, d, src, h, run := businessFixture(t)
 			h.register(t, ctx, o, src, run.Scope)
@@ -177,6 +186,14 @@ func TestQueuedTaskRevalidatesLiveAuthority(t *testing.T) {
 				delete(d.resources, h.write)
 			case "unselected_choice":
 				delete(d.resources, h.query)
+			case "reactivated_choice":
+				other := d.resources[h.query]
+				other.Activation = uuid.NewString()
+				d.resources[h.query] = other
+			case "reinstalled_resolver":
+				resolver := d.resources[h.resolver]
+				resolver.Installation = uuid.NewString()
+				d.resources[h.resolver] = resolver
 			case "approval":
 				h.proofDigest = "wrong"
 			case "scope":
@@ -184,7 +201,7 @@ func TestQueuedTaskRevalidatesLiveAuthority(t *testing.T) {
 			}
 			p, err = o.Execute(ctx, run, plan.ID, id)
 			require.True(t, err != nil || p.Status == "denied")
-			if cause == "unselected_choice" {
+			if cause == "unselected_choice" || cause == "reactivated_choice" || cause == "reinstalled_resolver" {
 				require.NoError(t, err)
 				require.Equal(t, "routing.revoked", p.Reason)
 				require.True(t, h.approved, "must not consume the approval after revocation")

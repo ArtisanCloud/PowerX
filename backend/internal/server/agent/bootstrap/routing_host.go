@@ -25,19 +25,31 @@ type routingInvoker interface {
 
 type routingHost struct{ invoker routingInvoker }
 
-// InstallBusinessRouting uses the application-wide, version-locked dispatcher.
-// The separate tooling catalog constructed by InitAgentTools has no Core mux.
-func InstallBusinessRouting(db *gorm.DB, invoker *capservice.InvocationService) error {
-	manager := agent.GetAgentManager()
-	registry, err := routing.NewRegistry(db, routingDirectory{version: activePluginVersion}, nil)
+// NewBusinessRouting 为内部注册和执行装配同一套目录、授权及能力调用器。
+func NewBusinessRouting(db *gorm.DB, invoker *capservice.InvocationService) (*routing.Registry, *routing.Router, error) {
+	if invoker == nil {
+		return nil, nil, routing.ErrDependency
+	}
+	registry, err := routing.NewRegistry(db, routingDirectory{}, nil)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	host := routingHost{invoker: invoker}
 	router, err := routing.NewRouter(registry, host, routing.Options{
 		Approvals: agentruntime.BusinessApprovals{}, Resolver: host,
 		MaxGoals: 8, MaxResolvers: 3, ResolverTimeout: 3 * time.Second,
 	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return registry, router, nil
+}
+
+// InstallBusinessRouting uses the application-wide, version-locked dispatcher.
+// The separate tooling catalog constructed by InitAgentTools has no Core mux.
+func InstallBusinessRouting(db *gorm.DB, invoker *capservice.InvocationService) error {
+	manager := agent.GetAgentManager()
+	_, router, err := NewBusinessRouting(db, invoker)
 	if err != nil {
 		return err
 	}

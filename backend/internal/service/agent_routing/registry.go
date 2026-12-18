@@ -61,11 +61,15 @@ type Field struct {
 }
 
 type ReadBinding struct {
+	Installation                               string `json:",omitempty"`
 	ID, Version, PermissionCode, BindingDigest string
 	UUID                                       uuid.UUID
 }
 
 type Resource struct {
+	// 安装修订属于发布快照。单次启用身份只进入任务摘要，避免停用后旧任务复活。
+	Installation   string `json:",omitempty"`
+	Activation     string `json:"-"`
 	Target         r.Target
 	UUID           uuid.UUID
 	Binding        r.Binding
@@ -253,15 +257,31 @@ func preflight(row *m.RoutingRevision, actions map[string]string) (*frozen, erro
 	return &frozen{revision: row, pkg: pkg, snapshot: snap, deps: deps}, nil
 }
 
-func (g *Registry) live(ctx context.Context, tx *gorm.DB, scope Scope, src Source, resource Resource) error {
+func (g *Registry) live(ctx context.Context, tx *gorm.DB, scope Scope, src Source, resource Resource) (string, error) {
 	current, err := g.directory.Resolve(ctx, tx, scope, src, resource.Target, resource.Binding.Version)
+	activation := current.Activation
+	current.Activation, resource.Activation = "", ""
 	if err != nil || !reflect.DeepEqual(current, resource) {
-		return ErrDependency
+		return "", ErrDependency
 	}
-	return nil
+	return activation, nil
 }
 
 func (g *Registry) Publish(ctx context.Context, scope Scope, src Source, expected uint64, document []byte) (Activation, error) {
+	return g.publish(ctx, scope, src, expected, document, nil)
+}
+
+// RebindPluginInstallation 只允许内部管理员将已停用的绑定移交给同一插件的新安装。
+// 新安装重新核验全部依赖，保留租户限制和旧任务的撤销记录。
+func (g *Registry) RebindPluginInstallation(ctx context.Context, scope Scope, previous, next Source, expected uint64, document []byte) (Activation, error) {
+	if _, service := Principal(ctx); service || !reqctx.IsRoot(ctx) || previous.Kind != "plugin" ||
+		next.Kind != "plugin" || previous.ID == uuid.Nil || previous.ID == next.ID || previous.Namespace != next.Namespace {
+		return Activation{}, ErrDenied
+	}
+	return g.publish(ctx, scope, next, expected, document, &previous)
+}
+
+func (g *Registry) publish(ctx context.Context, scope Scope, src Source, expected uint64, document []byte, previous *Source) (Activation, error) {
 	if len(document) > 1<<20 {
 		return Activation{}, ErrDependency
 	}
@@ -272,20 +292,20 @@ func (g *Registry) Publish(ctx context.Context, scope Scope, src Source, expecte
 	if src.Namespace != pkg.Namespace() {
 		return Activation{}, ErrDenied
 	}
-	return g.change(ctx, scope, src, expected, Publish, pkg.Revision(), pkg, document)
+	return g.change(ctx, scope, src, expected, Publish, pkg.Revision(), pkg, document, previous)
 }
 
 // Activate is an explicit pointer move, including rollback and re-enabling.
 // A delayed Publish of an old revision cannot implicitly undo an upgrade.
 func (g *Registry) Activate(ctx context.Context, scope Scope, src Source, expected uint64, revision int64) (Activation, error) {
-	return g.change(ctx, scope, src, expected, Activate, revision, nil, nil)
+	return g.change(ctx, scope, src, expected, Activate, revision, nil, nil, nil)
 }
 
 func (g *Registry) Disable(ctx context.Context, scope Scope, src Source, expected uint64) (Activation, error) {
-	return g.change(ctx, scope, src, expected, Disable, 0, nil, nil)
+	return g.change(ctx, scope, src, expected, Disable, 0, nil, nil, nil)
 }
 
-func (g *Registry) change(ctx context.Context, scope Scope, src Source, expected uint64, op Operation, revision int64, pkg *r.Package, document []byte) (Activation, error) {
+func (g *Registry) change(ctx context.Context, scope Scope, src Source, expected uint64, op Operation, revision int64, pkg *r.Package, document []byte, previous *Source) (Activation, error) {
 	var out Activation
 	err := g.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		actor, err := g.authorize(ctx, tx, scope, src, op)
@@ -302,7 +322,14 @@ func (g *Registry) change(ctx context.Context, scope Scope, src Source, expected
 			return ErrDependency
 		}
 		old, bound := active[src.Namespace]
-		if (bound && old.Source != src) || (!bound && op == Disable) {
+		if previous != nil {
+			if op != Publish || !bound || old.Source != *previous || !old.Disabled {
+				return ErrDenied
+			}
+			if row.Generation != expected {
+				return ErrConflict
+			}
+		} else if (bound && old.Source != src) || (!bound && op == Disable) {
 			return ErrDenied
 		}
 		next := old
@@ -343,9 +370,9 @@ func (g *Registry) change(ctx context.Context, scope Scope, src Source, expected
 			if row.Generation != expected {
 				return ErrConflict
 			}
-			if op == Publish && bound {
-				previous, err := store.Revision(old.Revision)
-				if err != nil || previous.Revision >= revision || old.Disabled {
+			if op == Publish && bound && previous == nil {
+				prior, err := store.Revision(old.Revision)
+				if err != nil || prior.Revision >= revision || old.Disabled {
 					return ErrConflict
 				}
 			}
@@ -400,7 +427,7 @@ func (g *Registry) validateActivation(ctx context.Context, tx *gorm.DB, store *r
 		}
 	}
 	for _, res := range f.deps.Resources {
-		if err := g.live(ctx, tx, scope, src, res); err != nil {
+		if _, err := g.live(ctx, tx, scope, src, res); err != nil {
 			return err
 		}
 	}

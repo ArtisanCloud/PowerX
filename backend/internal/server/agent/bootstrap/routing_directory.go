@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -15,7 +16,9 @@ import (
 	r "github.com/ArtisanCloud/PowerX/pkg/corex/agent/routing"
 	capmodel "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/capability_registry"
 	plugininstall "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/plugin_install"
+	settings "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/setting"
 	repo "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/agent"
+	settingrepo "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/setting"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
 	"github.com/ArtisanCloud/PowerX/pkg/plugin_mgr"
 	"github.com/ArtisanCloud/PowerX/pkg/utils"
@@ -27,19 +30,36 @@ import (
 // Additional executor types require a trusted Directory mapping. An arbitrary
 // logical key never becomes a URL, flow dispatch or free-form RPC request.
 type routingDirectory struct {
+	// 无进程的目录可显式提供版本。实际装配始终读取已登记的当前插件。
 	version func(context.Context, string) (string, error)
 }
 
-func activePluginVersion(ctx context.Context, id string) (string, error) {
+func (d routingDirectory) active(ctx context.Context, tx *gorm.DB, scope routing.Scope, id string) (plugin_mgr.Plugin, error) {
+	if d.version != nil {
+		version, err := d.version(ctx, id)
+		return plugin_mgr.Plugin{ID: id, Version: version}, err
+	}
 	manager := pluginmanager.CurrentPluginManager()
 	if manager == nil {
-		return "", routing.ErrDependency
+		return plugin_mgr.Plugin{}, routing.ErrDependency
 	}
 	plugin, err := manager.Get(ctx, id)
-	if err != nil || plugin.ID != id || plugin.State != plugin_mgr.StateEnabled || plugin.Version == "" {
-		return "", routing.ErrDependency
+	if err != nil || plugin.ID != id || plugin.State != plugin_mgr.StateEnabled ||
+		plugin.Version == "" || plugin.Revision == "" || plugin.ActivationID == "" {
+		return plugin_mgr.Plugin{}, routing.ErrDependency
 	}
-	return plugin.Version, nil
+	// A healthy process can still be disabled for this tenant. Pin the tenant
+	// binding as well, including a disable/re-enable between plan and dispatch.
+	// A credential update invalidates pending work without reading its secret.
+	var instance settings.PluginInstanceConfig
+	if tx.WithContext(ctx).Select("id", "updated_at").
+		Where("tenant_uuid = ? AND plugin_id = ? AND key = ? AND enabled = ? AND status = ?",
+			scope.Tenant.String(), id, settingrepo.KeyClientCredentials, true, settings.PluginInstanceStatusEnabled).
+		Take(&instance).Error != nil || instance.ID == 0 || instance.UpdatedAt.IsZero() {
+		return plugin_mgr.Plugin{}, routing.ErrDependency
+	}
+	plugin.ActivationID = fmt.Sprintf("%s/%d/%d", plugin.ActivationID, instance.ID, instance.UpdatedAt.UnixNano())
+	return plugin, nil
 }
 
 func (d routingDirectory) Authorize(ctx context.Context, tx *gorm.DB, scope routing.Scope, source routing.Source, op routing.Operation) (string, error) {
@@ -63,11 +83,12 @@ func (d routingDirectory) Authorize(ctx context.Context, tx *gorm.DB, scope rout
 	if op != routing.Disable {
 		switch source.Kind {
 		case "plugin":
-			version, err := d.version(ctx, source.Namespace)
+			current, err := d.active(ctx, tx, scope, source.Namespace)
 			var installed plugininstall.Installation
-			if err != nil || tx.WithContext(ctx).Select("uuid", "version").
+			if err != nil || tx.WithContext(ctx).Select("uuid", "version", "installed_revision").
 				Where("tenant_uuid = ? AND plugin_id = ? AND status = ?", scope.Tenant.String(), source.Namespace, "succeeded").
-				Order("id DESC").Take(&installed).Error != nil || installed.UUID != source.ID || installed.Version != version {
+				Order("id DESC").Take(&installed).Error != nil || installed.UUID != source.ID || installed.Version != current.Version ||
+				installed.InstalledRevision != current.Revision {
 				return "", routing.ErrDenied
 			}
 		case "agent", "tenant":
@@ -140,9 +161,10 @@ func (d routingDirectory) binding(ctx context.Context, tx *gorm.DB, scope routin
 			return fail()
 		}
 	}
+	var publisher plugin_mgr.Plugin
 	if rec.PluginID != "com.powerx.core" && rec.PluginID != "com.corex" {
-		v, err := d.version(ctx, rec.PluginID)
-		if err != nil || v != rec.PluginVersion {
+		publisher, err = d.active(ctx, tx, scope, rec.PluginID)
+		if err != nil || publisher.Version != rec.PluginVersion {
 			return fail()
 		}
 	}
@@ -195,6 +217,7 @@ func (d routingDirectory) binding(ctx context.Context, tx *gorm.DB, scope routin
 		return fail()
 	}
 	return routing.Resource{Target: r.Target{Type: "capability", ID: id}, UUID: rec.UUID,
+		Installation: publisher.Revision, Activation: publisher.ActivationID,
 		Binding:       r.Binding{Version: rec.PluginVersion, Policy: minimum, CanResolve: meta.Role == "resolver"},
 		BindingDigest: hash, PermissionCode: meta.Permission, Fields: meta.Fields, PublicValues: meta.Public,
 		RequiresObject: meta.Inspector != "", ExclusiveGroup: meta.ExclusiveGroup}, meta, nil
@@ -216,6 +239,16 @@ func (d routingDirectory) Resolve(ctx context.Context, tx *gorm.DB, scope routin
 	if err != nil || (info.Role != "target" && info.Role != "resolver") || (version != "" && resource.Binding.Version != version) {
 		return routing.Resource{}, routing.ErrDependency
 	}
+	// 启用身份仅固定在一次运行中。重新启用允许新计划，不能恢复旧计划。
+	if source.Kind == "plugin" {
+		current, err := d.active(ctx, tx, scope, source.Namespace)
+		if err != nil {
+			return routing.Resource{}, routing.ErrDependency
+		}
+		if current.ActivationID != "" {
+			resource.Activation = current.ActivationID + "/" + resource.Activation
+		}
+	}
 	for _, aux := range []struct {
 		id, role string
 		binding  *routing.ReadBinding
@@ -231,7 +264,11 @@ func (d routingDirectory) Resolve(ctx context.Context, tx *gorm.DB, scope routin
 		if err != nil || meta.Role != aux.role {
 			return routing.Resource{}, routing.ErrDependency
 		}
-		*aux.binding = routing.ReadBinding{ID: aux.id, UUID: bound.UUID, Version: bound.Binding.Version, PermissionCode: bound.PermissionCode, BindingDigest: bound.BindingDigest}
+		*aux.binding = routing.ReadBinding{ID: aux.id, UUID: bound.UUID, Version: bound.Binding.Version, PermissionCode: bound.PermissionCode,
+			BindingDigest: bound.BindingDigest, Installation: bound.Installation}
+		if bound.Activation != "" {
+			resource.Activation += "/" + aux.role + "/" + bound.Activation
+		}
 	}
 	return resource, nil
 }
