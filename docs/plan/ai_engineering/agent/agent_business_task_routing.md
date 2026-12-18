@@ -1,6 +1,6 @@
 # PowerX Agent 可扩展业务任务分发机制
 
-**设计与隔离实现 v1 · 2026-12-18**　适用于 024 Agent Runtime。Core 已接入内部注册、决策、031 执行和事件投影，公开传输维持原合同。[Framework 021 的同步端口与双入口样例](../../../../specs/024-ai-engineering-skills/business-routing-acceptance.md#framework-021)已通过隔离联测，路由注册仍限 Core 内部。真实插件生命周期和部署尚待验证。本文定义扩展点和责任边界，字段以 [v1 合同](../../../../specs/024-ai-engineering-skills/contracts/business-routing-contract.md) 为准。开发者可从[接入指南](../../../guides/develop/agent-business-routing.md)开始。
+**设计与隔离实现 v1 · 2026-12-18**　适用于 024 Agent Runtime。Core 已接入内部注册、决策、031 执行和事件投影，公开传输维持原合同。[Framework 021 的同步端口与双入口样例](../../../../specs/024-ai-engineering-skills/business-routing-acceptance.md#framework-021)已通过隔离联测，路由注册仍限 Core 内部。[两款专用插件的生命周期](../../../../specs/024-ai-engineering-skills/business-routing-acceptance.md#routing-live)已在 Home 隔离目录验证，共享实例未更新。本文定义扩展点和责任边界，字段以 [v1 合同](../../../../specs/024-ai-engineering-skills/contracts/business-routing-contract.md) 为准。开发者可从[接入指南](../../../guides/develop/agent-business-routing.md)开始。
 
 ## 1. 业务问题
 
@@ -120,7 +120,7 @@ Planner 只能在授权快照内展开任务。Skill 准备阶段负责字段提
 
 执行前按目标真实副作用合并平台、租户、分类、路由和能力约束。确认和人工审批分别满足，任一明确拒绝即停止。执行后依据回执核验事实、脱敏和回复可见性。同步、Worker、重规划、审批恢复都要经过同样的执行前检查。
 
-**Core 进度**　托管 Agent 按已发布的 Skill 依赖授权。同步、Worker 和委派使用执行前检查，恢复按任务摘要消费审批。隔离用例覆盖同插件不同 Agent、跨租户对象、缺审批、撤权和伪造判断。正式启用前需审查真实授权差异，按 T219 在隔离租户核验插件生命周期。
+**Core 进度**　托管 Agent 按已发布的 Skill 依赖授权。同步、Worker 和委派使用执行前检查，恢复按任务摘要消费审批。隔离用例覆盖同插件不同 Agent、跨租户对象、缺审批、撤权和伪造判断。T219 验证了来源、目标和租户任一停用时的旧任务拒绝。正式启用前仍需审查目标租户的授权差异、依赖与回退条件。
 
 ## 10. 多轮状态
 

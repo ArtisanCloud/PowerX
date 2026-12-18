@@ -49,7 +49,48 @@ powerx-home web-test tests/unit/agent/plugin-grants.spec.ts
 '
 ```
 
-测试使用内存 SQLite、进程内 Redis 模拟器、测试能力、固定模型输出和受控身份。隔离通过后仍需在授权范围内另行验证 PostgreSQL 迁移、真实模型与插件、应用版本切换和回退。
+上述回归使用内存 SQLite、进程内 Redis 模拟器、测试能力、固定模型输出和受控身份。专用插件生命周期单独验证。实际启用仍需另行核对 PostgreSQL 迁移、真实模型与业务插件、应用版本切换和回退。
+
+<a id="routing-native"></a>
+
+## T219 专用原生插件复验
+
+仅在获准运行两款测试插件的 Home 隔离目录执行。命令从 Mac 的 Core 仓库发起，使用[验收清单](business-routing-acceptance.md#routing-live)所列固定提交。宿主使用进程内 SQLite 和测试 STS，两款插件各自监听一个回环端口。无需启动标准 Core、准备业务租户或导入密钥。
+
+```sh
+ref=dd548bfdd803f7b0d850bf3bca288a1a2a1e26ca
+~/.local/bin/home-build doctor
+~/.local/bin/home-build --list --ref "$ref" backend
+~/.local/bin/home-build --ref "$ref" backend -- bash -euc '
+  set -o pipefail
+  [[ $(hostname -s) == home-pc-ubuntu && $(pwd -P) == /data/runtime/home-build-"$UID"/job.????????/src/backend ]]
+  [[ "$TMPDIR" == "${PWD%/src/backend}/tmp" && -O "$TMPDIR" && ! -L "$TMPDIR" ]]
+  for part in /data:30 /:15; do
+    [[ $(df -BG --output=avail "${part%:*}" | tail -1 | tr -dc "[:digit:]") -gt ${part#*:} ]]
+  done
+  cmd=(env GOWORK=off GOPROXY=off GOTOOLCHAIN=local GOFLAGS="-p=4 -mod=readonly"
+       GIN_MODE=release POWERX_ROUTING_ACCEPTANCE=1 NO_PROXY=127.0.0.1,localhost
+       go test -tags=routing_acceptance -race -vet=all -count=1 -timeout=240s -v
+       -run "^TestBusinessRoutingPluginLifecycle$" ./internal/infra/plugin/manager)
+  if [[ -z ${XDOCKER_JOB_ID:-} ]]; then
+    cmd=(python3 -IB /data/workspace/X/XDocker/scripts/workstation-run.py
+         --project PowerX --kind build --source ssh -- "${cmd[@]}")
+  fi
+  code=0
+  "${cmd[@]}" > "$TMPDIR/acceptance.log" 2>&1 || code=$?
+  grep -E "T219 (proof|process)|^\[XDocker\]|^--- (PASS|FAIL)|^FAIL|^ok" "$TMPDIR/acceptance.log" || exit 1
+  [[ "$code" == 0 ]] || exit "$code"
+  grep -q "^--- PASS: TestBusinessRoutingPluginLifecycle " "$TMPDIR/acceptance.log"
+  grep -Fq "\"event\":\"totals\"" "$TMPDIR/acceptance.log"
+  grep -Fq "\"event\":\"cleanup\"" "$TMPDIR/acceptance.log"
+'
+```
+
+[用例](../../backend/internal/infra/plugin/manager/business_routing_lifecycle_test.go)只在 Linux、显式构建标签和进程开关都具备时运行。核对以下结果。
+
+- `package` 的归档和可执行文件各有独立摘要，`rollback` 复用原归档。每次启动都核对实际 PID、端口、可执行文件、安装修订和启用编号。
+- `binding` 的授权和租户覆盖保持一致。`read` 的操作号、审计 Trace、业务回执可逐项关联，重放不增加业务查询。`denied` 逐项给出拒绝原因和新增读取数。
+- `totals` 应为 16 次读取、0 次业务写入，剩余插件为 0。`cleanup` 确认 8 次启动对应的进程和监听均已释放。任务退出后复核回执中的隔离目录和进程归属，按 Home 规范仅归档脱敏证据。
 
 ## 1. 前置条件
 

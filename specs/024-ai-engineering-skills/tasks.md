@@ -494,7 +494,7 @@ Task: "默认版本解析集成测试（T034）"
 
 ## Phase 26 — Agent 可扩展业务任务分发（2026-12-18，Core 已完成隔离验证）
 
-对应 [US9、FR-087～096、SC-032～034](spec.md) 和 [v1 合同](contracts/business-routing-contract.md)。T210～T217 的勾选范围是 Core 源码和隔离验证。详见[验收记录、拒绝矩阵与未验证项](business-routing-acceptance.md)。T218 覆盖 Framework 021 合同、样例与跨仓隔离联测。T219 的真实插件生命周期和运行环境切换尚未执行。
+对应 [US9、FR-087～096、SC-032～034](spec.md) 和 [v1 合同](contracts/business-routing-contract.md)。T210～T217 的勾选范围是 Core 源码和隔离验证。详见[验收记录、拒绝矩阵与未验证项](business-routing-acceptance.md)。T218 覆盖 Framework 021 合同、样例与跨仓隔离联测。T219 已在 Home 隔离租户验证两款专用插件的真实安装、跨插件查询、升级和回滚。未切换共享运行实例。
 
 - [x] T210 建立离线 Schema 与语义校验用例。覆盖合同所有正反例、可扩展 ID、重复键、缺失布尔字段和非法引用。确定传输版本、兼容和授权矩阵。
 - [x] T211 收窄插件托管 Agent 授权。核对按插件生成的 grants 与同插件默认放行路径，迁移前列出受影响绑定。验证同插件只读 Agent 不可调用写能力，跨租户候选不可见。
@@ -505,7 +505,7 @@ Task: "默认版本解析集成测试（T034）"
 - [x] T216 将多目标决定接入 Planner、SkillState 与 031 调度。覆盖条件跳过、确认消费、任务幂等、结果未知对账及撤权。
 - [x] T217 接入脱敏 Trace、实时事件、历史和回复规划。验证成功、部分完成、被拒绝及断线续订，无重复执行和后台周期轮询。
 - [x] T218 交付 Framework 021 合同与样例，对齐注册主体、STS 和必要的 Host 授权声明。按[接入指南](../../docs/guides/develop/agent-business-routing.md)核对两种运行模式。
-- [ ] T219 在隔离租户完成跨插件、升级、停用、卸载和回滚验收。记录不可变版本、授权快照、请求及回执引用、执行次数和失败原因。单列真实运行与模拟结果。
+- [x] T219 在隔离租户完成跨插件、升级、停用、卸载和回滚验收。记录不可变版本、授权快照、请求及回执引用、执行次数和失败原因。单列真实运行与模拟结果。
 
 **T210 隔离验收**　2026-12-17 在 `home-pc-ubuntu` 验证基于 `2e0d49435dddf0ba359e019cd0529809a4a5cafa` 的后端工作区快照，SHA-256 为 `e1c9547cc980653a0b1ca30cba0ed4b6d179117f3b23fef1f1e4eee144b864c3`。五个包的定向竞态回归通过，路由包语句覆盖率 97.2%。修正内存 SQLite 测试连接竞争后，断线和显式取消连续 10 轮通过。仓库级校验核对三份 Schema、三个文档示例及 Session OpenAPI。Go 格式、`go vet` 与隔离 `capability-check` 通过。见[复验步骤](quickstart.md#routing-offline)和[校验边界](contracts/business-routing-contract.md#6-离线校验顺序)。本项未接入线上路由、变更授权或部署服务。
 
@@ -521,4 +521,6 @@ Task: "默认版本解析集成测试（T034）"
 
 **T218 跨仓隔离验收**　2026-12-18 使用 Core `5a9f427e` 与 PowerXPlugin `013bf70f`，Framework 021 的 T064～T068 已完成，指南与复验记录见 `c5ef51c9`。local 与 delegated 分别核对同插件、跨插件目标和两种执行路径，八组通过。注册由受信任的 Core 管理适配器执行，插件 STS 不能自行发布路由。详见[接入指南](../../docs/guides/develop/agent-business-routing.md#framework-routing)和[隔离回执](business-routing-acceptance.md#framework-021)。
 
-**下一项 T219**　须先确认获准的隔离租户、两版真实插件、目标发布者与回退路径，按[运行验收清单](business-routing-acceptance.md#routing-live)核对实际安装、升级、跨插件授权、停用、卸载和回滚。模拟状态变更单列，不计入真实验收。
+**T219 专用插件隔离验收**　2026-12-18 在 `home-pc-ubuntu` 复验 Core `dd548bfd`。两款插件分别运行 1.0.0 和 2.0.0，覆盖停用再启用、升级、原包回滚与逻辑卸载。16 次读取各有独立回执和审计记录，重放新增读取 0 次，21 次拒绝未产生业务读取，业务写入 0 次。详见[实测记录和模拟边界](business-routing-acceptance.md#routing-live)与[复验命令](quickstart.md#routing-native)。
+
+**阶段边界**　T210～T219 的源代码与隔离验收已完成。下一阶段如需在现有实例启用，先按[迁移预检](../../docs/guides/develop/agent_permission_governance.md)只读核对目标租户的托管 Agent 授权差异、安装修订、数据库兼容性及可用回退版本，逐项确认后再安排切换。此次未授权该实例的变更。

@@ -1,10 +1,10 @@
 # 业务任务分发 · Core 与 Framework 隔离验收
 
-2026-12-18 在 `home-pc-ubuntu` 验证 [Phase 26 的 T210～T218](tasks.md#business-routing)。下文分别记录 Core 实现与构建、[Framework 021 双模式联测](#framework-021)及[真实插件验收的前置条件](#routing-live)。T219 尚未执行。
+2026-12-18 在 `home-pc-ubuntu` 完成 [Phase 26 的 T210～T219](tasks.md#business-routing) 隔离验收。下文分别记录 Core 实现与构建、[Framework 021 双模式联测](#framework-021)和[两款原生插件的生命周期](#routing-live)。未切换共享运行实例。
 
 ## 可复核的源码与范围
 
-在 `024-ai-engineering-skills` 上从 `2e0d49435dddf0ba359e019cd0529809a4a5cafa` 继续开发。最终后端代码为 `43d7ce7b985bd57ddc272fedd50ef9a9a0bbe768`。下表的 SHA-256 由 Home 隔离工具记录，均为源码快照标识。未生成或保留发布包。
+在 `024-ai-engineering-skills` 上从 `2e0d49435dddf0ba359e019cd0529809a4a5cafa` 继续开发。T210～T217 的后端代码为 `43d7ce7b985bd57ddc272fedd50ef9a9a0bbe768`。下表的 SHA-256 由 Home 隔离工具记录，均为源码快照标识。未生成或保留发布包。
 
 | 验证对象 | 来源 | 快照 SHA-256 |
 | --- | --- | --- |
@@ -54,7 +54,7 @@
 
 跳过项单列。后端为真实发布证据 1 项、Redis 实例及 AOF 演练 3 项、仅供子进程运行的辅助用例 1 项、真实 Ollama 3 项、PostgreSQL 迁移与并发 1 项、外部插件描述符 1 项。前端的 `actual-evidence-refresh.spec.ts` 需要真实插件导出证据。以上均未计为通过。
 
-## Home 运行边界与交接
+## T210～T217 的 Home 运行边界与交接
 
 `home-build` 和 `powerx-home` 此次沿用各自的项目入口，工具回执有完整路径、版本和源码摘要，两者均未接入 XDocker 工作站调度。末轮任务开始后收到新的调度约定，未再次排队。下列回执均归属 PowerX Core T210～T217，Home 执行用户为 `michael`（UID 1000）。部分回执未提供创建时刻，用途和版本以本页上表为准。
 
@@ -105,16 +105,62 @@ framework_ref=013bf70ffb257c6bb866802e61ab9b156b742585
 
 <a id="routing-live"></a>
 
-## T219 · 真实插件验收清单（待执行）
+## T219 · 两款专用原生插件的隔离验收
 
-**前置条件**　明确获准的隔离租户、环境及允许的插件操作，核实 Core 已有可用注册入口、受信任的按钮消费者、[模型迁移与兼容性](data-model.md#routing-execution)、两个不可变的插件版本、独立目标发布者和可执行的回退方案。若步骤需要新增授权、迁移或切换共享实例，必须先落实对应授权与恢复方案。不要在共享业务租户执行演练。
+2026-12-18，`home-pc-ubuntu`，执行用户 `michael`（UID 1000）。本轮获准的范围是两款验收插件、同时最多两个进程及两个回环端口，使用合成租户和内存 SQLite。标准 Home 的三个托管插件没有参与。可按[隔离复验步骤](quickstart.md#routing-native)重跑。
 
-| 阶段 | 需要保留的证据与通过标准 |
-| --- | --- |
-| 准备与安装 | 记录环境、操作者、时间、Core 与插件提交及制品摘要、安装 UUID、受管 Agent、修订、绑定代次、租户覆盖和脱敏的最小授权快照。确认只使用测试对象 |
-| 同源和跨插件 | 每个目标分别执行文本、同轮重放与按钮。记录请求号、调用号、Trace、回执、目标发布者和业务计数。重放新增读取为 0，两个入口合计 2 次读取，业务写入为 0 |
-| 越权与升级 | 对未获准的 Agent、其他租户的测试对象和错误发布者逐项核对拒绝原因和零读取。版本切换后旧计划不能静默使用新能力。记录新修订及已核准的新请求 |
-| 停用与卸载 | 对停用、重新启用、卸载前已经规划的请求分别核对执行前拒绝。记录实际安装状态、授权变化及零新增调用 |
-| 回滚与收尾 | 按已批准的回退方案恢复兼容版本，核对受管 Agent、租户覆盖、授权差异和两次新查询的回执。确认未遗留临时服务或数据，运行证据与模拟结果分开归档 |
+### 版本和实测边界
 
-本次未执行上述真实环境操作。不得把隔离测试生成的 UUID 当作运行环境证据。
+Core 及两款验收插件都从 `dd548bfdd803f7b0d850bf3bca288a1a2a1e26ca` 构建。Home 的 3,929 个后端文件清单 SHA-256 为 `a97e3da7bf821d6653150f2cfc59fe685f160331daaa47d1ffb2e8751bbedc1e`。另取同一提交的合同原文和三份 JSON Schema，按路径排序的 `sha256sum` 清单摘要为 `de48d2dfe4ef8e172bb5f40ca15438ebfa3630d924b24a98e80af3df71102e6c`。调度号 `6570f8b9339f4b4ab4db1dddb2d67c76`，工作目录 `/data/runtime/home-build-1000/job.jc27Bgx7/src/backend`。运行时间为 06:35:10 至 06:39:07 UTC。
+
+| 插件 | 版本 | 压缩包字节数 | tar.gz SHA-256 |
+| --- | --- | ---: | --- |
+| `com.example.craft` | 1.0.0 | 3383716 | `0466b32df39b6806802df94eef152890dbbcef52815922a65387d1b61761ce68` |
+| `com.example.craft` | 2.0.0 | 3383715 | `e3e425d69eae68f6ff1a23e214ee3e3694593693da4d3878c2017abf4a805202` |
+| `com.example.supplier` | 1.0.0 | 3383723 | `1e3b81d6ca90dd941f58abaebad8f7884a8f5dba8e8b9637d3c58eabfc80b05f` |
+| `com.example.supplier` | 2.0.0 | 3383729 | `4c324fe4d0d4f091f25f68b421fb832224a133f5781649bfddff0d82beb928ba` |
+
+两个发布者为 `publisher-craft` 和 `publisher-supplier`。两款插件使用同一份[原生插件代码](../../backend/internal/infra/plugin/manager/testdata/business_routing/main.go)按插件身份和版本分别编译。工作区定向复验与固定提交复验逐一比对，四个包及其可执行文件的摘要均与各自上轮结果一致。Core 校验包的 SHA-256 并解压后，用例通过插件管理器调用 `InstallFromFile`、`Disable`、`Enable`、`Upgrade` 和 `Uninstall`。逐次核对安装目录、`/proc/<pid>/exe` 和宿主固定的执行文件摘要。以同一批不可变 v1 压缩包回滚，产生新安装修订。卸载为逻辑卸载，随后回收整个隔离目录。
+
+- **实际执行**　[插件生命周期用例](../../backend/internal/infra/plugin/manager/business_routing_lifecycle_test.go)使用真实插件管理器、监督进程和回环 HTTP。两个插件在监听前将样品库设为只读，用数据库变更计数检查业务写入，另行写入回执。Core 实际执行 STS 交换与签名校验、租户启停及活跃实例检查、内部注册、决策、精确授权、能力分发、回执校验与审计。每笔读取按原请求、计划和操作号交叉核对插件回执、任务、操作及 Trace。
+- **测试提供**　[隔离宿主](../../backend/internal/infra/plugin/manager/routing_host_acceptance_test.go)准备租户、Agent、授权和注册样本。管理器完成安装后，将成功记录写入内存库。卸载回调在内存库停用授权和注册。确定性选择器替代外部模型，内部动作通过 `DecodeAction`，四个固定的类型化能力只映射到已校验的测试进程。没有开放通用 HTTP 转发或新的插件管理接口。
+- **范围外**　未测试真实市场下载和签名、生产安装队列、真实卸载权限同步、PostgreSQL 迁移、外部模型、线上插件或公开按钮传输。031 与 Framework 的测试使用此前的隔离夹具，和本节原生插件结果分别计数。
+
+### 回执和拒绝
+
+| 阶段 | 绑定代次 | 样品结果 | 同源读取 | 跨插件读取 | 重放新增读取 | 业务写入 |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| 初装 1.0.0 | 1 | `pending` | 2 | 2 | 0 | 0 |
+| 原安装停用后重新启用 | 1 | `pending` | 2 | 2 | 0 | 0 |
+| 升级 2.0.0 | 3 | `ready` | 2 | 2 | 0 | 0 |
+| 原包回滚 1.0.0 | 5 | `pending` | 2 | 2 | 0 | 0 |
+
+每个目标各运行一次文本查询和一次动作，逐次重放。共核对 16 个独立操作、16 张回执、52 次对象检查和 68 条完成的能力审计记录。升级和回滚时先替换供应商，核对仅目标变化就能阻止旧调用。来源换版后，原绑定停用，管理员按[安装交接](../../docs/guides/develop/agent-business-routing.md#routing-rebind)显式重新绑定。受管 Agent、四条 Agent 授权的 UUID、调用方 STS 的四项权限及租户覆盖 UUID 均未改变，覆盖代次始终为 1。
+
+| 拒绝条件 | 次数 | 原因 | 新增业务读取 |
+| --- | ---: | --- | ---: |
+| 目标租户实例停用、停用后再启用 | 2 | `routing.revoked` | 0 |
+| 同插件未获授权的 Agent | 1 | `routing.unavailable` | 0 |
+| 其他租户的测试样品 | 1 | `routing.object_denied` | 0 |
+| 错误或空发布者、撤销读取或检查权限、停用租户注册 | 5 | `routing.revoked` | 0 |
+| 来源和目标分别停用、重新启用 | 4 | `routing.revoked` | 0 |
+| 升级和回滚时分别更换目标、更换来源、交接绑定 | 6 | `routing.revoked` | 0 |
+| 卸载目标、卸载来源 | 2 | `routing.revoked` | 0 |
+
+此外，错误归档摘要、错误发布者和错误执行文件摘要均遭拒。四次替换、两次卸载先验证活跃租户阻止操作并保留原进程，再在测试租户完成停用。服务主体不能直接发布或交接绑定。正常卸载后两款插件均从注册表移除，测试回调分别停用两条授权和两条注册。
+
+### 回归与构建
+
+修复前，进程重新启用及仅租户实例停用均曾让旧请求返回 `routing.receipt_verified`。同版本下安装修订不符也曾通过来源检查。修复后，来源、目标及辅助能力在规划和执行时均按当前安装与启用身份复核。即使变化只涉及判断器未选中的分支，旧任务也不能使用原审批或继续对账。更新租户凭据记录也会使旧任务失效。
+
+- Go 1.26.7，固定提交的 7 个包通过 `-race -vet=all -count=1`。合同及路由 31 个顶层用例、148 个子用例，插件管理与启动装配 15 个顶层用例、10 个子用例，能力和同步／Worker 14 个顶层用例、26 个子用例。另有 1 个显式启用的原生生命周期用例。合计 61 个顶层用例和 184 个子用例通过，无跳过。18 个 Go 文件的 `gofmt` 及相关包的 `go vet` 通过。
+- Core 同一后端快照与 Framework `c5ef51c9a72bd9a75ff1a8b43ed2fb7e5722e9c4` 重新联测。SDK 的七包竞态和静态检查通过，双模式八组通过，四组持久化场景从快照恢复。调度号 `7088081b5fea49aaa24eb4df2cc1df95`，目录 `/data/runtime/home-build-1000/job.sTao4UIj/`。两个仓库的未提交改动均未进入联测。
+- `powerx-home build dd548bfdd803f7b0d850bf3bca288a1a2a1e26ca` 在 `/data/runtime/home-build-1000/job.xbwkdsqK/` 使用同一提交完成 Linux amd64 静态构建。ELF Build ID 为 `a27296411d813ec410de4116bd8c2d01add458a0`。`powerx` 的 SHA-256 为 `9fe62a2db1d9430a61e6328ba6fd78332e3800ebbdf6bd2b0a9d2383349f0104`，`powerx.build.json` 为 `2a2e857d6a2290012081278a85c31c47f9c059ecbec996864a68c1eff9fd64d7`。两项清单核验均通过。该构建入口尚未接入 XDocker，已在联测结束后单独运行。
+
+### 归档与收尾
+
+Home 受限归档目录为 `/data/backups/migrations/PowerX/20261218-065010-T219-routing/`，备份调度号 `262be78f4fd84928a426d520684e5bde`。`business-routing-t219.json` 保存 74 条脱敏事件及核验记录，SHA-256 为 `3fc04740d7e583ebf1d667164ded828b6360efba762dcb64bb4c4ce6db22db12`。在该目录回读并执行 `sha256sum -c SHA256SUMS` 已通过。归档中的租户、授权和调用标识只对应本次隔离样本。
+
+共核对 12 个隔离目录、28 次原生插件启动和 1 个跨仓联测进程、32 个回环端口（插件 28 个、联测 4 个）。目录均已回收，进程已退出，各端口已释放。未发现相关锁、可见文件引用、容器挂载、临时卷或 systemd 引用。插件验收未连续测量磁盘峰值。单独构建 Core 时临时目录曾占用 2.4 GiB，构建后已回收。保留工具管理的共享缓存，收尾时 `/data` 可用 438 GiB。
+
+`powerx-home dev status` 显示标准 Home 前后端仍为 `image-c748e80ae3f8`，均无上一开发版本。原有三个托管插件的 PID 未变。没有写入运行数据库、调整共享授权、切换实例、制作正式发布包或部署到 200。实际启用前应先核对[授权差异](../../docs/guides/develop/agent_permission_governance.md)、安装修订、数据库兼容性及可用回退版本。
