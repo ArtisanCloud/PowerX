@@ -1,11 +1,11 @@
 [
   {
     "name": "core",
-    "checksum": "310a2566cbb649a2ea1c1145b922a5a80a7049cccc85499a1081c42cfcb66462"
+    "checksum": "743ce27a429f3c822bf69313c0d5e112e5df9b8347897ad92e8cbac266b8185e"
   },
   {
     "name": "agent",
-    "checksum": "65b34ca2b7940532a23dc883067d3372a22f6bba5c6f17483525e33f76c4cf31"
+    "checksum": "15c879bc4555b1e3faa96811db93065b534cec1c5260b1e94716dd0e42f9153f"
   },
   {
     "name": "knowledge",

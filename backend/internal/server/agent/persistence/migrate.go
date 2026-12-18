@@ -12,6 +12,35 @@ import (
 	"strings"
 )
 
+// MigrateRoutingApprovalFields 限定迁移只为已有审批增加任务绑定和消费字段。
+// 不回填旧审批的有效期，也不运行其他 Agent 数据修复。
+func MigrateRoutingApprovalFields(tx *gorm.DB) error {
+	if tx == nil || tx.Statement == nil {
+		return gorm.ErrInvalidTransaction
+	}
+	if _, ok := tx.Statement.ConnPool.(gorm.TxCommitter); !ok {
+		return gorm.ErrInvalidTransaction
+	}
+	approval := &dbmodel.AgentCapabilityApproval{}
+	m := tx.Migrator()
+	if !m.HasTable(approval) {
+		return fmt.Errorf("agent capability approval table is required")
+	}
+	for _, field := range []string{"TaskDigest", "ExpiresAt", "ConsumedAt"} {
+		if !m.HasColumn(approval, field) {
+			if err := m.AddColumn(approval, field); err != nil {
+				return err
+			}
+		}
+		if field != "TaskDigest" && !m.HasIndex(approval, field) {
+			if err := m.CreateIndex(approval, field); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func MigrateAgentModels(db *gorm.DB) error {
 
 	if err := db.AutoMigrate(
