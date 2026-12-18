@@ -1,0 +1,39 @@
+{
+  "skill_id": "com.powerx.plugins.ecommerce.spu-status-query",
+  "provider": "com.powerx.plugins.ecommerce",
+  "version": "0.4.15-demo.1",
+  "title": "电商商品状态查询",
+  "description": "按一个完整 SPU 编码查询当前租户内获准商品的状态。缺少编码时请用户补充。",
+  "capability": "com.powerx.plugins.ecommerce.product.spu.status.read",
+  "intent_examples": [
+    "请查一下 SPU 编码 PX-DEMO-001 当前是什么状态",
+    "电商商品 PX-DEMO-002 处于什么状态"
+  ],
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "spu_code"
+    ],
+    "properties": {
+      "spu_code": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120
+      }
+    }
+  },
+  "action_required_args": {
+    "lookup": [
+      "spu_code"
+    ]
+  },
+  "executor": {
+    "type": "capability",
+    "capability": "com.powerx.plugins.ecommerce.product.spu.status.read",
+    "prepare_capability": "com.powerx.plugins.ecommerce.product.spu.status.prepare",
+    "action_map": {
+      "lookup": "com.powerx.plugins.ecommerce.product.spu.status.read"
+    }
+  }
+}

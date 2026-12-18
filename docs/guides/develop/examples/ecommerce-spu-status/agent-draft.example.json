@@ -1,0 +1,11 @@
+{
+  "env": "dev",
+  "key": "ecommerce-spu-status",
+  "name": "电商商品状态查询",
+  "status": "draft",
+  "ownerPluginId": "com.powerx.plugins.ecommerce",
+  "managedByPlugin": true,
+  "skillIds": [
+    "com.powerx.plugins.ecommerce.spu-status-query"
+  ]
+}

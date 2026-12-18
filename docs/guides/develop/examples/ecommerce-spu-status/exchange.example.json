@@ -1,0 +1,51 @@
+{
+  "text": "请查一下 SPU 编码 PX-DEMO-001 当前是什么状态",
+  "action": {
+    "action": "com.powerx.plugins.ecommerce.product.spu.status.show",
+    "inputs": {
+      "spu_code": "PX-DEMO-001"
+    }
+  },
+  "inspect": {
+    "request": {
+      "contract_version": 1,
+      "operation_uuid": "00000000-0000-4000-8000-000000000201",
+      "resource_version": "0.4.15-demo.1",
+      "inputs": {
+        "spu_code": "PX-DEMO-001"
+      }
+    },
+    "response": {
+      "tenant_uuid": "00000000-0000-4000-8000-000000000001",
+      "object_uuid": "00000000-0000-4000-8000-000000000101",
+      "object_version": "demo-revision-17",
+      "allowed": true,
+      "minimum": {
+        "effect": "read",
+        "risk": "low",
+        "confirmation": false,
+        "approval": false
+      }
+    }
+  },
+  "read": {
+    "request": {
+      "contract_version": 1,
+      "operation_uuid": "00000000-0000-4000-8000-000000000202",
+      "resource_version": "0.4.15-demo.1",
+      "inputs": {
+        "spu_code": "PX-DEMO-001"
+      },
+      "object_uuid": "00000000-0000-4000-8000-000000000101",
+      "object_version": "demo-revision-17"
+    },
+    "response": {
+      "tenant_uuid": "00000000-0000-4000-8000-000000000001",
+      "object_uuid": "00000000-0000-4000-8000-000000000101",
+      "operation_uuid": "00000000-0000-4000-8000-000000000202",
+      "receipt_uuid": "00000000-0000-4000-8000-000000000301",
+      "status": "completed",
+      "value": "draft"
+    }
+  }
+}

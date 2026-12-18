@@ -75,6 +75,8 @@ flowchart LR
 
 **本次查到的缺项**　Home 的电商插件 0.4.14 发布了 `com.powerx.plugins.ecommerce.product.configuration.read`，只登记了 `rest` 通道。Core 当前的业务分发还要求 `policy.business_routing` 和受支持的 `core_internal` 定型调用。该能力缺少这两项。Home 当时也没有对应的插件托管智能体、有效 Agent 能力授权或路由绑定。页面没有一键注册业务路由的开关。
 
+把[电商开发交接单](../../develop/ecommerce-spu-status-handoff.md)交给电商后端。第 7 节附精确查询、权限检查和读取回执的实现步骤，第 8 节列出双方应交回的证据。
+
 **接入人员要先完成的工作**
 
 1. 对照[接入指南](../../develop/agent-business-routing.md#core-routing)核对同租户安装、发布者和版本。用正式映射接入只读目标和必要的对象归属检查，声明允许返回的状态值。保留原 REST 调用。不能把任意 HTTP 请求直接交给智能体。
@@ -91,6 +93,7 @@ flowchart LR
 2. 打开[智能体管理](https://powerx.home.test/settings/ai/agents)，点 **全部分类**。把 **全部来源** 改成 **插件托管**，**全部状态** 改成 **启用**。在“搜索智能体名称、Key 或插件”中粘贴 `com.powerx.plugins.ecommerce`。结果会随输入变化。
 3. 查看数量和卡片。当前预期为 **0 个**，提示“当前分类下没有符合筛选条件的智能体”。可再将状态改回 **全部状态**，排除只存在草稿或停用记录的情况。加载失败、权限不足与零条结果要分别记录。
 4. **仅 Root 可选**　打开[插件能力](https://powerx.home.test/settings/ai/capability-registry)，点 **重置**。在“搜索能力 ID、标题或意图”输入 `com.powerx.plugins.ecommerce.product.configuration.read`，插件 ID 填 `com.powerx.plugins.ecommerce`，保留“全部协议”和“插件能力”，点 **应用筛选**。核对“插件”列中的版本及 `published`，再看“接入通道”。本次是 0.4.14 和 `rest`。已发布只说明插件提供了查询服务。
+5. **接入后再核对新能力**　按交接单中的提案，分别搜索 `com.powerx.plugins.ecommerce.product.spu.status.inspect` 和 `com.powerx.plugins.ecommerce.product.spu.status.read`。若实际 ID 不同，以接入方交付的清单为准。两项都应属于该电商插件的同一在用版本。请 Core 确认受控调用和路由已接通。
 
 **没有匹配的已启用智能体，或接入人员还没确认路由，就停在这里。** 不点“新建智能体”，不在“配置权限”里勾选或保存。即使已有普通智能体能回答商品问题，也无法据此确认它调用了电商插件。
 

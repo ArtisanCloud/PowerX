@@ -1,6 +1,6 @@
 # 插件业务分发接入指南
 
-在 Home 核对电商接入时，请先按[商品状态查询操作指南](../features/024-ai-engineering-skills/usecase-ecommerce-product-status.md#check-now)查看实际菜单和可用智能体。下文的打样插件与电商插件使用不同的测试数据。
+在 Home 核对电商接入时，请先按[商品状态查询操作指南](../features/024-ai-engineering-skills/usecase-ecommerce-product-status.md#check-now)查看实际菜单和可用智能体。电商开发与 Core 接入人员请按[电商开发交接单](ecommerce-spu-status-handoff.md)核对五份样例与分工。下文的打样插件与电商插件使用不同的测试数据。
 
 ## 1. 功能背景与目标
 
@@ -80,8 +80,8 @@ flowchart LR
 
 | 动作与入口 | 预期 | 失败处理 |
 | --- | --- | --- |
-| 插件后端按 [Bridge 指南](plugin_agent_skill_bridge.md) 发布能力并通过 `POST /api/v1/admin/skills/plugin-registry/sync` 同步 Skill | 记录可运行的 Skill ID | 查发布状态、依赖及同步权限 |
-| 经授权代理调用 `POST /api/v1/admin/agents`，带 `key`、`name`、`env`、`ownerPluginId`、`managedByPlugin: true`、`skillIds`，先使用 `status: draft` | 持久化返回的 Agent UUID 和同步状态 | 出错先查是否已创建部分记录，已有 UUID 走 `PATCH /api/v1/admin/agents/{uuid}` 更新 |
+| 插件后端按 [Bridge 指南](plugin_agent_skill_bridge.md) 发布能力并通过 `POST /api/v1/admin/skills/plugin-registry/{skillId}/sync` 同步 Skill | 路径 ID 与正文 `skill_id` 一致，记录返回的 `powerx_skill_id`，再检查本租户的已发布定义与可运行修订 | 查同步权限及正文的 `capability`、`executor.type`、`executor.capability`、`executor.prepare_capability` 和 `executor.action_map` |
+| 经授权代理调用 `POST /api/v1/admin/agents`，带 `key`、`name`、`env`、`ownerPluginId`、`managedByPlugin: true`、`skillIds`，先使用 `status: draft` | 同步前核准权限变化，草稿也可能写入授权。记录返回的 Agent UUID 和同步状态 | 出错先查是否已创建部分记录，已有 UUID 走 `PATCH /api/v1/admin/agents/{uuid}` 更新 |
 | 管理员在 `/settings/ai/agents` 核对归属和绑定，检查 `GET /api/v1/admin/agents/{uuid}/grants`，确认权限后调用 `POST /api/v1/admin/agents/{uuid}/enable` | 回读状态为 `active`，所属插件与会话主体一致 | 发现额外能力立即停止启用，核对同插件授权路径 |
 | 需要人工对照时，在上述管理页点击「新建智能体」，按[单 Agent 验收指南](../features/024-ai-engineering-skills/guide.md#page-test)创建独立测试记录 | 能在 `/agent/sessions` 选中该记录 | 查环境和租户。人工记录不能替代下步的插件托管 Agent |
 
