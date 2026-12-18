@@ -1,6 +1,6 @@
 # PowerX Agent 可扩展业务任务分发机制
 
-**设计与隔离实现 v1 · 2026-12-18**　适用于 024 Agent Runtime。Core 已接入内部注册、决策、031 执行和事件投影，公开传输维持原合同。Framework 同步、真实插件生命周期和部署尚待验证。本文定义扩展点和责任边界，字段以 [v1 合同](../../../../specs/024-ai-engineering-skills/contracts/business-routing-contract.md) 为准。开发者可从[接入指南](../../../guides/develop/agent-business-routing.md)开始。
+**设计与隔离实现 v1 · 2026-12-18**　适用于 024 Agent Runtime。Core 已接入内部注册、决策、031 执行和事件投影，公开传输维持原合同。[Framework 021 的同步端口与双入口样例](../../../../specs/024-ai-engineering-skills/business-routing-acceptance.md#framework-021)已通过隔离联测，路由注册仍限 Core 内部。真实插件生命周期和部署尚待验证。本文定义扩展点和责任边界，字段以 [v1 合同](../../../../specs/024-ai-engineering-skills/contracts/business-routing-contract.md) 为准。开发者可从[接入指南](../../../guides/develop/agent-business-routing.md)开始。
 
 ## 1. 业务问题
 

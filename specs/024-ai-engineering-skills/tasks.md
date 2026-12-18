@@ -494,7 +494,7 @@ Task: "默认版本解析集成测试（T034）"
 
 ## Phase 26 — Agent 可扩展业务任务分发（2026-12-18，Core 已完成隔离验证）
 
-对应 [US9、FR-087～096、SC-032～034](spec.md) 和 [v1 合同](contracts/business-routing-contract.md)。T210～T217 的勾选范围是 Core 源码和隔离验证。详见[验收记录、拒绝矩阵与未验证项](business-routing-acceptance.md)。T218、T219 及运行环境切换仍待完成。
+对应 [US9、FR-087～096、SC-032～034](spec.md) 和 [v1 合同](contracts/business-routing-contract.md)。T210～T217 的勾选范围是 Core 源码和隔离验证。详见[验收记录、拒绝矩阵与未验证项](business-routing-acceptance.md)。T218 覆盖 Framework 021 合同、样例与跨仓隔离联测。T219 的真实插件生命周期和运行环境切换尚未执行。
 
 - [x] T210 建立离线 Schema 与语义校验用例。覆盖合同所有正反例、可扩展 ID、重复键、缺失布尔字段和非法引用。确定传输版本、兼容和授权矩阵。
 - [x] T211 收窄插件托管 Agent 授权。核对按插件生成的 grants 与同插件默认放行路径，迁移前列出受影响绑定。验证同插件只读 Agent 不可调用写能力，跨租户候选不可见。
@@ -504,7 +504,7 @@ Task: "默认版本解析集成测试（T034）"
 - [x] T215 接入只读 Resolver 和版本化 RoutingDecision，验证未知选项、证据归属、超时及预算耗尽的阻断。
 - [x] T216 将多目标决定接入 Planner、SkillState 与 031 调度。覆盖条件跳过、确认消费、任务幂等、结果未知对账及撤权。
 - [x] T217 接入脱敏 Trace、实时事件、历史和回复规划。验证成功、部分完成、被拒绝及断线续订，无重复执行和后台周期轮询。
-- [ ] T218 交付 Framework 021 合同与样例，对齐注册主体、STS 和必要的 Host 授权声明。按[接入指南](../../docs/guides/develop/agent-business-routing.md)核对两种运行模式。
+- [x] T218 交付 Framework 021 合同与样例，对齐注册主体、STS 和必要的 Host 授权声明。按[接入指南](../../docs/guides/develop/agent-business-routing.md)核对两种运行模式。
 - [ ] T219 在隔离租户完成跨插件、升级、停用、卸载和回滚验收。记录不可变版本、授权快照、请求及回执引用、执行次数和失败原因。单列真实运行与模拟结果。
 
 **T210 隔离验收**　2026-12-17 在 `home-pc-ubuntu` 验证基于 `2e0d49435dddf0ba359e019cd0529809a4a5cafa` 的后端工作区快照，SHA-256 为 `e1c9547cc980653a0b1ca30cba0ed4b6d179117f3b23fef1f1e4eee144b864c3`。五个包的定向竞态回归通过，路由包语句覆盖率 97.2%。修正内存 SQLite 测试连接竞争后，断线和显式取消连续 10 轮通过。仓库级校验核对三份 Schema、三个文档示例及 Session OpenAPI。Go 格式、`go vet` 与隔离 `capability-check` 通过。见[复验步骤](quickstart.md#routing-offline)和[校验边界](contracts/business-routing-contract.md#6-离线校验顺序)。本项未接入线上路由、变更授权或部署服务。
@@ -517,4 +517,8 @@ Task: "默认版本解析集成测试（T034）"
 
 **T213 隔离验收**　2026-12-17 在 `home-pc-ubuntu` 核对基于 `9a101a50` 的后端快照 `fd123303cbf1233a0d0339f20c321001d9cb5204e02e76cdbf2e39049b978103`。两包竞态回归和五包静态检查通过，并发发布再连续通过 10 轮。进程内 SQLite 覆盖两个来源、冲突回滚、旧 Run 固定、停用再启用、同版幂等、租户覆盖和跨域拒绝。新增模型由 `pkg/corex/db/database/migration.go` 的 `MigrateCoreModels` 挂载。未在 PostgreSQL 或运行实例上执行迁移。注册仅开放给受信任的 Core 调用方。
 
-**T214～T217 隔离验收**　2026-12-18 在 `home-pc-ubuntu` 复验提交 `43d7ce7b`。双入口命中同一样品，非法判断、失效分支和越权请求均被阻断。同步与 Worker 的五组拒绝场景各自受限业务读写为零。断线后查原回执，重复授权和重连未重复写入。成功、部分完成、阻断的实时回复与历史、Trace 一致。14 个包竞态回归、六包定向五轮复验、能力审计及前后端构建均通过。[复验步骤](quickstart.md#routing-runtime)和[独立验收记录](business-routing-acceptance.md)列出快照、测试替身及跳过项。未迁移、未切换运行实例。下一项为 T218，按[接入指南](../../docs/guides/develop/agent-business-routing.md#core-routing)对齐 Framework 021 的注册授权及两种运行模式。
+**T214～T217 隔离验收**　2026-12-18 在 `home-pc-ubuntu` 复验提交 `43d7ce7b`。双入口命中同一样品，非法判断、失效分支和越权请求均被阻断。同步与 Worker 的五组拒绝场景各自受限业务读写为零。断线后查原回执，重复授权和重连未重复写入。成功、部分完成、阻断的实时回复与历史、Trace 一致。14 个包竞态回归、六包定向五轮复验、能力审计及前后端构建均通过。[复验步骤](quickstart.md#routing-runtime)和[独立验收记录](business-routing-acceptance.md)列出快照、测试替身及跳过项。未迁移、未切换运行实例。
+
+**T218 跨仓隔离验收**　2026-12-18 使用 Core `5a9f427e` 与 PowerXPlugin `013bf70f`，Framework 021 的 T064～T068 已完成，指南与复验记录见 `c5ef51c9`。local 与 delegated 分别核对同插件、跨插件目标和两种执行路径，八组通过。注册由受信任的 Core 管理适配器执行，插件 STS 不能自行发布路由。详见[接入指南](../../docs/guides/develop/agent-business-routing.md#framework-routing)和[隔离回执](business-routing-acceptance.md#framework-021)。
+
+**下一项 T219**　须先确认获准的隔离租户、两版真实插件、目标发布者与回退路径，按[运行验收清单](business-routing-acceptance.md#routing-live)核对实际安装、升级、跨插件授权、停用、卸载和回滚。模拟状态变更单列，不计入真实验收。

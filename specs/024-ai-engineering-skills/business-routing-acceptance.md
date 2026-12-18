@@ -1,6 +1,6 @@
-# 业务任务分发 · Core 隔离验收
+# 业务任务分发 · Core 与 Framework 隔离验收
 
-2026-12-18 在 `home-pc-ubuntu` 验证 [Phase 26 的 T210～T217](tasks.md#business-routing)。本次覆盖 Core 实现、隔离数据与构建。Framework 021 接入、真实插件联调和租户生命周期验收分别由 T218、T219 跟进。
+2026-12-18 在 `home-pc-ubuntu` 验证 [Phase 26 的 T210～T218](tasks.md#business-routing)。下文分别记录 Core 实现与构建、[Framework 021 双模式联测](#framework-021)及[真实插件验收的前置条件](#routing-live)。T219 尚未执行。
 
 ## 可复核的源码与范围
 
@@ -71,4 +71,50 @@
 
 `powerx-home dev status` 前后均显示 [标准 Home](https://powerx.home.test) 的前后端为 `image-c748e80ae3f8`，两个组件的 `previous` 均为空。没有切换、重启、写入运行数据库、重建授权或部署到 200。公开 Session v1 合同保持原样，受信任的结构化动作目前只在 Core 内部消费。任务凭证最长 15 分钟，受原始截止时间约束。启用前须完成[数据模型](data-model.md#routing-execution)兼容性、托管 Agent 授权预检和回退准备。
 
-下一项为 [T218](../../docs/guides/develop/agent-business-routing.md#core-routing)。在获准的 Framework 021 范围内对齐路由注册权限、STS 和类型化 Host 调用，用同一打样样例分别在 local 与 delegated 模式验证动作和自然语言查询回执。T219 再以获准的隔离租户记录真实插件的跨插件、升级、停用、卸载及回滚结果。
+<a id="framework-021"></a>
+
+## T218 · Framework 021 合同与隔离联测
+
+2026-12-18 在 `home-pc-ubuntu` 复验。Core 使用 `5a9f427e71ad3390deacfc933b5920149f1d948c`，后端快照与上表 `43d7ce7b` 相同。PowerXPlugin 的 `025-framework-business-regression` 分支使用 SDK 提交 `013bf70ffb257c6bb866802e61ab9b156b742585`，SDK 文件清单 SHA-256 为 `f35b266557b6a95bb4a16823c88a7f5e6158a0c14d9202edfe35bca45bb1c8b5`。该仓库的 `c5ef51c9a72bd9a75ff1a8b43ed2fb7e5722e9c4` 只补文档，`tests/acceptance/agent-routing/README.md` 逐组列出合成调用号、Trace 和回执引用。
+
+在 Mac 的 Core 仓库核对 `~/.local/bin/home-build doctor` 与 `~/.local/bin/home-build --list --ref 5a9f427e71ad3390deacfc933b5920149f1d948c backend`。确认后执行以下命令。脚本在 Home 独立目录读取固定 SDK 与夹具，通过 XDocker 工作站调度一次，不使用两个仓库的未提交改动。
+
+```sh
+core_ref=5a9f427e71ad3390deacfc933b5920149f1d948c
+framework_ref=013bf70ffb257c6bb866802e61ab9b156b742585
+~/.local/bin/home-build --ref "$core_ref" backend -- bash -euc '
+  set -o pipefail
+  repo=/data/workspace/X/PowerX/Core/Plugins/PowerXPlugin
+  git -C "$repo" show "$1:tests/acceptance/agent-routing/run-core-024.sh" > "$TMPDIR/run-core-024.sh"
+  bash "$TMPDIR/run-core-024.sh" "$repo" "$1"
+' t218 "$framework_ref"
+```
+
+| 核对项 | 结果 |
+| --- | --- |
+| 定义及注册主体 | 三份 Schema 与 Core 原件一致。宿主核准安装、Agent 和摘要后注入管理适配器。服务主体直接发布遭拒。重复同步仅由适配器发布一次 |
+| 会话与 STS | 经 Core 的 STS 交换与 JWT 中间件执行会话请求。撤销调用权限后仍能回读及取消已完成的调用，新调用返回 403。停用凭据后读取返回 403 |
+| 两个入口 | local 与 delegated 各自验证同插件和供应商目标，分别走原会话执行和 031 持久化调度，共 8 组通过。每组同一轮文本重放只有 1 个调用，按钮另读 1 次，合计 2 次业务查询和 2 张不同的有效回执 |
+| 执行前复核 | 每组分别模拟租户注册停用、授权归属错误、能力版本漂移、卸载、租户覆盖停用再恢复、绑定停用再恢复及 Agent 授权撤销。七次均为 `routing.revoked`，新增读取 0 次 |
+| 修订与恢复 | 管理调用将路由修订从 1 升至 2 再回到 1，原修订 UUID 恢复，绑定代次 5，租户覆盖代次 2。四个持久化组合各收到 10 个事件，裁剪后按原调用快照恢复，结构化报告与历史一致 |
+| SDK 复核 | 七个包竞态检查和 `go vet` 通过，281 个测试及子测试成功，无跳过。45 秒模糊测试执行 1,262,224 次，无失败输入 |
+
+联测调度号 `aa656b1f2a6848e5847ae09d4059a778`，路径 `/data/runtime/home-build-1000/job.FZqgZdjq`。测试程序 `bootstrap.test` 在临时 Core 的 `backend/internal/server/agent/bootstrap` 运行，PID 3073254，内存 Redis 替身使用回环端口 46001、39561、44351、42149。连同开发期间有回执的 18 个隔离目录、3 个已记录的模拟进程和 12 个端口均已核对，目录已回收，进程已退出，监听已释放。没有相关锁、可见文件引用、服务、容器挂载或临时卷。核对时 `/data` 可用 459 GiB。
+
+**隔离边界**　单测中的 local 使用本地适配器，delegated 使用进程 STS。跨仓两种模式均注入同一个经过鉴权的进程内 Core。测试使用 SQLite、内存 Redis、固定模型输出和受控的样品执行器。没有对外暴露插件路由发布、按钮传输或授予管理权。未更改 Skeleton 页面代理、运行数据库、插件安装和租户授权。标准 Home 前后端仍为 `image-c748e80ae3f8`，均无上一开发版本。
+
+<a id="routing-live"></a>
+
+## T219 · 真实插件验收清单（待执行）
+
+**前置条件**　明确获准的隔离租户、环境及允许的插件操作，核实 Core 已有可用注册入口、受信任的按钮消费者、[模型迁移与兼容性](data-model.md#routing-execution)、两个不可变的插件版本、独立目标发布者和可执行的回退方案。若步骤需要新增授权、迁移或切换共享实例，必须先落实对应授权与恢复方案。不要在共享业务租户执行演练。
+
+| 阶段 | 需要保留的证据与通过标准 |
+| --- | --- |
+| 准备与安装 | 记录环境、操作者、时间、Core 与插件提交及制品摘要、安装 UUID、受管 Agent、修订、绑定代次、租户覆盖和脱敏的最小授权快照。确认只使用测试对象 |
+| 同源和跨插件 | 每个目标分别执行文本、同轮重放与按钮。记录请求号、调用号、Trace、回执、目标发布者和业务计数。重放新增读取为 0，两个入口合计 2 次读取，业务写入为 0 |
+| 越权与升级 | 对未获准的 Agent、其他租户的测试对象和错误发布者逐项核对拒绝原因和零读取。版本切换后旧计划不能静默使用新能力。记录新修订及已核准的新请求 |
+| 停用与卸载 | 对停用、重新启用、卸载前已经规划的请求分别核对执行前拒绝。记录实际安装状态、授权变化及零新增调用 |
+| 回滚与收尾 | 按已批准的回退方案恢复兼容版本，核对受管 Agent、租户覆盖、授权差异和两次新查询的回执。确认未遗留临时服务或数据，运行证据与模拟结果分开归档 |
+
+本次未执行上述真实环境操作。不得把隔离测试生成的 UUID 当作运行环境证据。

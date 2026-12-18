@@ -10,15 +10,16 @@
 
 ## 3. 整体架构与模块关系
 
-下图描述完整接入目标。Framework 的路由同步和真实插件联调分别属于 T218、T219。Core 测试直接调用受信任的注册入口，使用进程内样品表。
+Framework 021 的 Go SDK 与 Core 024 已按下图完成隔离联测。受信任的宿主审核声明并注册，插件后端独立发起会话。样品表和插件安装记录均为进程内测试数据。真实插件生命周期由 T219 验收。
 
 ```mermaid
 flowchart LR
-  A[插件后端] -->|定义及绑定| B[Framework 注册代理]
-  B --> C[Core Registry]
+  A[插件后端] -->|提交声明供审核| B[Framework 预检]
+  B -->|宿主核准范围和摘要| C[Core 内部注册]
   A -->|已认证的会话请求| D[Core Session]
   C --> E[Runtime 读取有效定义]
   D --> E
+  H[可信动作消费者] -->|结构化按钮动作| E
   E -->|目标已授权| F[插件业务 Handler]
   F -->|真实回执| E
   E -->|可见结果| A
@@ -52,7 +53,7 @@ flowchart LR
     D[保存 UUID 和版本]
   end
   subgraph Core[PowerX 024]
-    E[校验并注册 Agent]
+    E[核对受管 Agent 并注册路由]
     F[解析业务目标并复核权限]
     G[验证回执并记录 Trace]
   end
@@ -67,8 +68,8 @@ flowchart LR
 ## 6. 前置条件与依赖
 
 - 插件已在测试租户启用，已发布查询能力、有可运行的 Skill 和已授权的测试客户。用另一个无访问权的客户验证拒绝路径。
-- 注册使用获准的插件同步身份。API Key 需分别核对 `_scope.plugin.skill_registry.sync`、`_scope.plugin.agent_registry.sync` 和实际路由权限。管理界面使用用户 JWT 与 RBAC。
-- 正式插件 Session 使用该插件的有效 STS 服务身份。创建和执行分别核对 `com.corex.agent.session.manage` 和 `com.corex.agent.invoke` 所需授权。不要将 Gateway API Key 或人工会话当作插件 Session。
+- Skill 和受管 Agent 同步分别核对 `_scope.plugin.skill_registry.sync` 和 `_scope.plugin.agent_registry.sync`。两项权限均不允许发布路由。路由发布由受信任的 Core 管理上下文执行，管理界面使用用户 JWT 与 RBAC。
+- 正式插件 Session 使用该插件的有效 STS 服务身份。会话管理、取消调用需要 `com.corex.agent.session.manage`。发起调用同时需要该权限和 `com.corex.agent.invoke`。不要将 Gateway API Key 或人工会话当作插件 Session。
 - 路由 v1 暂无已交付的开关或同步端点。准备定义时以[合同中的完整示例](../../../specs/024-ai-engineering-skills/contracts/business-routing-contract.md#example)为准。
 
 ## 7. 操作步骤
@@ -142,13 +143,20 @@ powerx-home test -count=1 -race -v -run '^(TestBusinessRoutingPublishedCapabilit
 5. 按钮适配器在受理前调用 `runtime.ContextWithBusinessAction`，仅传 `action` 和 `inputs`。自然语言从当前可见候选中选择。两种入口经同一套目标、确认和审批校验。样本固定模型输出，真实模型效果需另行评估。声明 `role=resolver` 时必须绑定只读 `evidence_capability_id`，每个选项的输入字段和对象要求须与判断能力一致。需要对象校验时提供 `inspect_capability_id`，写入与外发还必须提供 `receipt_capability_id`。三个辅助能力须各自获准并固定为 `inspect`、`evidence`、`receipt` 对应的只读角色。
 6. 核对 `routing.goal.*` 和 `routing.reply.*`。只有具备可信业务回执的目标才计作完成。待确认时由原用户针对确切任务和版本操作，待审批时由独立审批人决定。`routing.user_required` 表示当前只有服务凭据。`unknown` 时使用 `Router.Reconcile` 按原编号核对，禁止再次发送写入请求。详见[复验步骤](../../../specs/024-ai-engineering-skills/quickstart.md#routing-runtime)。
 
-### 7.5 Framework 021 交接
+<a id="framework-routing"></a>
 
-**T218 待实现。**　建议在 `specs/021-powerx-agent-skill-bridge/` 记录对齐任务，在 `docs/guides/develop/agent-skill-bridge/` 提供打样样例。包加载器读取 `routing.yaml` 并离线校验三份 Schema，预检动作、归属和依赖。同步客户端要回读生效修订、保存失败原因、支持重复同步和租户覆盖。local 模拟与 delegated 使用同版合同，分开保留授权与验收结果。不得让前端直接调用管理 API。
+### 7.5 复验 Framework 021 打样样例
+
+Framework 代码在 Home 的 PowerXPlugin 仓库，分支 `025-framework-business-regression`。从 `docs/guides/features/021-powerx-agent-skill-bridge/guide.md` 进入。`tests/acceptance/agent-routing/README.md` 记录固定提交、复验命令和八组回执。Core 侧可直接按[跨仓复验步骤](../../../specs/024-ai-engineering-skills/business-routing-acceptance.md#framework-021)执行。
+
+1. 在 `framework/backend/go/runtime/agent/routing/examples/craft/` 查看 `routing.yaml`。以宿主授权目录调用 `craft.Load`，核对动作与目标。样例直接查询 `com.example.craft.sample.read`，完整合同还包含 Skill 和只读判断分支。
+2. 宿主按启动模式用 `agent.WithRouting` 注入受信任的注册适配器。`craft.Sync` 先检查范围、修订和摘要，至多按预期代次发布一次，再回读绑定及租户覆盖。响应丢失时只核对现状。插件服务身份不能执行管理发布。
+3. 在服务端用 `NewRuntimeSessions` 接入进程 STS，将会话实现传给 `agent.WithSessions`。`craft.Ask` 复用同一轮次的幂等键。`craft.Await` 处理原会话事件和 031 事件，以原调用回读终态及结构化回复。按钮经 `craft.Action` 交给可信消费者。现有 Session v1 不接收按钮动作。
+4. local 和 delegated 分别验证启动适配器。跨仓用例将两种实现都接到经过鉴权的进程内 Core，核对同插件与供应商的回执。Skeleton 页面代理未在本轮接入持久化事件。
 
 ## 8. 预期结果与验收标准
 
-完成 Core 隔离验证后，按 [T218～T219](../../../specs/024-ai-engineering-skills/tasks.md#business-routing) 的接入顺序验证下列条件。
+将 [T218 的隔离结果](../../../specs/024-ai-engineering-skills/business-routing-acceptance.md#framework-021)作为对照。在获准的真实插件环境中，按 [T219 清单](../../../specs/024-ai-engineering-skills/business-routing-acceptance.md#routing-live)核对下列条件。
 
 - 「我的样品做到哪一步了」与绑定动作选择同一查询目标。两个入口均核对真实对象归属，结果与插件回执相符。
 - 租户 B 的客户或同插件未获查询权的 Agent 都不能读取租户 A 的样品。候选列表、Trace 和错误消息也不暴露其详情。
@@ -178,6 +186,8 @@ powerx-home test -count=1 -race -v -run '^(TestBusinessRoutingPublishedCapabilit
 注册失败保留上一绑定。受信任的 Core 管理调用方可用 `Registry.Disable` 停用来源，或用 `Registry.Activate` 和当前代次显式切回可用旧修订。停用后再启用不会恢复旧任务的执行权。保留原始记录和 Trace，单独处理已发生的业务操作。未知副作用先核对业务回执，禁止重复提交。严禁将本指南中的路由样例直接作为现有会话请求。
 
 ## 12. 变更记录
+
+2026-12-18 · Core 与 Framework Agent · 记录 T218 双模式、跨插件和持久化恢复联测。明确注册身份和会话权限。
 
 2026-12-18 · Core Agent · v1 隔离实现。补充精确授权、固定能力绑定、执行与回执对账，明确 Framework 和真实插件的验收边界。
 

@@ -1,6 +1,6 @@
 # 024 · 业务任务分发合同 v1
 
-**2026-12-18 · v1 合同与 Core 隔离运行时。** 本文约束 Core、Framework 和插件间的语义。字段与类型由下表的 JSON Schema 约束。架构与场景见[主设计](../../../docs/plan/ai_engineering/agent/agent_business_task_routing.md)。[Core 校验包](../../../backend/pkg/corex/agent/routing/)提供解析、发布预检和单目标决定核对。单独校验不产生授权、绑定、审批或业务调用。[Core 注册与执行](../../../backend/internal/service/agent_routing/)使用同版合同。插件同步和外部按钮传输仍待 T218 对齐。
+**2026-12-18 · v1 合同与 Core 隔离运行时。** 本文约束 Core、Framework 和插件间的语义。字段与类型由下表的 JSON Schema 约束。架构与场景见[主设计](../../../docs/plan/ai_engineering/agent/agent_business_task_routing.md)。[Core 校验包](../../../backend/pkg/corex/agent/routing/)提供解析、发布预检和单目标决定核对。单独校验不产生授权、绑定、审批或业务调用。[Core 注册与执行](../../../backend/internal/service/agent_routing/)使用同版合同。[Framework 021](../business-routing-acceptance.md#framework-021) 已对齐三份 Schema、受信任的同步端口、进程 STS 会话与动作样例。v1 未开放插件自助发布或外部按钮传输。
 
 | 边界 | 输入 / 输出 | 权威方 |
 | --- | --- | --- |
@@ -96,7 +96,7 @@ routes:
 | 定义文件 → Core | `api_version: powerx.routing/v1`，独立的正整数 `revision`。注册传输使用 UTF-8 JSON，YAML 只作定义文件输入 | 只接受单文档、字符串键及 JSON 兼容的标量。拒绝别名、锚点、合并键、自定义标签、重复键和尾随内容 |
 | Resolver → Core | 引用路由包 v1 的 `$defs/resolver_result`，独立 JSON 返回体最多 8 KiB。判断能力版本单独固定 | 不从结果接收目标、身份、地址、审批或策略。超时或无可信回执时不得生成可用证据 |
 | Core → Planner | `contract_version: 1`，内联 v1 策略。每个子目标一个决定，目标版本由可信快照持有 | 只接受与快照相符的 `selected`。其他结果仅用于澄清、拒绝或未匹配，禁止生成执行节点 |
-| [插件 Session HTTP v1](../../007-integration-gateway-and-mcp/contracts/agent-session.http-openapi.yaml) | 创建使用 `agent_uuid`，追加使用 `role`、`content`，调用使用 `message_uuid`。沿用 `Idempotency-Key` | 旧 DTO 拒绝额外字段，禁止通过 `meta`、`action` 或伪造决定指定目标。未来按钮须先提供独立版本化的类型和消费者 |
+| [插件 Session HTTP v1](../../007-integration-gateway-and-mcp/contracts/agent-session.http-openapi.yaml) | 创建使用 `agent_uuid`，追加使用 `role`、`content`，调用使用 `message_uuid`。沿用 `Idempotency-Key` | 旧 DTO 拒绝额外字段，禁止通过 `meta`、`action` 或伪造决定指定目标。按钮示例仅交给受信任的内部消费者。对外传输须另行版本化 |
 | [Agent HTTP](http-openapi.yaml)、[Agent gRPC v1](../../../backend/api/grpc/contracts/powerx/agent/v1/agent_api.proto)、[Stream v1](../../../backend/api/grpc/contracts/powerx/agent/v1/stream.proto)、[Skills v1](../../../backend/api/grpc/contracts/powerx/skills/v1/skills.proto) | 传输字段、方法和枚举保持现状。控制面 intent 继续确定性处理 | 通用 `meta`、`context`、`flow_id` 和请求头均无业务路由授权语义。新传输须同版更新 OpenAPI、Proto、DTO、客户端及迁移说明 |
 | [Session SSE](../../../backend/internal/transport/http/openapi/agent_session/handler.go) 和 [Web 事件](../../../web-admin/app/types/message.ts) | 沿用现有事件及 `Last-Event-ID`。本版没有新增路由事件 | 重连只回读同一调用。031 在现有 `reason_code` 中记录 `routing.goal.*` 或 `routing.reply.*`。同步节点与历史共用带版本的脱敏投影。游标过期读取快照，禁止重放执行 |
 
@@ -108,7 +108,7 @@ routes:
 | --- | --- | --- |
 | 管理 Agent、调整绑定、审批 | `admin_user`、用户 JWT、当前租户 RBAC，审批人独立于申请人 | 插件服务身份代替管理员、客户确认代替管理员批准 |
 | 插件同步 Skill / 托管 Agent | [现有注册授权](../../../backend/internal/transport/http/admin/authz/plugin_registry.go)按实际方法、路径和租户分别检查 `_scope.plugin.skill_registry.sync`、`_scope.plugin.agent_registry.sync` | 同步权限不包含路由发布权或执行权。v1 尚无路由发布 API，新增注册操作需单独声明 |
-| 插件会话、消息和调用 | [STS 服务主体](../../../backend/config/platform_capabilities/agent.yaml)限定租户、插件和 service actor。会话要求 `com.corex.agent.session.manage`，调用另要求 `com.corex.agent.invoke` | 仅有同步 API Key、跨租户、跨插件、伪造主体或撤权 |
+| 插件会话、消息和调用 | [STS 服务主体](../../../backend/config/platform_capabilities/agent.yaml)限定租户、插件和 service actor。管理会话和取消调用要求 `com.corex.agent.session.manage`，发起调用另要求 `com.corex.agent.invoke` | 仅有同步 API Key、跨租户、跨插件、伪造主体或撤权 |
 | 分类、动作、静态目标和每个 Resolver 分支 | 已验证的发布身份、完整命名空间、可见父类、唯一动作及有权使用的类型、逻辑键和版本 | 未授权跨来源依赖、缺少版本、任一未选中分支失效、只读分类引用写入或外发 |
 | Resolver 与实际业务目标 | 判断能力须单独获准、只读且不可递归。业务权限取租户、Agent、具体依赖、调用主体和对象权限交集 | 同插件不得推导授权。判断证据绑定租户、调用、能力版本、对象及有效期。决定不能充当执行凭证 |
 | 同步、Worker、委派、恢复及重试 | 执行前以最新权限和对象状态复核。分别验证需要的确认和审批 | 失效或拒绝时零次写入。结果未知先查原回执，不能自动重发。没有独立用户凭证的服务主体不能代替用户进行确认或提出审批申请 |

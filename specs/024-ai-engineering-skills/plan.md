@@ -292,7 +292,7 @@ Reference: [`docs/plan/ai_engineering/agent/agent_run_state_protocol.md`](../../
 | C | Resolver、复合计划、确认及恢复 | 失效证据、变更条件、结果未知均安全处置 |
 | D | Framework 对齐、事件与生命周期 | 跨插件、撤权、升级和回滚记录 |
 
-T210～T217 已在 Core 接入[离线预检与决定校验](quickstart.md#routing-offline)、精确授权、不可变注册、只读判断、多目标执行及回复验证。现有 Session、OpenAPI 和 Proto 保持原有传输约定。运行时复用 031 持久化任务调度。隔离用例使用进程内数据、固定模型输出与测试能力，真实跨插件生命周期仍由 T219 验收。T218 的 Framework 021 单独接收[协作清单](../../docs/guides/develop/agent-business-routing.md)。
+T210～T217 已在 Core 接入[离线预检与决定校验](quickstart.md#routing-offline)、精确授权、不可变注册、只读判断、多目标执行及回复验证。现有 Session、OpenAPI 和 Proto 保持原有传输约定。运行时复用 031 持久化任务调度。隔离用例使用进程内数据、固定模型输出与测试能力，真实跨插件生命周期仍由 T219 验收。T218 已按[Framework 021 合同与样例](../../docs/guides/develop/agent-business-routing.md#framework-routing)完成双模式隔离联测。路由发布仍由受信任的 Core 管理上下文执行，外部按钮传输和插件自助发布未开放。
 
 ## Implementation Backwrite (2026-03-19)
 
