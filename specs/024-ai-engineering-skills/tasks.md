@@ -511,6 +511,8 @@ Task: "默认版本解析集成测试（T034）"
 
 **T211 隔离验收**　2026-12-17 在 `home-pc-ubuntu` 验证基于 `69f9b631` 的工作区。后端快照 `6261410115afe30412dbc7f08178c6a5bdd0516f2d4ea656b0b88cb95c95072a` 通过 Agent、授权和 Skill 依赖的定向竞态测试，管理端 HTTP 包通过编译检查，四个包通过 `go vet`。前端快照 `87128c7be0b14089cd3ccb646bc8f9d1ae3301a1e3c0476f05fbb9b0a745e542` 补入既有 V5 公开测试合同，Agent 单元测试通过 42 项，缺真实插件导出证据的 1 项按原条件跳过。权限弹窗在 1440 和 390 宽度的 Vue 挂载测试中覆盖加载、切换和保存。查看[迁移预检与差异样本](../../docs/guides/develop/agent_permission_governance.md)。未执行实际迁移或变更运行实例。
 
+**T211 浏览器复验**　2026-12-18 在 Home 的前端工作区快照 `d3b84e08e8630cb8d1276dde1961973460cc4fd645178532e8c3daccab4caf07` 运行 [Chromium 用例](../../web-admin/tests/support/agent-grants-browser.mjs)。Chromium 143.0.7499.4 下的 1440×900、390×900 均通过。使用实际 Agent 页面、Nuxt UI、中文文案及授权客户端，Playwright 拦截请求并提供固定样本。核对默认页签、同插件越权排除、切换保留输入、键盘修改、差量保存、失败禁用及重开回读。没有连接用户的开发实例。
+
 **T212 隔离验收**　2026-12-17 在 `home-pc-ubuntu` 验证基于 `8fc1f4db` 的后端快照 `116e76d8aa3e727369d86bfe77a64091398aa129f252706142238293d51dc112`。Manager、Runtime、Bootstrap、Agent Authz 通过竞态回归和 `go vet`，公共入口新增用例再连续运行 10 轮。[任务检查](../../backend/internal/server/agent/runtime/task_guard_test.go)覆盖物化参数、冒用身份、缺审批、过期、对象 UUID／版本变化及并发恢复。同步、Worker 单任务和委派入口各自拒绝时均为零次写入，4 次并发恢复各成功 1 次。调度器恢复用例通过真实审批库和进程内调度作业回读。未连接真实插件、业务库或执行生产迁移。
 
 **T213 隔离验收**　2026-12-17 在 `home-pc-ubuntu` 核对基于 `9a101a50` 的后端快照 `fd123303cbf1233a0d0339f20c321001d9cb5204e02e76cdbf2e39049b978103`。两包竞态回归和五包静态检查通过，并发发布再连续通过 10 轮。进程内 SQLite 覆盖两个来源、冲突回滚、旧 Run 固定、停用再启用、同版幂等、租户覆盖和跨域拒绝。新增模型由 `pkg/corex/db/database/migration.go` 的 `MigrateCoreModels` 挂载。未在 PostgreSQL 或运行实例上执行迁移。注册仅开放给受信任的 Core 调用方。
