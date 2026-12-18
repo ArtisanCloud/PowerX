@@ -60,7 +60,8 @@ func fixture(t *testing.T) (context.Context, *Registry, *testDirectory, Source, 
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	require.NoError(t, db.AutoMigrate(&m.RoutingRevision{}, &m.RoutingBinding{}, &m.RoutingOverride{}))
+	require.NoError(t, db.AutoMigrate(&m.RoutingRevision{}, &m.RoutingBinding{}, &m.RoutingOverride{},
+		&m.RoutingPlan{}, &m.RoutingTask{}, &m.RoutingOperation{}, &m.RoutingEvent{}))
 	d := &testDirectory{scope: Scope{Tenant: uuid.New(), Agent: uuid.New(), Env: "dev"},
 		owners: map[string]Source{}, resources: map[r.Target]Resource{}}
 	src, target := d.register("com.example.craft")

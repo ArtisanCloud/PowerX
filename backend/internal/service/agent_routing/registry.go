@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	r "github.com/ArtisanCloud/PowerX/pkg/corex/agent/routing"
 	m "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/agent"
@@ -54,8 +56,13 @@ type Directory interface {
 }
 
 type Field struct {
-	Type     string
-	Required bool
+	Type     string `json:"type"`
+	Required bool   `json:"required"`
+}
+
+type ReadBinding struct {
+	ID, Version, PermissionCode, BindingDigest string
+	UUID                                       uuid.UUID
 }
 
 type Resource struct {
@@ -63,9 +70,14 @@ type Resource struct {
 	UUID           uuid.UUID
 	Binding        r.Binding
 	PermissionCode string
+	BindingDigest  string
 	Fields         map[string]Field
 	RequiresObject bool
 	ExclusiveGroup string
+	PublicValues   map[string]string
+	Inspector      ReadBinding
+	EvidenceReader ReadBinding
+	ReceiptReader  ReadBinding
 }
 
 type dependencies struct {
@@ -155,6 +167,14 @@ func (g *Registry) dependencies(ctx context.Context, tx *gorm.DB, scope Scope, s
 		if err != nil || res.Target != target || res.UUID == uuid.Nil || res.Binding.Version == "" {
 			return dependencies{}, ErrDependency
 		}
+		if len(res.Fields) > 64 || len(res.PublicValues) > 128 {
+			return dependencies{}, ErrDependency
+		}
+		for code, label := range res.PublicValues {
+			if code == "" || len(code) > 64 || !publicLabel(label) {
+				return dependencies{}, ErrDependency
+			}
+		}
 		for name, f := range res.Fields {
 			if !validField(name, f) {
 				return dependencies{}, ErrDependency
@@ -167,6 +187,22 @@ func (g *Registry) dependencies(ctx context.Context, tx *gorm.DB, scope Scope, s
 		deps.Resources = append(deps.Resources, res)
 	}
 	return deps, nil
+}
+
+func publicLabel(label string) bool {
+	if strings.TrimSpace(label) != label || label == "" || !utf8.ValidString(label) || utf8.RuneCountInString(label) > 80 ||
+		strings.ContainsAny(label, "<>/@\\=:") || strings.Contains(label, "`") {
+		return false
+	}
+	if _, err := uuid.Parse(label); err == nil {
+		return false
+	}
+	for _, c := range label {
+		if !unicode.IsPrint(c) {
+			return false
+		}
+	}
+	return true
 }
 
 func validField(name string, f Field) bool {
@@ -190,9 +226,25 @@ func preflight(row *m.RoutingRevision, actions map[string]string) (*frozen, erro
 	if json.Unmarshal(row.Dependencies, &deps) != nil || len(deps.Resources) != len(pkg.Dependencies()) {
 		return nil, ErrDependency
 	}
+	resources := make(map[r.Target]Resource, len(deps.Resources))
 	cat := r.Catalog{Namespace: row.Namespace, Categories: deps.Categories, Actions: actions, Targets: make(map[r.Target]r.Binding)}
 	for _, item := range deps.Resources {
 		cat.Targets[item.Target] = item.Binding
+		resources[item.Target] = item
+	}
+	// v1 shares one validated input DTO and object scope between a resolver
+	// and its alternatives. Never discover incompatible schemas after a read.
+	for _, def := range pkg.Definitions() {
+		if def.ResolverID == "" {
+			continue
+		}
+		resolver := resources[r.Target{Type: "capability", ID: def.ResolverID}]
+		for _, choice := range def.Choices {
+			target, ok := resources[choice]
+			if !ok || resolver.RequiresObject != target.RequiresObject || !reflect.DeepEqual(resolver.Fields, target.Fields) {
+				return nil, ErrDependency
+			}
+		}
 	}
 	snap, err := pkg.Preflight(cat)
 	if err != nil {

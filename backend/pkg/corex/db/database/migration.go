@@ -291,6 +291,9 @@ func MigrateCoreModels(db *gorm.DB) (err error) {
 	if err = db.AutoMigrate(&modelAgent.RoutingRevision{}, &modelAgent.RoutingBinding{}, &modelAgent.RoutingOverride{}); err != nil {
 		return err
 	}
+	if err = db.AutoMigrate(&modelAgent.RoutingPlan{}, &modelAgent.RoutingTask{}, &modelAgent.RoutingOperation{}, &modelAgent.RoutingEvent{}); err != nil {
+		return err
+	}
 	if err = migrateAgentServiceSessionModels(db); err != nil {
 		return err
 	}

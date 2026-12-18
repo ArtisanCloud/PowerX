@@ -153,7 +153,7 @@ func (p *Package) Preflight(c Catalog) (*Snapshot, error) {
 			}
 		} else {
 			b := c.Targets[Target{Type: "capability", ID: r.Resolver.CapabilityID}]
-			if !b.CanResolve || b.Policy.Effect != "read" || strings.TrimSpace(b.Version) == "" {
+			if !b.CanResolve || b.Policy.Effect != "read" || b.Policy.Approval || b.Policy.Confirmation || strings.TrimSpace(b.Version) == "" {
 				return nil, fmt.Errorf("routing.invalid_resolver: %s", r.ID)
 			}
 			if _, err := MergePolicies(b.Policy); err != nil {
@@ -173,7 +173,7 @@ func (p *Package) Preflight(c Catalog) (*Snapshot, error) {
 
 func (r *checkedRoute) bind(t Target, c Catalog) error {
 	b, ok := c.Targets[t]
-	if !ok || strings.TrimSpace(b.Version) == "" {
+	if !ok || b.CanResolve || strings.TrimSpace(b.Version) == "" {
 		return fmt.Errorf("routing.unavailable_target: %s", r.ID)
 	}
 	minimum, err := MergePolicies(r.rule.Minimum, r.Policy, b.Policy)

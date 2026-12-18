@@ -105,3 +105,14 @@ func (g *Registry) open(ctx context.Context, tx *gorm.DB, scope Scope, fixed *pi
 	}
 	return packages, true, nil
 }
+
+func (o *Router) Bound(ctx context.Context, scope Scope) (bool, error) {
+	if !scope.valid(ctx) {
+		return false, ErrDenied
+	}
+	row, err := repo.NewRoutingRepository(ctx, o.registry.db, scope.Tenant, scope.Env).Binding(scope.Agent, false)
+	if err != nil {
+		return false, err
+	}
+	return row.ID != 0, nil
+}

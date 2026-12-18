@@ -197,3 +197,18 @@ func TestMergePolicies(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, Policy{"external", "critical", true, true}, merged)
 }
+
+func TestResolverCannotDispatchOrRequestApprovals(t *testing.T) {
+	for _, target := range []Target{query, review, change} {
+		c := catalog()
+		c.Targets[target] = c.Targets[resolve]
+		_, err := craft(t).Preflight(c)
+		require.ErrorContains(t, err, "routing.unavailable_target")
+	}
+	for _, flags := range []Policy{{Effect: "read", Risk: "low", Approval: true}, {Effect: "read", Risk: "low", Confirmation: true}} {
+		c := catalog()
+		c.Targets[resolve] = Binding{Version: "v3", CanResolve: true, Policy: flags}
+		_, err := craft(t).Preflight(c)
+		require.ErrorContains(t, err, "routing.invalid_resolver")
+	}
+}
