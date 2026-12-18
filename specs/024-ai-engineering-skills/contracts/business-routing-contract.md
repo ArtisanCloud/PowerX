@@ -1,6 +1,6 @@
 # 024 · 业务任务分发合同 v1
 
-**2026-12-17 · v1 离线合同，尚未接入运行时。** 本文约束 Core、Framework 和插件间的语义。字段与类型由下表的 JSON Schema 约束。架构与场景见[主设计](../../../docs/plan/ai_engineering/agent/agent_business_task_routing.md)。[Core 校验包](../../../backend/pkg/corex/agent/routing/)提供解析、发布预检和单目标决定核对。校验通过不产生授权、绑定、审批或业务调用。
+**2026-12-18 · v1 合同与 Core 隔离运行时。** 本文约束 Core、Framework 和插件间的语义。字段与类型由下表的 JSON Schema 约束。架构与场景见[主设计](../../../docs/plan/ai_engineering/agent/agent_business_task_routing.md)。[Core 校验包](../../../backend/pkg/corex/agent/routing/)提供解析、发布预检和单目标决定核对。单独校验不产生授权、绑定、审批或业务调用。[Core 注册与执行](../../../backend/internal/service/agent_routing/)使用同版合同。插件同步和外部按钮传输仍待 T218 对齐。
 
 | 边界 | 输入 / 输出 | 权威方 |
 | --- | --- | --- |
@@ -98,7 +98,7 @@ routes:
 | Core → Planner | `contract_version: 1`，内联 v1 策略。每个子目标一个决定，目标版本由可信快照持有 | 只接受与快照相符的 `selected`。其他结果仅用于澄清、拒绝或未匹配，禁止生成执行节点 |
 | [插件 Session HTTP v1](../../007-integration-gateway-and-mcp/contracts/agent-session.http-openapi.yaml) | 创建使用 `agent_uuid`，追加使用 `role`、`content`，调用使用 `message_uuid`。沿用 `Idempotency-Key` | 旧 DTO 拒绝额外字段，禁止通过 `meta`、`action` 或伪造决定指定目标。未来按钮须先提供独立版本化的类型和消费者 |
 | [Agent HTTP](http-openapi.yaml)、[Agent gRPC v1](../../../backend/api/grpc/contracts/powerx/agent/v1/agent_api.proto)、[Stream v1](../../../backend/api/grpc/contracts/powerx/agent/v1/stream.proto)、[Skills v1](../../../backend/api/grpc/contracts/powerx/skills/v1/skills.proto) | 传输字段、方法和枚举保持现状。控制面 intent 继续确定性处理 | 通用 `meta`、`context`、`flow_id` 和请求头均无业务路由授权语义。新传输须同版更新 OpenAPI、Proto、DTO、客户端及迁移说明 |
-| [Session SSE](../../../backend/internal/transport/http/openapi/agent_session/handler.go) 和 [Web 事件](../../../web-admin/app/types/message.ts) | 沿用现有事件及 `Last-Event-ID`。本版没有新增路由事件 | 重连只回读同一调用。T217 需对齐实时、历史、快照的脱敏字段及版本，禁止重放执行 |
+| [Session SSE](../../../backend/internal/transport/http/openapi/agent_session/handler.go) 和 [Web 事件](../../../web-admin/app/types/message.ts) | 沿用现有事件及 `Last-Event-ID`。本版没有新增路由事件 | 重连只回读同一调用。031 在现有 `reason_code` 中记录 `routing.goal.*` 或 `routing.reply.*`。同步节点与历史共用带版本的脱敏投影。游标过期读取快照，禁止重放执行 |
 
 未绑定路由的旧 Agent 沿用既有链路。启用后，合同主版本不支持、依赖缺失、停用或撤权均阻断，禁止回退旧链路。严格合同不能依靠未知字段实现扩展。增加新分类和已支持类型的目标可以使用新修订，改变传输结构或执行语义需要协商新合同版本。校验器用 `routing.unsupported_version` 标记不支持的版本，旧 Session HTTP 仍按现有协议返回参数错误。
 
@@ -111,7 +111,7 @@ routes:
 | 插件会话、消息和调用 | [STS 服务主体](../../../backend/config/platform_capabilities/agent.yaml)限定租户、插件和 service actor。会话要求 `com.corex.agent.session.manage`，调用另要求 `com.corex.agent.invoke` | 仅有同步 API Key、跨租户、跨插件、伪造主体或撤权 |
 | 分类、动作、静态目标和每个 Resolver 分支 | 已验证的发布身份、完整命名空间、可见父类、唯一动作及有权使用的类型、逻辑键和版本 | 未授权跨来源依赖、缺少版本、任一未选中分支失效、只读分类引用写入或外发 |
 | Resolver 与实际业务目标 | 判断能力须单独获准、只读且不可递归。业务权限取租户、Agent、具体依赖、调用主体和对象权限交集 | 同插件不得推导授权。判断证据绑定租户、调用、能力版本、对象及有效期。决定不能充当执行凭证 |
-| 同步、Worker、委派、恢复及重试 | 执行前以最新权限和对象状态复核。分别验证需要的确认和审批 | 失效或拒绝时零次写入。结果未知先查原回执，不能自动重发。T211～T216 负责接入实际执行路径 |
+| 同步、Worker、委派、恢复及重试 | 执行前以最新权限和对象状态复核。分别验证需要的确认和审批 | 失效或拒绝时零次写入。结果未知先查原回执，不能自动重发。没有独立用户凭证的服务主体不能代替用户进行确认或提出审批申请 |
 
 新增 Framework 委托 Host 能力时，在同一正式平台注册合同中分别声明管理面 `admin_user` + 用户 JWT + RBAC 和服务面 `service_actor` + 固定类型 `core_internal`、`core://` 目标、`INVOKE`。本地 Host 若支持 `PX_GATEWAY_API_KEY`，须显式声明 `api_key`，校验已发布能力、租户注册、实时最小授权和 IAM 显式标记。插件自有服务授权依照[插件 API Key 合同](../../../docs/contracts/plugin-api-key-permissions.md)核对真实发布者。不得把管理接口权限当作通用服务调用权。
 
@@ -127,11 +127,19 @@ routes:
 | 客户确认但管理员未批准、排队后撤权、对象状态变更 | 执行 | 不产生副作用，记录原因 |
 | 已写入但未收到结果、事件重连 | 恢复 | 查询原回执，不重复创建 |
 
-兼容基线、交付顺序及隔离验收见 [Phase 26](../tasks.md#business-routing)。此合同不改动现行能力注册表或数据库。
+兼容基线、交付顺序及隔离验收见 [Phase 26](../tasks.md#business-routing)。离线校验不写库。启用运行时前须完成[路由模型和审批表](../data-model.md#routing-execution)迁移、托管 Agent 授权差异审查与兼容性验证。
 
 ## 6. 离线校验顺序
 
 1. 使用 `DecodePackageYAML` 或 `DecodePackageJSON` 读取原件。三个 Schema 按绝对 `$id` 预装，禁止文件和网络回退。传输中的修订号按正十进制 int64 处理。摘要按 Go `encoding/json` 对对象键排序后紧凑编码并计算 SHA-256，数组顺序保持不变。不得先将整数转换为浮点数。
-2. 由可信注册方按环境、租户、来源和归属构造 `Catalog`，传给 `Package.Preflight`。目录仅含当前获准的父类、目标和判断能力，还需提供同一有效范围的动作占用和当前来源的历史修订摘要。目录缺项不推断许可。预检不写注册表，失败不返回部分快照。持久化与并发激活由 T213 负责。
+2. 由可信注册方按环境、租户、来源和归属构造 `Catalog`，传给 `Package.Preflight`。目录仅含当前获准的父类、目标和判断能力，还需提供同一有效范围的动作占用和当前来源的历史修订摘要。目录缺项不推断许可。预检不写注册表，失败不返回部分快照。持久化与并发激活见 [Registry](../../../backend/internal/service/agent_routing/registry.go)。
 3. 用 `DecodePolicy` 和 `DecodeResolverResult` 读取独立的策略和判断结果。由 Core 提供 `Goal` 及可信回执，使用 `Snapshot.CheckDecision` 校验原始决定。单独使用 `DecodeDecision` 只能验证结构。不得从插件或模型提供的 JSON 构造可信目录、额外策略、目标版本或证据。判断权限与结果证据须另行核实。
 4. [校验包单测](../../../backend/pkg/corex/agent/routing/contract_test.go)覆盖离线引用和输入约束，[发布预检](../../../backend/pkg/corex/agent/routing/preflight_test.go)和[决定测试](../../../backend/pkg/corex/agent/routing/decision_test.go)使用显式测试目录。[仓库级合同测试](../../../backend/tests/contract/routing/business_routing_test.go)逐字节核对内嵌 Schema，并读取本页的三个示例。现有[审批](../../../backend/internal/server/agent/runtime/business_routing_contract_test.go)、[回执恢复](../../../backend/internal/service/agent_run/execution_receipt_test.go)和 [STS 会话](../../../backend/internal/transport/http/openapi/agent_session/host_contract_test.go)用隔离数据验证各自的边界。
+
+## 7. Core 内部运行约定
+
+- 受信任按钮仅传 `action` 和 `inputs`，最多 16 KiB，动作必须精确匹配。内部持久化受理记录 v2 保存该输入并核对幂等重放。旧 v1 记录仍按原方式解析。插件 Session HTTP v1 不接收这些字段。
+- 自然语言只向模型提供授权后的候选、描述、示例和字段。模型返回 `goals`，每项含 `routes`、`inputs`，可带从零开始、只引用前项的 `depends_on`。`when` 只能是针对一个前项布尔回执的 `if_true` 或 `if_false`。歧义选项放在同一项。模型不得指定实际执行目标。
+- Core 默认每轮最多 8 个目标、3 次判断。每次判断及其证据回读共用 3 秒上限。v1 判断和所有选项共用一个参数合同及对象范围。无对象时 UUID 和版本均为空。有对象时，检查器必须核对归属、版本和额外策略。具体能力的角色、输入、受限输出及传输说明见[宿主接入步骤](../../../docs/guides/develop/agent-business-routing.md#core-routing)。
+- 031 通过 Redis Stream 游标阻塞读取已有事件。旧版进程内执行器使用完成和取消通知，有共享 Event Fabric 时按环境、租户、会话及调用编号订阅 Redis 发布订阅通道。无 Redis 的单进程服务仅在进程内通知。通知只触发回读，权限和状态以数据库为准。等待期间允许复核授权、响应请求取消及处理原截止时间，不定时查询任务状态。
+- 运行时区分调度步骤完成和业务完成。只有绑定原操作、租户和对象的有效回执及登记结果码可以支撑成功答复。`unknown` 和 `executing` 只能查询原回执。`routing.goal.*` 描述各目标结果，`routing.reply.*` 描述整轮结果，不能据 031 的 `completed` 单独判断业务成功。

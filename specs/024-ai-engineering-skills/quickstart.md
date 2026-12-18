@@ -17,7 +17,39 @@ powerx-home test -v -race -run '^(TestBusinessRoutingApprovalAndRevocation|TestS
 
 文档或 Schema 变化时，同步更新 `backend/pkg/corex/agent/routing/contracts/` 中对应的 Schema。常规 `powerx-home test` 快照只含后端。另在保留同版 `specs/` 的 Home 隔离源码目录中，从 `backend/` 运行 `go test -count=1 -vet=all ./tests/contract/routing ./internal/transport/http/openapi/agent_session`，核对原件、三个文档示例及现有 OpenAPI 绑定。
 
-接入现有托管 Agent 和 STS 会话见[插件接入指南](../../docs/guides/develop/agent-business-routing.md)。现有同步接口暂不接收路由包。后续运行时接入和隔离验收见 [Phase 26](tasks.md#business-routing)。
+接入现有托管 Agent 和 STS 会话见[插件接入指南](../../docs/guides/develop/agent-business-routing.md)。现有同步接口暂不接收路由包。任务范围和验收记录见 [Phase 26](tasks.md#business-routing)。
+
+<a id="routing-runtime"></a>
+
+## 业务任务分发 v1 运行时隔离回归
+
+从 Mac 仓库根目录执行。先核对 `home-build doctor` 的结果，编译、运行和测试数据均位于 `home-pc-ubuntu` 的隔离任务目录。不要在开发服务目录执行，不使用 `pg-test`、现网凭据或真实插件。
+
+```sh
+powerx-home test -count=1 -race -vet=all -timeout 180s -cover ./internal/service/agent_routing ./internal/server/agent ./internal/server/agent/runtime ./internal/server/agent/bootstrap ./internal/service/agent_authz ./pkg/corex/agent/routing
+powerx-home test -vet=all -count=1 -race -timeout=120s -run '^(TestResolver.*|TestConditions.*|TestBusinessRuntime.*|TestBusinessRouting.*|TestRoutingBound.*|TestRoutingArguments.*)$' ./internal/service/agent_routing ./internal/server/agent/runtime ./internal/server/agent/bootstrap ./internal/service/capability_registry
+powerx-home test -count=1 -vet=all -timeout=160s -race -run '^(TestInvocationSignals.*|TestInvocationIdempotencyDisconnectAndCancel|TestSignedSTSHTTPContract|TestBusinessRuntime.*|TestDurableRunEventsReplayAndOwnerBoundary)$' ./internal/service/agent_session ./internal/transport/http/openapi/agent_session ./internal/server/agent/runtime
+powerx-home test -count=1 -race -vet=all -timeout 140s -run '^(TestPublicTasks.*|TestRunStreamWait.*|TestAdminRun.*|TestBusinessRuntime.*|TestDurableRunEventsReplayAndOwnerBoundary|TestSignedSTSHTTPContract|TestInvocationIdempotencyDisconnectAndCancel|TestWorkerRecoveryNeverRepeatsUncertainBusinessExecution)$' ./internal/service/agent_run ./internal/server/agent/runtime ./internal/transport/http/openapi/agent_session ./internal/service/agent_session
+powerx-home web-test tests/unit/agent/plugin-grants.spec.ts
+```
+
+- 首条覆盖路由包、注册表、Runtime、Manager、Bootstrap 和授权。遇到测试失败，先记录快照 SHA-256 和包名。显示 `[no tests to run]` 的包只能计作编译检查。
+- 打样查询应分别走精确动作与受控自然语言选择，两次回执对应同一条测试记录。查看[能力配置与排障步骤](../../docs/guides/develop/agent-business-routing.md#core-routing)。
+- `TestBusinessRuntimeSyncAndWorkerDenials` 的五个场景各走同步和 031 Worker。加 `-v` 核对每个拒绝原因及业务读写计数。`TestConditionsConfirmationUnknownAndReplay` 在结果未知后重新规划，审批和确认均不能导致重复写入。
+- `TestBusinessRuntimeAdminSubscription` 验证受理、队列、SkillState、SSE、消息和 Trace。`TestRunStreamWaitDoesNotPollOrConsume` 检查 031 阻塞读。`TestInvocationSignalsNoPollingAndReplay` 检查旧会话等待期间的 SQL 次数与显式取消。
+- 浏览器验收在 Home 已具备 Playwright Chromium 时，从 Mac 运行以下命令。脚本加载实际页面和客户端，以固定响应模拟授权接口，不启动开发服务。
+
+```sh
+~/.local/bin/home-build web-admin -- bash -euc '
+  test "$(hostname -s)" = home-pc-ubuntu
+  export CI=1 NUXT_TELEMETRY_DISABLED=1
+  npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
+  node_modules/.bin/nuxt prepare
+  node tests/support/agent-grants-browser.mjs
+'
+```
+
+测试使用内存 SQLite、进程内 Redis 模拟器、测试能力、固定模型输出和受控身份。隔离通过后仍需在授权范围内另行验证 PostgreSQL 迁移、真实模型与插件、应用版本切换和回退。
 
 ## 1. 前置条件
 

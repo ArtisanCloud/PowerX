@@ -1,6 +1,6 @@
 # PowerX Agent 可扩展业务任务分发机制
 
-**设计提案 v1 · 2026-12-17**　适用于 024 Agent Runtime。当前实现仍按既有合同运行。本文定义扩展点和责任边界，字段以 [v1 合同](../../../../specs/024-ai-engineering-skills/contracts/business-routing-contract.md) 为准。开发者可从[接入指南](../../../guides/develop/agent-business-routing.md)开始。
+**设计与隔离实现 v1 · 2026-12-18**　适用于 024 Agent Runtime。Core 已接入内部注册、决策、031 执行和事件投影，公开传输维持原合同。Framework 同步、真实插件生命周期和部署尚待验证。本文定义扩展点和责任边界，字段以 [v1 合同](../../../../specs/024-ai-engineering-skills/contracts/business-routing-contract.md) 为准。开发者可从[接入指南](../../../guides/develop/agent-business-routing.md)开始。
 
 ## 1. 业务问题
 
@@ -120,7 +120,7 @@ Planner 只能在授权快照内展开任务。Skill 准备阶段负责字段提
 
 执行前按目标真实副作用合并平台、租户、分类、路由和能力约束。确认和人工审批分别满足，任一明确拒绝即停止。执行后依据回执核验事实、脱敏和回复可见性。同步、Worker、重规划、审批恢复都要经过同样的执行前检查。
 
-**当前差距**　`ReplacePluginRegistryGrantsFromSkills` 按所属插件取能力，`baselineGrantAllowed` 对同插件有默认路径。`Engine` 的工具审批钩子和 `Manager.ExecutePlanTask` 的 Worker 路径需要逐条验证。上线前必须用同插件两个不同权限的 Agent 证明隔离，并证明每条路径在审批缺失时均无副作用。
+**Core 进度**　托管 Agent 按已发布的 Skill 依赖授权。同步、Worker 和委派使用执行前检查，恢复按任务摘要消费审批。隔离用例覆盖同插件不同 Agent、跨租户对象、缺审批、撤权和伪造判断。正式启用前需审查真实授权差异，按 T219 在隔离租户核验插件生命周期。
 
 ## 10. 多轮状态
 

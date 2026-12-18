@@ -2,13 +2,15 @@
 
 ## 1. 功能背景与目标
 
-以「查询打样进度」为例，先确认插件能在 PowerX 使用自己的 Agent，再准备让同一个业务按钮和自然语言问题选中同一查询。**当前可核对注册和会话基线，离线校验 v1 路由包、策略与决定。路由包尚不能上传启用，现有会话接口不接受动作输入。**
+本指南用「查询打样进度」演示如何让业务按钮和自然语言选中同一查询，并用真实查询结果核对答复。**Core 已实现受信任的内部注册和执行入口。当前可在 Home 隔离验证，尚无插件路由上传接口，现有插件会话接口不接受动作输入。**
 
 ## 2. 角色与适用范围
 
 插件开发者提供查询 Skill 和只读 Handler，Framework 维护者对齐同步及会话客户端，Core 负责授权、规划和追踪。QA 仅使用隔离租户、测试对象和无真实副作用的服务。下文是一条接入链的分段核对。
 
 ## 3. 整体架构与模块关系
+
+下图描述完整接入目标。Framework 的路由同步和真实插件联调分别属于 T218、T219。Core 测试直接调用受信任的注册入口，使用进程内样品表。
 
 ```mermaid
 flowchart LR
@@ -34,7 +36,7 @@ flowchart TD
   E --> F[离线预检路由包和依赖]
   F -->|失败| G[保留原绑定并修正定义]
   G --> F
-  F -->|通过| H[待接入注册和运行时后对照两个入口的查询回执]
+  F -->|通过| H[Core 隔离注册并对照两个入口的查询回执]
 ```
 
 ## 5. 跨角色协作流程
@@ -100,7 +102,7 @@ curl --fail-with-body --silent --show-error \
 
 按[Session OpenAPI](../../../specs/007-integration-gateway-and-mcp/contracts/agent-session.http-openapi.yaml)追加用户消息，使用返回的 `message_uuid` 发起 Invocation。分别绑定幂等键。事件断开只续订已有 Invocation。授权失败先核对环境、主体、归属和启用状态，不能把租户或插件身份塞进请求头。
 
-### 7.3 隔离基线与后续接入
+### 7.3 隔离基线
 
 在 PowerX 工作区使用既有 Home 隔离测试入口。以下命令仅用于已可用且获准的开发环境，启动既有 Go 测试，不启动或切换共享实例。
 
@@ -110,13 +112,43 @@ powerx-home test -count=1 -v -run 'TestInvocationIdempotencyDisconnectAndCancel|
 
 日志应同时出现两个具名用例的 `PASS`。若无匹配或失败，核对快照和包路径。这两个用例只证明已有行为。正式联调再按 `trace_id` 对照执行回执及 `/agent/traces` 中有权限查看的记录。
 
-按 [024 离线校验步骤](../../../specs/024-ai-engineering-skills/quickstart.md#routing-offline)核对路由包、示例决定和拒绝用例。[Core 校验包](../../../backend/pkg/corex/agent/routing/)要求由宿主提供明确授权的依赖目录，预检成功不会创建绑定或授予调用权。
+按 [024 离线校验步骤](../../../specs/024-ai-engineering-skills/quickstart.md#routing-offline)核对路由包、示例决定和拒绝用例。[Core 校验包](../../../backend/pkg/corex/agent/routing/)要求由宿主提供明确授权的依赖目录，单独预检不会创建绑定或授予调用权。
 
-**待实现的 Framework 021 交接**　建议在 `specs/021-powerx-agent-skill-bridge/` 记录对齐任务，在 `docs/guides/develop/agent-skill-bridge/` 提供打样样例。包加载器读取 `routing.yaml` 并离线校验三份 Schema，预检动作、归属和依赖。同步客户端要回读生效修订、保存失败原因、支持重复同步和租户覆盖。local 模拟与 delegated 使用同版合同，分开保留授权与验收结果。不得让前端直接调用管理 API。
+<a id="core-routing"></a>
+
+### 7.4 在 Core 中验证注册、判断与执行
+
+1. 在 Mac 的 Core 仓库执行下列 Home 隔离测试。用例自行准备临时数据，并在进程退出时释放，无需先完成 7.1 和 7.2。
+
+```sh
+powerx-home test -count=1 -race -v -run '^(TestBusinessRoutingPublishedCapabilityRead|TestResolverRevalidatesAfterSelection|TestConditionsConfirmationUnknownAndReplay|TestBusinessRuntimeSyncAndWorkerDenials)$' ./internal/server/agent/bootstrap ./internal/service/agent_routing ./internal/server/agent/runtime
+```
+
+2. 核对四个具名用例都通过。[打样查询](../../../backend/internal/server/agent/bootstrap/routing_host_test.go)使用同一租户、Agent 和样品。按钮和自然语言各查询一次，都返回「样品就绪」。改变物理端点或撤权后，查询计数保持 2。若选择被阻断，先核对来源、在用版本、发布记录、租户登记、Agent 精确权限和对象归属。
+3. 对照 `CapabilityRecord.Policy.business_routing`。以下是测试中的只读目标配置片段。无参数目标也要显式提供空对象 `fields`。`annotations.risk_level` 必须已知，实际风险取各层上界。发布记录还需声明同一个权限码、可供 Agent 使用，并具备唯一、固定的 `core_internal`、`core://`、`INVOKE`、`service_actor`、`tenant` 绑定。当前宿主只适配有正式映射的 Capability，不支持直接透传 HTTP 或以其它执行器代替。
+
+```json
+{
+  "version": 1,
+  "role": "target",
+  "permission_code": "com.example.craft.sample:read",
+  "minimum": {"effect": "read", "risk": "low", "approval": false, "confirmation": false},
+  "fields": {"sample": {"type": "uuid", "required": true}},
+  "public_values": {"ready": "样品就绪", "pending": "制作中"}
+}
+```
+
+4. 使用 `agent.GetAgentManager().BusinessRouting()` 返回的路由器，在 Core 内通过 `router.Registry().Publish(ctx, scope, source, expected, document)` 注册。当前内部注册入口要求管理员具有 root 权限及该 Agent 的访问权，运行上下文提供租户与环境。插件来源使用真实安装 UUID 和完整插件命名空间，版本须与启用实例相符。首次使用 `expected = 0`，后续变更使用返回的 `Generation`。`document` 是 v1 路由包 JSON，与上面的能力配置分开。修订冲突请回读当前绑定并核对来源，不要盲目覆盖。
+5. 按钮适配器在受理前调用 `runtime.ContextWithBusinessAction`，仅传 `action` 和 `inputs`。自然语言从当前可见候选中选择。两种入口经同一套目标、确认和审批校验。样本固定模型输出，真实模型效果需另行评估。声明 `role=resolver` 时必须绑定只读 `evidence_capability_id`，每个选项的输入字段和对象要求须与判断能力一致。需要对象校验时提供 `inspect_capability_id`，写入与外发还必须提供 `receipt_capability_id`。三个辅助能力须各自获准并固定为 `inspect`、`evidence`、`receipt` 对应的只读角色。
+6. 核对 `routing.goal.*` 和 `routing.reply.*`。只有具备可信业务回执的目标才计作完成。待确认时由原用户针对确切任务和版本操作，待审批时由独立审批人决定。`routing.user_required` 表示当前只有服务凭据。`unknown` 时使用 `Router.Reconcile` 按原编号核对，禁止再次发送写入请求。详见[复验步骤](../../../specs/024-ai-engineering-skills/quickstart.md#routing-runtime)。
+
+### 7.5 Framework 021 交接
+
+**T218 待实现。**　建议在 `specs/021-powerx-agent-skill-bridge/` 记录对齐任务，在 `docs/guides/develop/agent-skill-bridge/` 提供打样样例。包加载器读取 `routing.yaml` 并离线校验三份 Schema，预检动作、归属和依赖。同步客户端要回读生效修订、保存失败原因、支持重复同步和租户覆盖。local 模拟与 delegated 使用同版合同，分开保留授权与验收结果。不得让前端直接调用管理 API。
 
 ## 8. 预期结果与验收标准
 
-现有基线与 T210 离线校验通过后，按 [T211～T219](../../../specs/024-ai-engineering-skills/tasks.md#business-routing) 的接入顺序验证下列条件。
+完成 Core 隔离验证后，按 [T218～T219](../../../specs/024-ai-engineering-skills/tasks.md#business-routing) 的接入顺序验证下列条件。
 
 - 「我的样品做到哪一步了」与绑定动作选择同一查询目标。两个入口均核对真实对象归属，结果与插件回执相符。
 - 租户 B 的客户或同插件未获查询权的 Agent 都不能读取租户 A 的样品。候选列表、Trace 和错误消息也不暴露其详情。
@@ -132,7 +164,10 @@ powerx-home test -count=1 -v -run 'TestInvocationIdempotencyDisconnectAndCancel|
 | 权限范围 | `service/agent/agent_service.go`、`service/agent_authz/service.go` |
 | 插件会话 | `transport/http/openapi/agent_session/handler.go`、`service/agent_session/service.go` |
 | 规划和审批 | `server/agent/runtime/invoke_plan_builder.go`、`server/agent/runtime/approval.go` |
-| Worker 与业务回执 | `server/agent/runtime/manager_task_invoker.go`、`server/agent/manager_execute.go` |
+| 路由注册、依赖和授权复核 | `service/agent_routing/registry.go`、`server/agent/bootstrap/routing_directory.go` |
+| 宿主调用和证据 | `server/agent/bootstrap/routing_host.go`、`service/capability_registry/routing_invocation.go` |
+| Worker 与业务回执 | `server/agent/runtime/manager_task_invoker.go`、`service/agent_routing/execute.go` |
+| 回复与事件 | `server/agent/runtime/business_reply.go`、`server/agent/runtime/business_routing.go`、`service/agent_run/wait_events.go` |
 
 ## 10. 常见问题与排障
 
@@ -140,8 +175,10 @@ powerx-home test -count=1 -v -run 'TestInvocationIdempotencyDisconnectAndCancel|
 
 ## 11. 回滚与风险控制
 
-现阶段由管理员停用异常测试 Agent，保留原始记录和 Trace。未来发布失败保持上一绑定，撤权仍即时生效。未知副作用先核对业务回执，禁止重复提交。严禁将本指南中的路由样例直接作为现有会话请求。
+注册失败保留上一绑定。受信任的 Core 管理调用方可用 `Registry.Disable` 停用来源，或用 `Registry.Activate` 和当前代次显式切回可用旧修订。停用后再启用不会恢复旧任务的执行权。保留原始记录和 Trace，单独处理已发生的业务操作。未知副作用先核对业务回执，禁止重复提交。严禁将本指南中的路由样例直接作为现有会话请求。
 
 ## 12. 变更记录
+
+2026-12-18 · Core Agent · v1 隔离实现。补充精确授权、固定能力绑定、执行与回执对账，明确 Framework 和真实插件的验收边界。
 
 2026-12-17 · Core Agent 设计与插件接入团队 · v1 提案。新增注册基线、Framework 021 交接和隔离验收说明。

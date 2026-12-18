@@ -292,7 +292,7 @@ Reference: [`docs/plan/ai_engineering/agent/agent_run_state_protocol.md`](../../
 | C | Resolver、复合计划、确认及恢复 | 失效证据、变更条件、结果未知均安全处置 |
 | D | Framework 对齐、事件与生命周期 | 跨插件、撤权、升级和回滚记录 |
 
-T210 已完成[离线预检与决定校验](quickstart.md#routing-offline)，现有 Session、OpenAPI 和 Proto 保持原有传输约定。运行时接入复用 031 持久化任务调度及现有 Session。阶段 A 仍需验证托管 Agent 权限及所有执行路径的审批。Framework 021 单独接收[协作清单](../../docs/guides/develop/agent-business-routing.md)。
+T210～T217 已在 Core 接入[离线预检与决定校验](quickstart.md#routing-offline)、精确授权、不可变注册、只读判断、多目标执行及回复验证。现有 Session、OpenAPI 和 Proto 保持原有传输约定。运行时复用 031 持久化任务调度。隔离用例使用进程内数据、固定模型输出与测试能力，真实跨插件生命周期仍由 T219 验收。T218 的 Framework 021 单独接收[协作清单](../../docs/guides/develop/agent-business-routing.md)。
 
 ## Implementation Backwrite (2026-03-19)
 
@@ -308,4 +308,4 @@ T210 已完成[离线预检与决定校验](quickstart.md#routing-offline)，现
 
 ### 业务分发持久化
 
-T213 的定义、当前指针及租户约束通过 `pkg/corex/db/database/migration.go` 的 `MigrateCoreModels` 统一挂载。Agent 审批表继续由既有 `MigrateAgentModels` 注册。部署前需在获准环境验证增量迁移、有效授权范围、旧审批重新申请和回退。隔离验证只在测试内存库建表。
+定义、当前指针、租户约束和[执行记录](data-model.md#routing-execution)通过 `pkg/corex/db/database/migration.go` 的 `MigrateCoreModels` 统一挂载。Agent 审批表继续由既有 `MigrateAgentModels` 注册。部署前需在获准环境验证增量迁移、有效授权范围、旧审批重新申请和回退。隔离验证只在测试内存库建表。
