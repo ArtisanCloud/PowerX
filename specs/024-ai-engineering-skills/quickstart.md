@@ -92,6 +92,32 @@ ref=dd548bfdd803f7b0d850bf3bca288a1a2a1e26ca
 - `binding` 的授权和租户覆盖保持一致。`read` 的操作号、审计 Trace、业务回执可逐项关联，重放不增加业务查询。`denied` 逐项给出拒绝原因和新增读取数。
 - `totals` 应为 16 次读取、0 次业务写入，剩余插件为 0。`cleanup` 确认 8 次启动对应的进程和监听均已释放。任务退出后复核回执中的隔离目录和进程归属，按 Home 规范仅归档脱敏证据。
 
+<a id="routing-home-db"></a>
+
+## 业务分发限定迁移与复验
+
+[Home 共享库的实测结果](business-routing-home.md)已记录。下次仅在已授权的 dev/test PostgreSQL 变更中使用这一流程。正式安装升级继续使用原升级计划与载荷清单。
+
+1. 在 Mac 核对分支和固定提交。通过 Home 项目入口运行定向回归。在 Home 按受审提交构建 `./cmd/database`，检查 `database --version` 中的提交号、文件摘要和 `upgrade_registry.py --check`。不要直接使用旧镜像内的工具。
+2. 对照实际入口、组件归属、数据库映射和恢复版本。先检查七张 `agent_routing_*` 表、审批列及索引。仅缺少表、三个审批字段或两个对应索引时适用。已存在的路由表结构不兼容会导致回滚。若有旧路由表，先确认其数据及依赖。无变更需求时只读核对即可。
+3. 在 Home 为本次任务建立受限迁移归档，备份审批表、所属序列和相关恢复资料，验证可恢复。用 `SELECT count(*) FROM public.agent_capability_approvals` 读取总行数，含软删除行。将经过核对的工具、配置路径、实际库名及备份行数分别赋给下面的变量。不要将凭据或配置内容写入项目文档。
+4. 在已调度的 Home 任务内先执行演练。该命令实际申请锁并在同一事务执行两遍 DDL，结束后回滚。遇到库名、schema、行数不符或审批表被占用时停止，重新核查现场。
+
+```bash
+args=(migrate -config "${CONFIG_PATH:?}" -scope agent-business-routing
+      -confirm-database "${DB_NAME:?}" -confirm-schema public
+      -confirm-approval-rows "${APPROVAL_ROWS:?}")
+"${DATABASE_BIN:?}" "${args[@]}" -rollback-only
+```
+
+5. 要求返回 `verified=true` 和 `rollback_only=true`。另开只读连接，对照演练前的定义、行数和升级记录。只有授权范围包含正式提交、恢复点仍有效、重查结果一致且确实缺少结构时，才在同一套参数下执行提交。
+
+```bash
+"${DATABASE_BIN:?}" "${args[@]}" -confirm
+```
+
+6. 核对 `verified=true` 和 `rollback_only=false`。再用独立连接核对七表的主键、业务唯一键、事件历史索引、三列类型及默认值、两个时间索引和旧审批行，复查授权与运行版本。若客户端在提交时中断，先查实库再决定如何恢复。按记录回收临时工具，保留校验过的受限归档。此操作不会切换应用版本、发布路由或分配权限。
+
 ## 1. 前置条件
 
 - Go 1.26.7、Node 20、Nuxt 4 开发环境可用

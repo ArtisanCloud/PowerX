@@ -1,6 +1,6 @@
 # 业务任务分发 · Core 与 Framework 隔离验收
 
-2026-12-18 在 `home-pc-ubuntu` 完成 [Phase 26 的 T210～T219](tasks.md#business-routing) 隔离验收。下文分别记录 Core 实现与构建、[Framework 021 双模式联测](#framework-021)和[两款原生插件的生命周期](#routing-live)。未切换共享运行实例。
+2026-12-18 在 `home-pc-ubuntu` 完成 [Phase 26 的 T210～T219](tasks.md#business-routing) 隔离验收。下文分别记录 Core 实现与构建、[Framework 021 双模式联测](#framework-021)和[两款原生插件的生命周期](#routing-live)。未切换共享运行实例。后续共享开发库的变更另见 [Home 限定迁移记录](business-routing-home.md)。
 
 ## 可复核的源码与范围
 
@@ -16,7 +16,7 @@
 
 ## 路由和回执
 
-- **T210～T213** 的 Schema 正反例、授权差异、任务级审批、幂等发布、并发冲突和回滚已纳入复验。各阶段快照见[任务记录](tasks.md#business-routing)。授权差异使用隔离样本，运行租户还需单独预检。
+- **T210～T213** 的 Schema 正反例、授权差异、任务级审批、幂等发布、并发冲突和回滚已纳入复验。各阶段快照见[任务记录](tasks.md#business-routing)。授权差异使用隔离样本，运行租户的预检结果见 [Home 记录](business-routing-home.md)。
 - **T214**　[双入口查询](../../backend/internal/service/agent_routing/router_test.go)在同一测试进程注册 `com.example.craft`、`org.example.service` 和派生分类。动作与自然语言分别读取同一条 SQLite 样品记录，均为“样品已完成”。重放后累计业务查询 2 次、写入 0 次。未绑定的旧 Agent 保持原链路。缺参及歧义需要澄清，未注册动作、伪造主体或目标均被阻断。[宿主调用测试](../../backend/internal/server/agent/bootstrap/routing_host_test.go)另行通过能力注册、租户授权和实际调用服务核对类型化查询。模型输出、插件运行状态和叶子能力使用测试替身。
 - **T215**　[判断与证据用例](../../backend/internal/service/agent_routing/execute_test.go)覆盖未知选项、跨租户、调用或对象不符、证据失效、超时、超限和预算耗尽。同一计划重读不会再次判断。排队后撤销未选分支的用例在修复前复现，`43d7ce7b` 后返回 `routing.revoked`，保留原审批，业务读写均为 0。
 - **T216**　[执行与恢复](../../backend/internal/service/agent_routing/execute_test.go)验证前置等待、真假条件、确认和独立审批。写入后模拟断线，状态进入 `unknown`。即使换计划修订并重新确认和批准，也只返回 `routing.operation_exists`。原操作只读对账 1 次，写调用 1 次，提交表 1 行。撤权后禁止对账。5 个并发规划和 5 个并发执行请求分别只触发 1 次判断、1 次写入。
@@ -163,4 +163,4 @@ Home 受限归档目录为 `/data/backups/migrations/PowerX/20261218-065010-T219
 
 共核对 12 个隔离目录、28 次原生插件启动和 1 个跨仓联测进程、32 个回环端口（插件 28 个、联测 4 个）。目录均已回收，进程已退出，各端口已释放。未发现相关锁、可见文件引用、容器挂载、临时卷或 systemd 引用。插件验收未连续测量磁盘峰值。单独构建 Core 时临时目录曾占用 2.4 GiB，构建后已回收。保留工具管理的共享缓存，收尾时 `/data` 可用 438 GiB。
 
-`powerx-home dev status` 显示标准 Home 前后端仍为 `image-c748e80ae3f8`，均无上一开发版本。原有三个托管插件的 PID 未变。没有写入运行数据库、调整共享授权、切换实例、制作正式发布包或部署到 200。实际启用前应先核对[授权差异](../../docs/guides/develop/agent_permission_governance.md)、安装修订、数据库兼容性及可用回退版本。
+`powerx-home dev status` 显示标准 Home 前后端仍为 `image-c748e80ae3f8`，均无上一开发版本。原有三个托管插件的 PID 未变。T219 隔离验收阶段没有写入运行数据库、调整共享授权、切换实例、制作正式发布包或部署到 200。后续共享库只提交了[限定的结构增量](business-routing-home.md)。
