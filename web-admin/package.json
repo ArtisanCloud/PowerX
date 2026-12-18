@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "build": "nuxt build",
+    "postbuild": "node ./scripts/prepare-nitro-export.mjs",
     "dev": "nuxt dev --open=false",
     "predev": "node ./scripts/cleanup-dev-artifacts.mjs --apply",
     "artifacts:preview": "node ./scripts/cleanup-dev-artifacts.mjs",
