@@ -91,6 +91,21 @@ func (s *Service) RunEvents(ctx context.Context, sessionID, runID uuid.UUID, aft
 	return subscription.Read(ctx, afterSeq, limit)
 }
 
+// Wait wakes the HTTP reader only on a new event. Authorization checks
+// remain independent of event traffic. An archive never waits for new work.
+func (sub *RunSubscription) Wait(ctx context.Context, afterSeq uint64) (bool, error) {
+	if sub == nil || sub.archive != nil {
+		return false, ErrInvalid
+	}
+	waiter, ok := sub.store.(interface {
+		WaitForEvents(context.Context, agent_run.Snapshot, uint64) (bool, error)
+	})
+	if !ok {
+		return false, ErrDependency
+	}
+	return waiter.WaitForEvents(ctx, agent_run.Snapshot{TenantUUID: sub.tenant, Env: sub.env, RunID: sub.runID}, afterSeq)
+}
+
 // Read returns one Redis page. The HTTP stream periodically reopens the
 // subscription to catch grant revocation during a long-lived connection.
 func (sub *RunSubscription) Read(ctx context.Context, afterSeq uint64, limit int64) (agent_run.Snapshot, []agent_run.Event, error) {
@@ -167,7 +182,8 @@ func (sub *RunSubscription) SnapshotState(ctx context.Context) (RunStateSnapshot
 					return RunStateSnapshot{}, ErrDependency
 				}
 			}
-			return RunStateSnapshot{Snapshot: run, Tasks: tasks}, nil
+			run.ArchiveKey = ""
+			return RunStateSnapshot{Snapshot: run, Tasks: agent_run.PublicTasks(tasks)}, nil
 		}
 	}
 	return RunStateSnapshot{}, ErrDependency

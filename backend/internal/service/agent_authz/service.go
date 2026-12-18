@@ -685,6 +685,14 @@ func (s *Service) requireSubject(ctx context.Context, tenantUUID, subjectType, s
 	}
 }
 
+// CheckAgentAccess reads current membership and grants using the authenticated principal.
+func (s *Service) CheckAgentAccess(ctx context.Context, env, tenant string, id uuid.UUID) (bool, error) {
+	if reqctx.GetEnv(ctx) != env || reqctx.GetTenantUUID(ctx) != tenant || reqctx.GetUserUUID(ctx) == "" || id == uuid.Nil {
+		return false, nil
+	}
+	return s.agentAccessAllowed(ctx, env, tenant, id, reqctx.GetMemberUUID(ctx), reqctx.GetMemberID(ctx), reqctx.IsRoot(ctx))
+}
+
 func (s *Service) agentAccessAllowed(ctx context.Context, env, tenantUUID string, agentUUID uuid.UUID, memberUUID string, memberID uint64, isRoot bool) (bool, error) {
 	if isRoot {
 		return true, nil

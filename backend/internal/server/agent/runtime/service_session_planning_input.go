@@ -9,6 +9,7 @@ import (
 
 	bindings "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/repository"
 	agentservice "github.com/ArtisanCloud/PowerX/internal/service/agent"
+	routing "github.com/ArtisanCloud/PowerX/internal/service/agent_routing"
 	"github.com/ArtisanCloud/PowerX/internal/service/agent_run"
 	sessions "github.com/ArtisanCloud/PowerX/internal/service/agent_session"
 	model "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/agent"
@@ -106,6 +107,8 @@ func (l *DBPlanningInputLoader) Load(ctx context.Context, ref agent_run.TaskRef)
 		}
 	}
 	runCtx := reqctx.WithEnv(reqctx.WithTraceID(reqctx.WithTenantUUID(ctx, ref.TenantUUID), anchor.TraceUUID.String()), ref.Env)
+	runCtx = routing.WithServicePrincipal(runCtx, routing.ServicePrincipal{Plugin: anchor.PluginID, Actor: anchor.ServiceActor})
+	runCtx = withBusinessAdmission(runCtx, anchor.UUID, anchor.AgentUUID, anchor.SessionUUID, anchor.MessageUUID, anchor.DeadlineAt)
 	tenantString := tenant.String()
 	cfg, err := l.config.ResolveForAgentChat(runCtx, ref.Env, &tenantString, agent.ID, nil)
 	if err != nil || cfg == nil {

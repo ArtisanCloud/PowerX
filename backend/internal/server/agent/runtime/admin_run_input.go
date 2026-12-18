@@ -16,6 +16,7 @@ import (
 	bindings "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/repository"
 	agentservice "github.com/ArtisanCloud/PowerX/internal/service/agent"
 	agentauthz "github.com/ArtisanCloud/PowerX/internal/service/agent_authz"
+	routing "github.com/ArtisanCloud/PowerX/internal/service/agent_routing"
 	"github.com/ArtisanCloud/PowerX/internal/service/agent_run"
 	mediaservice "github.com/ArtisanCloud/PowerX/internal/service/media"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/agent/evidence"
@@ -23,6 +24,7 @@ import (
 	repo "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/agent"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
 	"github.com/ArtisanCloud/PowerX/pkg/dto"
+	"github.com/ArtisanCloud/PowerX/pkg/utils"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -38,14 +40,15 @@ var adminInputContextKeys = []string{
 }
 
 type adminRunInput struct {
-	Schema       string         `json:"schema"`
-	TenantUUID   string         `json:"tenant_uuid"`
-	Env          string         `json:"env"`
-	RunID        string         `json:"run_id"`
-	Message      string         `json:"message"`
-	Config       dto.ChatConfig `json:"config"`
-	ExplicitFlow string         `json:"explicit_flow,omitempty"`
-	Context      map[string]any `json:"context"`
+	Schema       string          `json:"schema"`
+	TenantUUID   string          `json:"tenant_uuid"`
+	Env          string          `json:"env"`
+	RunID        string          `json:"run_id"`
+	Message      string          `json:"message"`
+	Config       dto.ChatConfig  `json:"config"`
+	ExplicitFlow string          `json:"explicit_flow,omitempty"`
+	Context      map[string]any  `json:"context"`
+	Action       *routing.Action `json:"business_action,omitempty"`
 }
 
 func saveAdminRunInput(ctx context.Context, objects agent_run.ReportObjectStore, ref agent_run.TaskRef, message string, cfg *dto.ChatConfig, flow string) (string, string, error) {
@@ -59,6 +62,9 @@ func saveAdminRunInput(ctx context.Context, objects agent_run.ReportObjectStore,
 	frozen := *cfg
 	frozen.APIKey = ""
 	input := adminRunInput{Schema: "powerx.agent.admin-input/v1", TenantUUID: ref.TenantUUID, Env: ref.Env, RunID: ref.RunID, Message: message, Config: frozen, ExplicitFlow: flow, Context: map[string]any{}}
+	if action, ok := ctx.Value(actionKey{}).(*routing.Action); ok {
+		input.Schema, input.Action = "powerx.agent.admin-input/v2", action
+	}
 	for _, key := range adminInputContextKeys {
 		if key == "agent_structured_tool_input" {
 			continue
@@ -104,10 +110,21 @@ func loadAdminRunInput(ctx context.Context, objects agent_run.ReportObjectStore,
 	if len(raw) > maxExecutionPlanArtifactBytes || hex.EncodeToString(sum[:]) != row.InputChecksum {
 		return input, agent_run.ErrConflict
 	}
-	if err := json.Unmarshal(raw, &input); err != nil {
+	if err := utils.DecodeStrictJSON(raw, &input); err != nil {
 		return input, err
 	}
-	if input.Schema != "powerx.agent.admin-input/v1" || input.TenantUUID != row.TenantUUID.String() || input.Env != row.Env || input.RunID != row.UUID.String() || input.Config.APIKey != "" {
+	if input.Schema == "powerx.agent.admin-input/v2" && input.Action != nil {
+		action, err := json.Marshal(input.Action)
+		if err != nil {
+			return input, agent_run.ErrInvalid
+		}
+		if _, err = routing.DecodeAction(action); err != nil {
+			return input, agent_run.ErrInvalid
+		}
+	} else if input.Schema != "powerx.agent.admin-input/v1" || input.Action != nil {
+		return input, agent_run.ErrInvalid
+	}
+	if input.TenantUUID != row.TenantUUID.String() || input.Env != row.Env || input.RunID != row.UUID.String() || input.Config.APIKey != "" {
 		return input, agent_run.ErrInvalid
 	}
 	allowed := map[string]bool{}
@@ -129,7 +146,17 @@ type adminSnapshotRestorer interface {
 	Restore(context.Context, string, string, uuid.UUID, uuid.UUID) (*ResourceSnapshot, error)
 }
 
+type adminSkillStateStore struct {
+	service *agentservice.SkillStateService
+}
+
+func (s adminSkillStateStore) UpsertSkillState(ctx context.Context, in SkillStateUpsert) error {
+	_, err := s.service.Upsert(ctx, agentservice.SkillStateUpsertInput(in))
+	return err
+}
+
 type adminInputLoader struct {
+	skills    SkillStateStore
 	media     *mediaservice.MediaService
 	teams     *agentservice.TeamService
 	repo      *repo.AdminRunRepository
@@ -142,7 +169,7 @@ type adminInputLoader struct {
 }
 
 func newAdminInputLoader(db *gorm.DB, objects agent_run.ReportObjectStore) *adminInputLoader {
-	return &adminInputLoader{repo: repo.NewAdminRunRepository(db), teams: agentservice.NewTeamService(db), objects: objects, snapshots: NewRuntimeSnapshotService(db), agents: agentservice.NewAgentService(db), config: agentservice.NewChatConfigResolver(db), authz: agentauthz.NewService(db), bindings: bindings.NewAgentSkillBindingRepository(db)}
+	return &adminInputLoader{skills: adminSkillStateStore{agentservice.NewSkillStateService(db)}, repo: repo.NewAdminRunRepository(db), teams: agentservice.NewTeamService(db), objects: objects, snapshots: NewRuntimeSnapshotService(db), agents: agentservice.NewAgentService(db), config: agentservice.NewChatConfigResolver(db), authz: agentauthz.NewService(db), bindings: bindings.NewAgentSkillBindingRepository(db)}
 }
 func (l *adminInputLoader) Load(ctx context.Context, ref agent_run.TaskRef) (InvokePlanningInput, error) {
 	if !validPlanArtifactRef(ref) {
@@ -278,6 +305,10 @@ func (l *adminInputLoader) Load(ctx context.Context, ref agent_run.TaskRef) (Inv
 		}
 	}
 	ctx = context.WithValue(ctx, "agent_node_model_policy", BuildDefaultNodeModelPolicy(&input.Config))
+	if input.Action != nil {
+		ctx = context.WithValue(ctx, actionKey{}, input.Action)
+	}
+	ctx = ContextWithSkillStateStore(ctx, l.skills)
 	ctx = ContextWithResourceSnapshot(ctx, snapshot)
 	return InvokePlanningInput{Context: ctx, Message: input.Message, Config: &input.Config, ExplicitFlow: input.ExplicitFlow}, nil
 }

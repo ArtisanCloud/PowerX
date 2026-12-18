@@ -641,6 +641,12 @@ func BootstrapApp(ctx context.Context, cfg *config.Config) (*shared.Deps, error)
 			return nil, fmt.Errorf("%w: Agent physical model pool: %v", ErrBootstrapDependencyUnavailable, err)
 		}
 	}
+	if err := bootstrap.InstallBusinessRouting(db, deps.CapabilityInvocationSvc); err != nil {
+		return nil, fmt.Errorf("%w: Agent business routing: %v", ErrBootstrapDependencyUnavailable, err)
+	}
+	if !cfg.AI.Runtime.DurableSessions.Enabled && deps.AgentSessionSvc != nil && deps.EventFabric != nil && deps.EventFabric.RedisClient != nil {
+		deps.AgentSessionSvc.ConfigureInvocationSignals(deps.EventFabric.RedisClient, environmentID)
+	}
 	if err := configureDurableSessions(ctx, cfg, deps, db); err != nil {
 		return nil, fmt.Errorf("%w: Agent durable sessions: %v", ErrBootstrapDependencyUnavailable, err)
 	}

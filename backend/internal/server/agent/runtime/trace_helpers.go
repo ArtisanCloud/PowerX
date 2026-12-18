@@ -231,9 +231,20 @@ func (tr *traceRuntime) complete(ctx context.Context, status string, finalText s
 		StartedAt:           tr.startedAt,
 		EndedAt:             time.Now().UTC(),
 	}
+	if strings.HasPrefix(tr.meta.PlanID, routePlanPrefix) {
+		// AgentRunResult has its own serialized attributes. Only project
+		// these fields, never the original request or a provider error.
+		result.Attributes = map[string]any{
+			"outcome":                    tr.meta.Attributes["outcome"],
+			"runtime_plan_revision_uuid": tr.meta.Attributes["runtime_plan_revision_uuid"],
+		}
+	}
 	if runErr != nil {
 		result.ErrorCode = "AGENT_RUNTIME_FAILED"
 		result.ErrorSummary = runErr.Error()
+		if strings.HasPrefix(tr.meta.PlanID, routePlanPrefix) {
+			result.ErrorSummary = "routing.failed"
+		}
 	}
 	_ = tr.logger.CompleteRun(ctx, result)
 }

@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 
 	aschema "github.com/ArtisanCloud/PowerX/internal/server/agent/schemas"
+	routing "github.com/ArtisanCloud/PowerX/internal/service/agent_routing"
 	"github.com/ArtisanCloud/PowerX/internal/service/agent_run"
 	flowschema "github.com/ArtisanCloud/PowerX/pkg/corex/flow/schemas"
 )
@@ -137,5 +139,18 @@ func (e *ServiceSessionTaskExecutor) Execute(ctx context.Context, ref agent_run.
 	if err != nil {
 		return agent_run.WorkResult{}, err
 	}
-	return agent_run.WorkResult{ResultRef: resultRef, EvidenceRef: evidenceRef}, nil
+	work := agent_run.WorkResult{ResultRef: resultRef, EvidenceRef: evidenceRef}
+	if strings.HasPrefix(full.PlanID, routePlanPrefix) {
+		if ref.TaskID == routeReplyID {
+			outcome, _ := result.Metadata["outcome"].(string)
+			work.ReasonCode = "routing.reply." + outcome
+		} else {
+			p, ok := result.Data["routing"].(routing.Projection)
+			if !ok || p.Goal != ref.TaskID {
+				return agent_run.WorkResult{}, agent_run.ErrInvalid
+			}
+			work.ReasonCode = "routing.goal." + p.Status
+		}
+	}
+	return work, nil
 }

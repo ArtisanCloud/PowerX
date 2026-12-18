@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	routing "github.com/ArtisanCloud/PowerX/internal/service/agent_routing"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
 	"github.com/ArtisanCloud/PowerX/pkg/dto"
 )
@@ -75,6 +76,30 @@ func (s *RunStateSink) translate(event string, payload any) (string, any, bool) 
 	case dto.EventNodeStart:
 		return dto.EventAgentRunTaskStarted, s.taskState(payload, dto.AgentTaskStatusRunning), true
 	case dto.EventNodeEnd:
+		if event, ok := mapValue(payload, "result").(routing.Event); ok {
+			// The nested projection carries the exact business outcome. Use
+			// the existing stream status vocabulary for older consumers.
+			kind, status := dto.EventAgentRunTaskStatus, dto.AgentTaskStatusPending
+			switch event.Status {
+			case "completed":
+				kind, status = dto.EventAgentRunTaskCompleted, dto.AgentTaskStatusCompleted
+			case "denied", "blocked", "unknown":
+				kind, status = dto.EventAgentRunTaskFailed, dto.AgentTaskStatusFailed
+			case "clarify", "awaiting_confirmation", "awaiting_approval":
+				kind, status = dto.EventAgentRunAwaitingParams, dto.AgentTaskStatusAwaitingParams
+			case "skipped", "no_match":
+				status = dto.AgentTaskStatusSkipped
+			case "waiting":
+				status = dto.AgentTaskStatusPendingDependency
+			case "executing":
+				status = dto.AgentTaskStatusRunning
+			}
+			state := s.taskState(payload, status)
+			if kind != dto.EventAgentRunTaskFailed {
+				state.Error = nil
+			}
+			return kind, state, true
+		}
 		rawStatus := strings.ToLower(strings.TrimSpace(stringFromAny(mapValue(payload, "status"))))
 		status := dto.AgentTaskStatusPending
 		if strings.EqualFold(rawStatus, dto.AgentTaskStatusFailed) || taskPayloadIndicatesFailure(payload) {
@@ -206,6 +231,7 @@ func (s *RunStateSink) taskState(payload any, status string) dto.AgentTaskState 
 		Status:        status,
 		Action:        actionFromPayload(payload),
 		FailurePolicy: stringFromAny(mapValue(payload, "failure_policy")),
+		ReasonCode:    stringFromAny(mapValue(payload, "reason_code")),
 		Message:       firstNonEmpty(stringFromAny(mapValue(payload, "message")), stringFromAny(mapValue(payload, "display_message"))),
 		Summary:       firstNonEmpty(stringFromAny(mapValue(payload, "summary")), stringFromAny(mapValue(payload, "result_message"))),
 		Result:        firstPresent(mapValue(payload, "result"), mapValue(payload, "result_summary"), mapValue(payload, "data")),

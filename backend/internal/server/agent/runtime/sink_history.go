@@ -8,6 +8,7 @@ import (
 
 	dbmodel "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/model"
 	agentSvc "github.com/ArtisanCloud/PowerX/internal/service/agent"
+	routing "github.com/ArtisanCloud/PowerX/internal/service/agent_routing"
 	"github.com/ArtisanCloud/PowerX/pkg/dto"
 	"github.com/gin-gonic/gin"
 	"gorm.io/datatypes"
@@ -103,6 +104,11 @@ func (h *HistorySink) captureRunStateTask(event string, payload any) {
 	task["event"] = event
 	tasks = upsertHistoryRunStateTask(tasks, task)
 	h.runState["tasks"] = tasks
+	if _, ok := task["result"].(routing.Event); ok {
+		// Business routing persists per-goal SkillState itself. Never store
+		// the last pending goal as a second, generic resumable skill.
+		return
+	}
 	if event == dto.EventAgentRunAwaitingParams || strings.EqualFold(readTraceMetaString(task["status"]), dto.AgentTaskStatusAwaitingParams) {
 		task["status"] = dto.AgentTaskStatusAwaitingParams
 		h.pending = task
@@ -300,6 +306,7 @@ func mapFromAny(payload any) map[string]any {
 			"capability_id":    v.CapabilityID,
 			"action":           v.Action,
 			"failure_policy":   v.FailurePolicy,
+			"reason_code":      v.ReasonCode,
 			"status":           v.Status,
 			"message":          v.Message,
 			"summary":          v.Summary,
