@@ -1,0 +1,54 @@
+# Core 在 Home 上的更新与回退
+
+适用于已登记的 `home-pc-ubuntu` 开发实例和 [PowerX 管理端](https://powerx.home.test/users/login)。在 Mac 或 Home 的 Core 仓库根目录使用已安装的 `powerx-build` 和 `xdocker-build`。Mac 通过 SSH 访问同一台 Home。旧命令 `powerx-home` 可以作为 `powerx-build` 的兼容链接。无需另建工作树或重复排队。
+
+## 查询版本
+
+```sh
+powerx-build doctor
+powerx-build dev status
+powerx-build dev status --json
+```
+
+`status` 只检查登记、只读挂载、文件清单、运行版本、登录页和托管插件。它不会启动容器、执行候选后端程序、切换版本或修复现场。当前版本通过健康和业务读检查。上一版只做静态校验，不代表已实际回退。JSON 中每个组件的 `current` 和 `previous` 分别给出版本目录名、构建指纹、清单 SHA-256 及可查到的来源。
+
+| 字段 | 用途 |
+|---|---|
+| `job_id`、`tool_id` | 在 XDocker 任务队列查执行记录，并核对当次构建目录 |
+| `revision`、`branch` | Git 基线和分支。`working@` 表示开发快照，不能作为正式包依据 |
+| `upload_sha256`、`source_sha256` | XDocker 传输的快照和 Core 实际构建输入。历史筛选构建可能不同，显示 `legacy-distinct-input`。没有旧回执时显示 `legacy-no-receipt` |
+| `digest`、`receipt_sha256` | 版本目录内 `SHA256SUMS` 和 `.xdocker-receipt.json` 各自的摘要 |
+| `state_sha256` | 整份已确认版本记录的摘要。排队期间有其他更新时，本次切换停止 |
+
+## 只更新获准组件
+
+确认启动不会迁移、删除数据或改变授权。预览清单，核对全部输入，包括当前分支尚未提交的文件。若混有无关改动，先缩小交付范围。以下两组按实际需要选一组执行。
+
+```sh
+powerx-build --list dev-build
+powerx-build dev update backend
+```
+
+```sh
+powerx-build --list dev-web-build
+powerx-build dev update web-admin
+```
+
+后端会连带重启它托管的插件。管理端只重启自身。工具核对构建任务、组件、工作区、源摘要、文件集合和指纹。新构建的传输摘要和构建输入必须一致。后端检查 ELF 架构和内嵌发行标识，管理端用已有容器检查 Node 入口语法。切换后从真实业务接口核对版本。业务功能仍需从实际域名另行验收。相同输入和源码基线不会替换当前版和上一版。
+
+## 失败与回退
+
+- 仅在数据仍兼容时执行 `powerx-build dev rollback backend` 或 `powerx-build dev rollback web-admin`。切换成功后当前版和上一版互换。
+- 未能恢复时保留 `/data/runtime/powerx-home/pending.json`，先查 `journalctl --user -u powerx-dev-switch -u powerx-dev-recover.service`。恢复器按 `versions.json` 的最后一次持久提交决定目标，已健康的正确版本不会再次重启。不要手工修改链接或删除事务文件。
+- 切换记录保存在 Home 的 `/data/backups/migrations/PowerX/<日期时间>-dev-<执行编号>/switch.json`。同一记录包含目标组件、原版、候选、执行结果和回收结论。构建阶段失败可按 XDocker 任务号查日志。
+- 新版工具只回收自己确认过来源、未使用且无保护的过期开发制品。旧版本来源未登记、进程或挂载仍在使用、无法确认引用时保留。需额外保护的版本可在运行根的 `protected.json` 按组件列出目录名，例如 `{"backend":["dev-b25de7367c83-621c6b2f"]}`。解除保护不会触发历史清扫。对 `review-unconsumed-artifact` 核实回执、路径、占用和归属，再单独处理。
+- 变更切换工具前，确认无进行中的切换、无待恢复事务，取得同一把 `.switch.lock` 排他锁。在独立受限的迁移归档目录备份旧工具。仅原子替换运行根下的 `home_dev.py`，保持属主和 0600 权限。运行根与仓库工具的 SHA-256 必须一致。工具回退也需配套恢复对应启动脚本，先处理未结束的事务。
+
+## 在 Home 验证工具
+
+```sh
+xdocker-build run --project PowerX --kind test --dir scripts/dev --list
+xdocker-build run --project PowerX --kind test --dir scripts/dev -- bash --noprofile --norc -euc 'bash -n home.sh; python3 -B -m unittest -v test_home_dev'
+```
+
+测试使用独立任务目录和模拟的 Docker、SSH、systemd。不会调用实际更新、回退或建库命令。
