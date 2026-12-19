@@ -3,15 +3,14 @@ package storagegovrepo
 import (
 	"context"
 	"database/sql"
-	"os"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/ArtisanCloud/PowerX/internal/testutil/storagepg"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 )
 
@@ -27,14 +26,8 @@ func TestIncrementalMovePreservesCancellation(t *testing.T) {
 }
 
 func TestIncrementalMoveRollsBackBeforeSmallerWindow(t *testing.T) {
-	dsn := os.Getenv("POWERX_STORAGE_CONTROL_TEST_DSN")
-	if dsn == "" {
-		t.Skip("requires isolated PostgreSQL")
-	}
+	db := storagepg.Open(t)
 	ctx := context.Background()
-	db, err := sql.Open("pgx", dsn)
-	require.NoError(t, err)
-	defer db.Close()
 	conn, err := db.Conn(ctx)
 	require.NoError(t, err)
 	defer conn.Close()
@@ -119,14 +112,8 @@ func TestIncrementalResumesWithSmallerBatchAfterWALProtection(t *testing.T) {
 }
 
 func TestIncrementalLegacyNotificationRequiresUntouchedMatchingEnvelope(t *testing.T) {
-	dsn := os.Getenv("POWERX_STORAGE_CONTROL_TEST_DSN")
-	if dsn == "" {
-		t.Skip("requires isolated PostgreSQL")
-	}
+	db := storagepg.Open(t)
 	ctx := context.Background()
-	db, err := sql.Open("pgx", dsn)
-	require.NoError(t, err)
-	defer db.Close()
 	conn, err := db.Conn(ctx)
 	require.NoError(t, err)
 	defer conn.Close()
@@ -179,14 +166,8 @@ func TestIncrementalLegacyNotificationRequiresUntouchedMatchingEnvelope(t *testi
 }
 
 func TestIncrementalTailExcludesProtectedPage(t *testing.T) {
-	dsn := os.Getenv("POWERX_STORAGE_CONTROL_TEST_DSN")
-	if dsn == "" {
-		t.Skip("requires isolated PostgreSQL")
-	}
+	db := storagepg.Open(t)
 	ctx := context.Background()
-	db, err := sql.Open("pgx", dsn)
-	require.NoError(t, err)
-	defer db.Close()
 	conn, err := db.Conn(ctx)
 	require.NoError(t, err)
 	defer conn.Close()
@@ -390,17 +371,11 @@ func TestIncrementalDoesNotContinueAfterBatchProtection(t *testing.T) {
 }
 
 func TestIncrementalRelocationRetriesAfterTableLockReleased(t *testing.T) {
-	dsn := os.Getenv("POWERX_STORAGE_CONTROL_TEST_DSN")
-	if dsn == "" {
-		t.Skip("requires isolated PostgreSQL")
-	}
+	db := storagepg.Open(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	db, err := sql.Open("pgx", dsn)
-	require.NoError(t, err)
-	defer db.Close()
 	name := pgx.Identifier{"public", "lock_retry_" + uuid.NewString()}.Sanitize()
-	_, err = db.ExecContext(ctx, `CREATE TABLE `+name+` (
+	_, err := db.ExecContext(ctx, `CREATE TABLE `+name+` (
 		id integer PRIMARY KEY, deleted_at timestamptz, record_class varchar(64), status varchar(32),
 		topic varchar(256), payload jsonb NOT NULL, terminal_at timestamptz
 	) WITH (autovacuum_enabled=false)`)
