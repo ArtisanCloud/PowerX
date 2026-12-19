@@ -111,9 +111,15 @@ HTTP action 规则：
 | `PUT` / `PATCH` | `update` |
 | `DELETE` | `delete` |
 
+<a id="plugin-skill-grants"></a>
+
 ### Agent 能力授权判断
 
-`agent_allowed` 的基线规则：
+同一个[插件领域智能体](agent-skill-tool-boundaries.md#domain-agent)可以服务多项业务。逐项核对每项 Skill 对应的能力与权限码，分别验证允许、拒绝和撤销。新增一项授权不应扩大其他业务权限。
+
+更新 `PATCH /api/v1/admin/agents/{uuid}?env=dev` 的 `skillIds` 时提交完整目标列表。它与授权对象的增量 PATCH 语义不同。移除某个 Skill 会重算插件自动授权，若其他有效修订仍引用同一能力或有独立的手工授权，应按实际来源回读。详见[绑定操作](plugin_agent_skill_bridge.md#domain-binding)。
+
+`agent_allowed` 的基线规则如下。
 
 - PowerX/CoreX 底座能力默认允许。
 - 所属插件用于判定归属。同插件能力与跨插件能力都需要 `agent_capability_grants`。启用策略、最新租户注册和用户权限分别复核。

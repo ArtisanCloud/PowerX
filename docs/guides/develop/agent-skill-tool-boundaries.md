@@ -26,6 +26,16 @@ PowerX 是工具执行与治理平台。固有示例、用户自建 Agent/Team�
 
 [路由包 v1](../../../specs/024-ai-engineering-skills/contracts/business-routing-contract.md)由插件描述业务意图和候选目标。Framework 负责解析与同步，Core 限定可见范围并生成可信决定。领域判断由只读 Capability 提供，Skill 准备参数，正式业务 Handler 复核对象并写入。插件不能用路由替换执行、审批、Trace 或最终答复。
 
+<a id="domain-agent"></a>
+
+### 2.2 插件默认提供一个领域智能体
+
+**按业务领域组织 Agent，按具体任务划分 Skill，按最小操作授予 Capability。** 同一环境、同一租户内，一个提供智能体服务的插件默认维护一个通用托管 Agent。仅提供能力的插件无需为此新增 Agent。这个约定用于插件设计，Core 保留同一插件创建多个隔离 Agent 的能力。
+
+- **新增任务**时，复用原 Agent 的 Key 和 UUID，增加独立的 Skill、所需能力和业务路由。例如 [PowerXECommerce](ecommerce-spu-status-handoff.md) 首期只查 SPU 状态。以后可在同一智能体增加查库存、查订单等 Skill。示例不表示已开放这些权限。
+- **需要分开服务**时，先写明不同受众、数据可见范围、会话上下文、审批或权限边界。例如面向消费者的客服只能查询本人订单，内部财务需要独立审批。确需隔离时再分配单独的 Key、访问范围和授权，分别验收。单纯增加一个查询条件或按钮时沿用原 Agent。
+- **一个业务任务可涉及多项能力**，例如准备参数、检查对象、读取结果。各项操作要逐项声明并核验权限。插件清单可以为不同动作指定不同能力，路由也可以引用辅助能力。当前 V5 的 `capability` 执行器每个 Skill 修订只支持一个固定工具，不能把多项外部工具放进同一个 `tool_dependencies.tools` 让它自动串行执行。具体规则见[绑定与权限说明](plugin_agent_skill_bridge.md#domain-binding)。
+
 ## 3. 通用计算的边界
 
 通用计算工具可以提供受限表达式求值、精度与舍入控制、类型及单位校验、除零和资源限制。工具只知道运算语义；“哪些订单属于增量收入”“ROI 采用哪个成本口径”由 Skill 或领域工具定义。

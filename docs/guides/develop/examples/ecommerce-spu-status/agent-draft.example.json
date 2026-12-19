@@ -1,7 +1,8 @@
 {
   "env": "dev",
-  "key": "ecommerce-spu-status",
-  "name": "电商商品状态查询",
+  "key": "powerx-ecommerce",
+  "name": "PowerXECommerce",
+  "description": "处理当前租户已授权的电商业务，可用功能以实际绑定并获准使用的技能为准。",
   "status": "draft",
   "ownerPluginId": "com.powerx.plugins.ecommerce",
   "managedByPlugin": true,

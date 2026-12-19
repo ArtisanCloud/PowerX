@@ -1,6 +1,8 @@
-# 在 Home 验证智能体查询电商商品状态
+# 在 Home 验证 PowerXECommerce 查询商品状态
 
-**现在可以做 [第 7.1 步](#check-now)。** 2026-12-18 22:17（北京时间）复核，Home 有电商商品查询接口，没有对应的插件托管智能体和业务路由。搜不到该智能体时，请停在这里。不要新建一个同名智能体或给现有智能体加权限。
+**现在可以做 [第 7.1 步](#check-now)。** 2026-12-19 22:31（北京时间）复核，Home 有电商商品查询接口，没有对应的插件托管智能体和业务路由。搜不到该智能体时，请停在这里。不要新建一个同名智能体或给现有智能体加权限。
+
+**接入后选哪个智能体？** 选择通用的 **PowerXECommerce**，Key 为 `powerx-ecommerce`。“电商商品状态查询”是它的第一项技能。无需另找商品专用智能体。
 
 **接入完成后，从 [第 7.2 步](#check-product) 开始。** 浏览器用户做到 7.4 即可。Root 管理员看 [7.5](#trace-check)，接入人员看 [第 6 节](#ready)和 [7.6～7.7](#engineer-check)。
 
@@ -91,7 +93,7 @@ flowchart LR
 
 1. 连接能访问 Home 的网络，打开[登录页](https://powerx.home.test/users/login)。使用自己的开发账号，确认当前租户是约定的测试租户。无权进入管理页时，跳过该页，请有权限的管理员核对，勿借用他人账号。
 2. 打开[智能体管理](https://powerx.home.test/settings/ai/agents)，点 **全部分类**。把 **全部来源** 改成 **插件托管**，**全部状态** 改成 **启用**。在“搜索智能体名称、Key 或插件”中粘贴 `com.powerx.plugins.ecommerce`。结果会随输入变化。
-3. 查看数量和卡片。当前预期为 **0 个**，提示“当前分类下没有符合筛选条件的智能体”。可再将状态改回 **全部状态**，排除只存在草稿或停用记录的情况。加载失败、权限不足与零条结果要分别记录。
+3. 查看数量和卡片。接入后应看到 **PowerXECommerce**（`powerx-ecommerce`）。本次复核仍为 **0 个**，提示“当前分类下没有符合筛选条件的智能体”。可再将状态改回 **全部状态**，排除只存在草稿或停用记录的情况。加载失败、权限不足与零条结果要分别记录。
 4. **仅 Root 可选**　打开[插件能力](https://powerx.home.test/settings/ai/capability-registry)，点 **重置**。在“搜索能力 ID、标题或意图”输入 `com.powerx.plugins.ecommerce.product.configuration.read`，插件 ID 填 `com.powerx.plugins.ecommerce`，保留“全部协议”和“插件能力”，点 **应用筛选**。核对“插件”列中的版本及 `published`，再看“接入通道”。本次是 0.4.14 和 `rest`。已发布只说明插件提供了查询服务。
 5. **接入后再核对新能力**　按交接单中的提案，分别搜索 `com.powerx.plugins.ecommerce.product.spu.status.inspect` 和 `com.powerx.plugins.ecommerce.product.spu.status.read`。若实际 ID 不同，以接入方交付的清单为准。两项都应属于该电商插件的同一在用版本。请 Core 确认受控调用和路由已接通。
 
@@ -107,7 +109,7 @@ flowchart LR
 
 ### 7.3 新建会话，问两次
 
-1. 回到[智能体管理](https://powerx.home.test/settings/ai/agents)，按 7.1 筛选。确认卡片上显示 **插件托管**、**启用** 和正确的插件 ID，核对智能体名称和 Key。点**这张卡片底部的双气泡图标**，鼠标悬停显示“智能会话”。
+1. 回到[智能体管理](https://powerx.home.test/settings/ai/agents)，按 7.1 筛选。确认卡片上显示 **插件托管**、**启用** 和正确的插件 ID，核对智能体名称 **PowerXECommerce** 和 Key `powerx-ecommerce`。点**这张卡片底部的双气泡图标**，鼠标悬停显示“智能会话”。
 2. 进入[智能会话](https://powerx.home.test/agent/sessions)后展开左侧栏。核对左上角下拉框的名称，必要时手动选中指定智能体。选择 **当前会话 → 新建会话**。看不到该智能体时停止，别用默认智能体代替。
 3. 将下方示例中的 `PX-DEMO-001` 换成刚核对过的真实测试编码。**示例编码不代表 Home 中有这件商品。** 不要把正确状态写进问题。
 
@@ -220,5 +222,7 @@ powerx-home test -count=1 -race -v \
 前置检查只读，关闭页面即可。接入后的对话会产生会话和执行记录。若发生越权、意外写入或错误路由，停止测试并保留运行记录。由获准的维护者暂停本次测试绑定，核对上一修订及原授权后按[接入指南](../../develop/agent-business-routing.md#routing-rebind)恢复。无需重装电商插件、修改真实商品或回退共享数据库。
 
 ## 12. 变更记录
+
+2026-12-19，统一通用电商智能体的名称与 Key。测试前需核对首个 Skill 可运行、路由已生效及用户已获准查询。
 
 2026-12-18，Core 024，验收说明 v1。依据[开发版验收记录](../../../../specs/024-ai-engineering-skills/business-routing-home-update.md)、已部署页面资源、插件菜单、商品列表和只读登记信息核对。已确认匿名能力接口返回 401。未使用登录账号完成真实电商查询。

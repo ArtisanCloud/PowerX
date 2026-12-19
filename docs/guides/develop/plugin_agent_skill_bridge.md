@@ -75,6 +75,28 @@ PowerX Capability Invocation
 PowerXPlugin Web -> Plugin Backend Proxy -> PowerX Admin/Agent API
 ```
 
+<a id="domain-binding"></a>
+
+### 3.1.1 在同一托管 Agent 下扩展业务
+
+遵循[插件领域智能体规范](agent-skill-tool-boundaries.md#domain-agent)。不要按接口数量创建智能体。一个托管 Agent 可以绑定多个 Skill，同一插件的一个路由包可以包含多条路由。绑定 Skill、发布路由和核对能力授权需要分别完成。
+
+1. 以下接口用开发环境 `env=dev` 举例。创建时在请求体指定环境，查询、更新和启用时均在 URL 指定同一个环境。按已保存的 `powerx_agent_uuid` 回读智能体，核对 `ownerPluginId`、`managedByPlugin` 和 Key。首次接入没有 UUID 时先按 Key 查重。不存在才创建草稿，归属有冲突时停止。保留其他有隔离用途的 Agent。
+2. 新增功能时，先发布所需能力、Skill 及其可运行的租户修订。核对现有绑定和预期授权变化，再由获准的插件后端使用 `PATCH /api/v1/admin/agents/{uuid}?env=dev`。**请求中的 `skillIds` 表示完整的目标列表**。只传新增项会停用未列出的旧项，空数组会清空绑定，保持原列表时省略此字段及元数据里的同名字段。插件同步会重新计算精确授权，不能把草稿当作无副作用的预览。
+3. 使用业务分发时，由获准的 Core 注册方提交同一来源的完整新版路由包。保留仍需使用的路由及动作 ID，增加修订号，并核对当前代次。绑定 Skill 不会自动发布路由。详见[业务分发指南](agent-business-routing.md#core-routing)。
+4. 回读智能体 UUID、启用的 Skill、路由修订、访问范围和逐项授权。用原功能和新功能各查一次，再用无权身份验证拒绝。绑定失败后应检查原 Skill 与授权是否保留。智能体其他属性更新、Skill 同步和路由发布不共用一个事务。
+
+例如 `PowerXECommerce` 将来在商品查询之外增加库存查询时，以下请求体展示列表更新方式。第二个 Skill ID 仅作演示，当前接入请使用[首期草稿](examples/ecommerce-spu-status/agent-draft.example.json)。
+
+```json
+{
+  "skillIds": [
+    "com.powerx.plugins.ecommerce.spu-status-query",
+    "com.powerx.plugins.ecommerce.inventory-query"
+  ]
+}
+```
+
 ### 3.2 Skill Manifest
 
 Skill 是 Agent Runtime 识别和执行插件能力的语义包。
@@ -94,6 +116,15 @@ Skill 至少需要声明：
 `prepare_capability` 用于判断是否已收齐参数、是否需要确认、是否可以执行真实业务 capability。
 
 `action_capabilities` 用于把 action 映射成最终业务 capability。
+
+**声明、执行和授权的边界**
+
+| 位置 | 当前支持范围 |
+| --- | --- |
+| 插件 Skill 清单 | `executor.prepare_capability` 准备参数，`executor.action_map` 允许多个动作各自指向一个目标。同步成功只说明注册记录已接收 |
+| 租户中已发布的 Skill 修订 | [依赖预检](../../../backend/internal/service/skills/dependency_preflight.go)与 [V5 执行器](../../../backend/internal/service/skills/executor_capability_v5.go)对 `executor.type=capability` 要求一个固定工具，与 `executor.capability_id` 对应。当前[原生插件工具](../../../backend/internal/service/skills/plugin_tool_runtime.go)仅接入受支持的 `http / admin_user` 合同 |
+| 业务路由 | 主目标可指定独立的对象检查、证据或回执读取能力。每项都要有有效授权及固定绑定。`core_internal / service_actor` 通道与上述用户态工具分别校验，不能拿一种身份替代另一种 |
+| 智能体授权 | [精确授权](../../../backend/internal/service/agent_authz/plugin_grants.go)按生效修订的固定依赖计算。清单中的动作映射或路由里的辅助能力不会因此全部获权。缺少可运行修订或授权时阻断并记录缺项 |
 
 ### 3.3 Capability Catalog
 
@@ -324,7 +355,7 @@ local 模式只用于插件独立开发。
 
 ## 8. 权限模型
 
-对计划启用业务路由的插件，应分开核验注册权限、会话执行身份、目标能力和业务对象归属。尤其要用同插件的两个 Agent 验证最小权限。当前实现差距见[风险与审核](../../plan/ai_engineering/agent/agent_business_task_routing.md#9-权限与审核)。
+对计划启用业务路由的插件，应分开核验注册权限、会话执行身份、目标能力和业务对象归属。先用同一 Agent 的多项 Skill 验证逐项授权。有隔离场景时再核对同插件不同 Agent 的权限互不继承。当前实现差距见[风险与审核](../../plan/ai_engineering/agent/agent_business_task_routing.md#9-权限与审核)。
 
 最终执行权限是交集：
 
@@ -335,8 +366,8 @@ local 模式只用于插件独立开发。
 插件必须确保：
 
 - capability 有 `permission_code`
-- 普通成员要使用时声明 `default_role_grants: [role_user]`
-- Agent 所需的插件自身能力默认进入 baseline grants
+- 使用范围按实际角色和对象核准，避免把业务权限默认给所有普通成员
+- 同插件能力也需要与当前 Agent、发布者、能力 UUID、逻辑 ID 和权限码匹配的授权。手工禁用优先，详见[授权治理](agent_permission_governance.md#plugin-skill-grants)
 - 其他插件能力由管理员在 PowerX 中选择授权
 
 如果报错：
@@ -424,7 +455,7 @@ capability not granted for tenant
 
 插件侧：
 
-- Agent Registry 能同步到底座并回写 `powerx_agent_uuid`。
+- Agent Registry 能同步到底座并回写 `powerx_agent_uuid`。增加或移除 Skill 后，原智能体 UUID 不变。
 - Skill Registry 能同步到底座并进入 Agent 绑定。
 - Capability Catalog 能同步到底座。
 - 每个 Agent action 都能映射到 prepare 或 action capability。
@@ -440,7 +471,7 @@ PowerX 侧：
 
 联调：
 
-- `create/list/get/update/delete` 至少各跑通一次。
-- 重名删除返回候选，不直接执行。
-- 单一命中删除只确认一次。
+- 用测试夹具验证两项 Skill 可共用同一 Agent。撤下其中一项后，另一项仍可用，未授权的操作无法执行。
+- 仅对具备 CRUD 能力的模板示例验证 `create/list/get/update/delete`。只读插件只验证已声明的读操作和越权拒绝。
+- 有删除能力时，重名删除返回候选，单一命中删除只确认一次。
 - Core 重启后插件重新注册 debug-host 后可恢复调用。

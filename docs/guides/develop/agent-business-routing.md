@@ -8,6 +8,8 @@
 
 ## 2. 角色与适用范围
 
+按[插件领域智能体规范](agent-skill-tool-boundaries.md#domain-agent)，同一环境和租户中的一个业务插件默认维护一个通用托管 Agent。新增任务优先在原 UUID 下[扩展 Skill 列表](plugin_agent_skill_bridge.md#domain-binding)，按需增加路由和逐项授权。只有受众、会话、权限、审批或数据确需隔离时才增加独立智能体。
+
 插件开发者提供查询 Skill 和只读 Handler，Framework 维护者对齐同步及会话客户端，Core 负责授权、规划和追踪。QA 仅使用隔离租户、测试对象和无真实副作用的服务。下文是一条接入链的分段核对。
 
 ## 3. 整体架构与模块关系
@@ -78,11 +80,13 @@ flowchart LR
 
 ### 7.1 核对现有注册和页面
 
+以下示例使用开发环境 `dev`，创建时的 `env` 与后续请求的查询参数需保持一致。
+
 | 动作与入口 | 预期 | 失败处理 |
 | --- | --- | --- |
 | 插件后端按 [Bridge 指南](plugin_agent_skill_bridge.md) 发布能力并通过 `POST /api/v1/admin/skills/plugin-registry/{skillId}/sync` 同步 Skill | 路径 ID 与正文 `skill_id` 一致，记录返回的 `powerx_skill_id`，再检查本租户的已发布定义与可运行修订 | 查同步权限及正文的 `capability`、`executor.type`、`executor.capability`、`executor.prepare_capability` 和 `executor.action_map` |
-| 经授权代理调用 `POST /api/v1/admin/agents`，带 `key`、`name`、`env`、`ownerPluginId`、`managedByPlugin: true`、`skillIds`，先使用 `status: draft` | 同步前核准权限变化，草稿也可能写入授权。记录返回的 Agent UUID 和同步状态 | 出错先查是否已创建部分记录，已有 UUID 走 `PATCH /api/v1/admin/agents/{uuid}` 更新 |
-| 管理员在 `/settings/ai/agents` 核对归属和绑定，检查 `GET /api/v1/admin/agents/{uuid}/grants`，确认权限后调用 `POST /api/v1/admin/agents/{uuid}/enable` | 回读状态为 `active`，所属插件与会话主体一致 | 发现额外能力立即停止启用，核对同插件授权路径 |
+| 经授权代理调用 `POST /api/v1/admin/agents`，带 `key`、`name`、`env`、`ownerPluginId`、`managedByPlugin: true`、`skillIds`，先使用 `status: draft` | 同步前核准权限变化，草稿也可能写入授权。记录返回的 Agent UUID 和同步状态 | 出错先查是否已创建部分记录，已有 UUID 走 `PATCH /api/v1/admin/agents/{uuid}?env=dev` 更新 |
+| 管理员在 `/settings/ai/agents` 核对归属和绑定，检查 `GET /api/v1/admin/agents/{uuid}/grants?env=dev`，确认权限后调用 `POST /api/v1/admin/agents/{uuid}/enable?env=dev` | 回读状态为 `active`，所属插件与会话主体一致 | 发现额外能力立即停止启用，核对同插件授权路径 |
 | 需要人工对照时，在上述管理页点击「新建智能体」，按[单 Agent 验收指南](../features/024-ai-engineering-skills/guide.md#page-test)创建独立测试记录 | 能在 `/agent/sessions` 选中该记录 | 查环境和租户。人工记录不能替代下步的插件托管 Agent |
 
 ### 7.2 核对插件会话
@@ -142,6 +146,9 @@ powerx-home test -count=1 -race -v -run '^(TestBusinessRoutingPublishedCapabilit
 ```
 
 4. 使用 `agent.GetAgentManager().BusinessRouting()` 返回的路由器，在 Core 内通过 `router.Registry().Publish(ctx, scope, source, expected, document)` 注册。当前内部注册入口要求管理员具有 root 权限及该 Agent 的访问权，运行上下文提供租户与环境。插件来源使用真实安装 UUID 和完整插件命名空间，版本须与启用实例相符。首次使用 `expected = 0`，后续变更使用返回的 `Generation`。`document` 是 v1 路由包 JSON，与上面的能力配置分开。修订冲突请回读当前绑定并核对来源，不要盲目覆盖。
+
+   **同一插件扩展多条路由**　每个来源命名空间指向一个生效修订。使用同一个 Agent、来源和安装标识，把需要保留的旧路由及新路由一起放进 `routes`，使用更高修订号和已回读的 `Generation` 发布。只提交新增项会让原路由在新请求中消失。逐项检查动作 ID、目标及所有辅助能力的独立授权。某目标不可用时，依赖它的路由不能进入候选，仍有权限的独立路由应继续可用。
+
 5. 按钮适配器在受理前调用 `runtime.ContextWithBusinessAction`，仅传 `action` 和 `inputs`。自然语言从当前可见候选中选择。两种入口经同一套目标、确认和审批校验。样本固定模型输出，真实模型效果需另行评估。声明 `role=resolver` 时必须绑定只读 `evidence_capability_id`，每个选项的输入字段和对象要求须与判断能力一致。需要对象校验时提供 `inspect_capability_id`，写入与外发还必须提供 `receipt_capability_id`。三个辅助能力须各自获准并固定为 `inspect`、`evidence`、`receipt` 对应的只读角色。
 6. 核对 `routing.goal.*` 和 `routing.reply.*`。只有具备可信业务回执的目标才计作完成。待确认时由原用户针对确切任务和版本操作，待审批时由独立审批人决定。`routing.user_required` 表示当前只有服务凭据。`unknown` 时使用 `Router.Reconcile` 按原编号核对，禁止再次发送写入请求。详见[复验步骤](../../../specs/024-ai-engineering-skills/quickstart.md#routing-runtime)。
 
@@ -173,6 +180,17 @@ Framework 代码在 Home 的 PowerXPlugin 仓库，分支 `025-framework-busines
 - 租户 B 的客户或同插件未获查询权的 Agent 都不能读取租户 A 的样品。候选列表、Trace 和错误消息也不暴露其详情。
 - 故意发布一个同时包含 `target` 和 `resolver` 的定义，预期拒绝且旧修订仍可用。撤权后恢复旧任务，预期阻断。
 
+<a id="domain-checks"></a>
+
+**通用智能体验证**　2026-12-19 在 Home 以 Core 测试提交 `124f6eb6` 运行 18 个定向用例。使用内存 SQLite 和测试替身，未接入真实电商。复查新增用例可在 Mac 的 Core 仓库用已登记的 Home 入口执行以下命令。
+
+```sh
+powerx-home test --ref 124f6eb6fcb1b8ae3d3e9c96265cd960a01ff9af -- -race -vet=all -v -run '^TestPluginAgent(MultipleSkillsAndIndependentGrants|SkillDependencyLimits|MultipleRoutesFilterUnavailableTarget)$' ./internal/service/agent ./internal/service/agent_routing
+```
+
+- [绑定与授权](../../../backend/internal/service/agent/plugin_registry_grants_test.go)覆盖同一插件托管 Agent 增加两项不同 Skill、去重、同步失败回滚、撤下一项、手工禁用优先和未授权的写能力。分别可用的两个主工具放进同一 `capability` 修订会被拒绝，服务身份也不能代替用户态工具授权。
+- [业务路由](../../../backend/internal/service/agent_routing/router_test.go)覆盖同一 Agent 和同一来源的两个路由。一个目标不可用后，相关动作被阻断，独立查询仍通过。两组测试分开验证，真实插件接通后仍需在相同的测试租户及智能体 UUID 下完成第 8 节。
+
 ## 9. 代码实现映射
 
 以下路径相对 `backend/internal/`，列出接入点及需核对的实现。
@@ -197,6 +215,8 @@ Framework 代码在 Home 的 PowerXPlugin 仓库，分支 `025-framework-busines
 注册失败保留上一绑定。受信任的 Core 管理调用方可用 `Registry.Disable` 停用来源，或用 `Registry.Activate` 和当前代次显式切回可用旧修订。停用后再启用不会恢复旧任务的执行权。保留原始记录和 Trace，单独处理已发生的业务操作。未知副作用先核对业务回执，禁止重复提交。严禁将本指南中的路由样例直接作为现有会话请求。
 
 ## 12. 变更记录
+
+2026-12-19 · Core Agent · 明确同一插件的多 Skill 和多路由扩展步骤，以及目标独立授权要求。
 
 2026-12-18 · Core Agent · 补充 T219 的插件启用身份、安装交接、租户授权及旧任务处理。
 
