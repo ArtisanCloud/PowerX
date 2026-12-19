@@ -8,6 +8,7 @@ import (
 	"time"
 
 	repo "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/storage_governance"
+	"github.com/ArtisanCloud/PowerX/pkg/dto"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
@@ -227,4 +228,89 @@ func TestDatabaseMaintenancePauseNeedsPositiveProbeEvidence(t *testing.T) {
 	} {
 		require.Nil(t, maintenancePause(repo.ErrIncrementalWALProbeTimeout, cause))
 	}
+}
+
+func TestDatabaseMaintenanceReviewAndResumeDualPlan(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		time.Sleep(5*time.Hour + 7*time.Minute) // 13:07 Beijing
+		s, b, _ := maintenanceFixture(t)
+		root := controlRoot()
+		morning, afternoon, round := 18*60, 5*60, 12
+		plan := DatabaseMaintenancePreview{
+			Mode: repo.IncrementalMaintenanceMode, TargetDatabaseBytes: 25 << 30,
+			Tables:              []string{"capability-invocation-traces", repo.IncrementalMaintenanceTable},
+			DailyStartUTCMinute: &afternoon, WindowMinutes: 120, RoundMinutes: &round,
+			OtherDailyWindow: &MaintenanceDailyWindow{StartUTCMinute: &morning, WindowMinutes: 240},
+		}
+		b.snapshot.DatabaseBytes = plan.TargetDatabaseBytes + 194<<20
+		b.candidate = func(id string) (int64, error) {
+			if id != repo.IncrementalMaintenanceTable {
+				return 0, repo.ErrIncrementalCapacity
+			}
+			return 1 << 30, nil
+		}
+		request := func() DatabaseMaintenanceRequest {
+			p, err := s.PreviewDatabaseMaintenance(root, plan)
+			require.NoError(t, err)
+			return DatabaseMaintenanceRequest{PreviewID: p.ID, RequestID: uuid.NewString(), Confirm: true, ExclusiveLockConfirmed: true}
+		}
+		old, err := s.StartDatabaseMaintenanceRequest(root, request())
+		require.NoError(t, err)
+		b.onExecute = func(context.Context) error { return errors.New("connection lost") }
+		require.NoError(t, s.applyDatabaseMaintenance(t.Context(), maintenanceDelivery(s, old)))
+		prior, err := s.DatabaseMaintenanceRun(root, old.ID)
+		require.NoError(t, err)
+		require.Equal(t, "unconfirmed", prior.State)
+		require.NotNil(t, prior.Session)
+
+		// A later release cannot replay the unknown command or override its reservation.
+		time.Sleep(2*24*time.Hour + 9*time.Hour)
+		req := request()
+		_, err = s.StartDatabaseMaintenanceRequest(root, req)
+		require.Equal(t, "DATABASE_MAINTENANCE_BUSY", dto.CodeOf(err))
+		b.active.Store(true)
+		_, err = s.ReviewDatabaseMaintenance(root, old.ID)
+		require.ErrorIs(t, err, repo.ErrMaintenanceBusy)
+		b.active.Store(false)
+		reviewed, err := s.ReviewDatabaseMaintenance(root, old.ID)
+		require.NoError(t, err)
+		require.Equal(t, "reviewed", reviewed.State)
+		for range 2 {
+			next, err := s.StartDatabaseMaintenanceRequest(root, req)
+			require.NoError(t, err)
+			require.Equal(t, req.RequestID, next.PlanID)
+			require.Equal(t, "scheduled", next.State)
+		}
+		status, err := s.DatabaseMaintenance(root)
+		require.NoError(t, err)
+		require.Len(t, status.Runs, 2)
+		require.NotNil(t, status.Active)
+		next := *status.Active
+		require.Equal(t, req.RequestID, next.ID)
+		require.Equal(t, morning, *next.DailyStartUTCMinute)
+		require.Equal(t, 240, next.WindowMinutes)
+		require.Equal(t, afternoon, *next.OtherDailyWindow.StartUTCMinute)
+		require.Equal(t, 120, next.OtherDailyWindow.WindowMinutes)
+		require.Equal(t, plan.TargetDatabaseBytes, next.TargetDatabaseBytes)
+		require.Equal(t, round, *next.RoundMinutes)
+		require.ElementsMatch(t, plan.Tables, next.Tables)
+		require.EqualValues(t, 1, b.executed.Load())
+
+		time.Sleep(time.Until(*next.WindowStartsAt))
+		b.onExecute = func(context.Context) error {
+			if b.executed.Load() == 2 {
+				return repo.ErrIncrementalWALProbeTimeout
+			}
+			b.snapshot.DatabaseBytes = plan.TargetDatabaseBytes
+			return nil
+		}
+		require.NoError(t, s.applyDatabaseMaintenance(t.Context(), maintenanceDelivery(s, next)))
+		status, err = s.DatabaseMaintenance(root)
+		require.NoError(t, err)
+		require.Nil(t, status.Active)
+		require.Equal(t, "completed", status.Runs[0].State)
+		require.Len(t, status.Runs[0].Steps, 1)
+		require.Equal(t, repo.IncrementalMaintenanceTable, status.Runs[0].Steps[0].TableID)
+		require.EqualValues(t, 3, b.executed.Load())
+	})
 }
