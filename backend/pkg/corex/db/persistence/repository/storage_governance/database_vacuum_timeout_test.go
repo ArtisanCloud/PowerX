@@ -10,11 +10,15 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/ArtisanCloud/PowerX/internal/testutil/storagepg"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
 )
 
 // Drive the actual database/sql and pgx clients against an in-memory protocol
@@ -88,6 +92,60 @@ func TestIncrementalVacuumPoolTimeoutCancelsOnlyPinnedPGXSession(t *testing.T) {
 		require.Equal(t, &pgproto3.CancelRequest{ProcessID: 412, SecretKey: 38}, packet)
 		require.NoError(t, cancelServer.Close())
 	})
+}
+
+func TestIncrementalNativePostgresVacuumProbeTimeoutAndReconnect(t *testing.T) {
+	pool := storagepg.Open(t)
+	pool.SetMaxOpenConns(2)
+	db, err := gorm.Open(postgres.New(postgres.Config{Conn: pool}), &gorm.Config{})
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	var data string
+	require.NoError(t, pool.QueryRowContext(ctx, "SHOW data_directory").Scan(&data))
+	r := NewDatabaseMaintenanceRepository(db, data, data)
+	name := pgx.Identifier{"public", "probe_" + uuid.NewString()}.Sanitize()
+	_, err = pool.ExecContext(ctx, "CREATE TABLE "+name+" AS SELECT 7 AS id")
+	require.NoError(t, err)
+	defer func() {
+		clean, stop := context.WithTimeout(context.Background(), 3*time.Second)
+		defer stop()
+		_, err := pool.ExecContext(clean, "DROP TABLE "+name)
+		require.NoError(t, err)
+	}()
+
+	// Both connections are occupied. VACUUM blocks on the fixture table,
+	// while its read-only WAL guard times out obtaining a third connection.
+	holder, err := pool.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer holder.Rollback()
+	_, err = holder.ExecContext(ctx, "LOCK TABLE "+name+" IN SHARE UPDATE EXCLUSIVE MODE")
+	require.NoError(t, err)
+	conn, err := pool.Conn(ctx)
+	require.NoError(t, err)
+	defer conn.Close()
+	var old MaintenanceSession
+	require.NoError(t, conn.QueryRowContext(ctx, `SELECT pid,backend_start,set_config('application_name',$1,false)
+FROM pg_stat_activity WHERE pid=pg_backend_pid()`, "px.dbmaint."+uuid.NewString()).Scan(&old.PID, &old.StartedAt, &old.Application))
+	err = r.vacuumIncrementalTail(ctx, conn, name, 1<<30, old.PID, &MaintenanceIncrementalBatch{})
+	require.ErrorIs(t, err, ErrIncrementalWALProbeTimeout)
+	require.Positive(t, pool.Stats().WaitCount)
+	_ = conn.Close()
+	require.Eventually(t, func() bool {
+		active, err := r.SessionActive(ctx, old, false)
+		return err == nil && !active
+	}, 3*time.Second, 50*time.Millisecond)
+	// The original lock must still be ours to release.
+	require.NoError(t, holder.Rollback())
+	next, err := pool.Conn(ctx)
+	require.NoError(t, err)
+	defer next.Close()
+	var pid, id int
+	require.NoError(t, next.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&pid))
+	require.NotEqual(t, old.PID, pid)
+	require.NoError(t, r.vacuumIncrementalTail(ctx, next, name, 1<<30, pid, &MaintenanceIncrementalBatch{}))
+	require.NoError(t, next.QueryRowContext(ctx, "SELECT id FROM "+name).Scan(&id))
+	require.Equal(t, 7, id)
 }
 
 func TestIncrementalPersistentTableLockReturnsToWorkerAfterOneRetry(t *testing.T) {
