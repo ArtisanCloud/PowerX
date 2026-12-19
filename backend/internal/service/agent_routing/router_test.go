@@ -302,3 +302,44 @@ func TestInputAmbiguityAndForgedSelections(t *testing.T) {
 	}
 	require.Zero(t, h.judgments.Load()+h.reads.Load()+h.writes.Load())
 }
+
+func TestPluginAgentMultipleRoutesFilterUnavailableTarget(t *testing.T) {
+	ctx, router, dir, src, h, run := businessFixture(t)
+	h.register(t, ctx, router, src, run.Scope)
+	query, change := src.Namespace+".query", src.Namespace+".change"
+	ask := func(want ...string) {
+		t.Helper()
+		run.ID, run.Revision, run.Message = uuid.New(), uuid.New(), uuid.New()
+		selectQuery := func(ctx context.Context, text string, options []Candidate) ([]byte, error) {
+			var visible []string
+			for _, option := range options {
+				visible = append(visible, option.ID)
+			}
+			require.ElementsMatch(t, want, visible)
+			return h.selectText(h.pick(query))(ctx, text, options)
+		}
+		plan, handled, err := router.Plan(ctx, run, Request{Text: "查询进度"}, selectQuery)
+		require.NoError(t, err)
+		require.True(t, handled)
+		require.Len(t, plan.Goals, 1)
+		result, err := router.Execute(ctx, run, plan.ID, plan.Goals[0].ID)
+		require.NoError(t, err)
+		require.Equal(t, "completed", result.Status)
+		require.Equal(t, "样品已完成", result.Value)
+	}
+	ask(query, change)
+
+	// 写目标不可用时，关联路由从候选中消失，显式动作也不能绕过检查。
+	delete(dir.resources, h.write)
+	ask(query)
+	run.ID, run.Revision, run.Message = uuid.New(), uuid.New(), uuid.New()
+	action := &Action{ID: src.Namespace + ".request", Inputs: map[string]any{"sample": h.sample.String()}}
+	plan, handled, err := router.Plan(ctx, run, Request{Action: action}, nil)
+	require.NoError(t, err)
+	require.True(t, handled)
+	require.Len(t, plan.Goals, 1)
+	require.Equal(t, "blocked", plan.Goals[0].Outcome)
+	require.EqualValues(t, 2, h.reads.Load())
+	require.Zero(t, h.judgments.Load())
+	require.Zero(t, h.writes.Load())
+}

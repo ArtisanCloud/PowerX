@@ -228,3 +228,90 @@ func TestPluginAgentManualDenyAndRevocation(t *testing.T) {
 	f.check(t, f.reader, read, false)
 	require.Error(t, f.sync(f.reader, "read"))
 }
+
+func TestPluginAgentMultipleSkillsAndIndependentGrants(t *testing.T) {
+	f := grantDB(t)
+	status := f.publish(t, f.tenant, "status")
+	stock := f.publish(t, f.tenant, "stock")
+	write := f.publish(t, f.tenant, "write")
+
+	// 同一个托管 Agent 的 PATCH 使用完整列表。失败时保留之前的绑定和授权。
+	const agentID = 1
+	update := func(keys ...string) error {
+		ag, err := f.svc.Update(f.ctx, "dev", &f.tenant, agentID, AgentPatch{CallerPluginID: grantPlugin, SkillIDs: &keys})
+		if err == nil {
+			require.Equal(t, f.reader, ag.UUID)
+		}
+		return err
+	}
+	assertBindings := func(keys ...string) {
+		t.Helper()
+		rows, err := agentrepo.NewAgentSkillBindingRepository(f.db).ListByAgent(f.ctx, "dev", &f.tenant, agentID)
+		require.NoError(t, err)
+		var got []string
+		for _, row := range rows {
+			got = append(got, row.SkillID)
+		}
+		require.Equal(t, keys, got)
+	}
+
+	require.NoError(t, update("status"))
+	f.check(t, f.reader, stock, false)
+	require.NoError(t, update("status", "stock", "status"))
+	assertBindings("status", "stock")
+	f.check(t, f.reader, status, true)
+	f.check(t, f.reader, stock, true)
+	f.check(t, f.reader, write, false)
+	grants, err := f.auth.ListAgentGrants(f.ctx, "dev", f.tenant, f.reader)
+	require.NoError(t, err)
+	require.Len(t, grants, 2)
+
+	require.Error(t, update("stock", "missing"))
+	assertBindings("status", "stock")
+	f.check(t, f.reader, status, true)
+	f.check(t, f.reader, stock, true)
+
+	require.NoError(t, update("status"))
+	assertBindings("status")
+	f.check(t, f.reader, status, true)
+	f.check(t, f.reader, stock, false)
+	_, err = f.auth.PatchAgentGrants(f.ctx, "dev", f.tenant, f.reader, f.actor, []agentauthz.AgentGrantInput{{
+		CapabilityUUID: uuid.MustParse(stock.Binding.CapabilityUUID), PermissionCode: stock.Permission.Code, Enabled: false,
+	}})
+	require.NoError(t, err)
+	require.ErrorContains(t, update("status", "stock"), "skill.tool_dependency_denied")
+	assertBindings("status")
+	f.check(t, f.reader, status, true)
+	f.check(t, f.reader, stock, false)
+	f.check(t, f.reader, write, false)
+}
+
+func TestPluginAgentSkillDependencyLimits(t *testing.T) {
+	f := grantDB(t)
+	status := f.publish(t, f.tenant, "status")
+	stock := f.publish(t, f.tenant, "stock")
+	stock.DependencyKey = "stock"
+	require.NoError(t, f.sync(f.reader, "status", "stock"))
+	checker := f.svc.skillDependencies.ForAgentBinding(f.db)
+	check := func(tools ...evidence.ToolDependency) error {
+		return checker.Check(f.ctx, skillsvc.DependencyCheckInput{
+			TenantUUID: f.tenant, Stage: skillsvc.DependencyBind, Env: "dev", AgentID: 1,
+			Definition: map[string]any{
+				"schema": skillsvc.SkillDefinitionSchemaV2,
+				"executor": map[string]any{"type": "capability", "capability_id": tools[0].ToolKey,
+					"output_mode": "response_envelope", "response_contract": evidence.ReportSchemaV5},
+				"tool_dependencies": evidence.ToolRequirements{Schema: evidence.ToolRequirementsSchema, Tools: tools},
+			},
+		})
+	}
+	require.NoError(t, check(status))
+	require.NoError(t, check(stock))
+	require.ErrorContains(t, check(status, stock), "skill.tool_dependency_invalid")
+
+	// 业务路由的服务身份不能直接当作已发布 Skill 的用户授权。
+	status.Permission.Actor = "service_actor"
+	protocols := datatypes.JSON(`[{"channel":"http","endpoint":"/craft","actor_context":"service_actor","resource_scope":"tenant"}]`)
+	require.NoError(t, f.db.Model(&registry.CapabilityRecord{}).
+		Where("uuid = ?", status.Binding.CapabilityUUID).Update("protocols", protocols).Error)
+	require.ErrorContains(t, check(status), "skill.tool_dependency_denied")
+}
