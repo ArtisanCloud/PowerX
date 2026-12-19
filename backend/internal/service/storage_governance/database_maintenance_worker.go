@@ -13,6 +13,7 @@ import (
 	repo "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/storage_governance"
 	"github.com/ArtisanCloud/PowerX/pkg/dto"
 	"github.com/ArtisanCloud/PowerX/pkg/event_bus"
+	"github.com/ArtisanCloud/PowerX/pkg/utils/logger"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
@@ -471,6 +472,11 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 	var commandCause error
 	for {
 		e, commandCause = attempt()
+		if errors.Is(e, repo.ErrIncrementalWALProbeTimeout) {
+			logger.WarnF(logger.WithLogFields(ctx, map[string]any{
+				"run_id": v.ID, "table_id": executionTables[0], "phase": "vacuum", "check": "wal_file_bytes",
+			}), "database maintenance cancelled VACUUM after WAL probe timeout")
+		}
 		if e == nil || v.WindowEndsAt == nil || run.Err() != nil {
 			break
 		}
@@ -478,15 +484,17 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 		if pause == nil {
 			break
 		}
-		if lastSession != nil {
-			check, cancel := context.WithTimeout(run, 3*time.Second)
-			active, checkErr := s.maintenance.backend.SessionActive(check, *lastSession, false)
-			cancel()
-			if active || checkErr != nil {
-				finalState = "unconfirmed"
-				problem = "DATABASE_MAINTENANCE_RESULT_UNCONFIRMED"
-				return finish(e)
-			}
+		// The window limits SQL work. Read-only reconciliation may finish just
+		// after it closes, but no new attempt can outlive run.
+		if lastSession != nil && !s.maintenanceSessionReleased(ctx, *lastSession) {
+			finalState = "unconfirmed"
+			problem = "DATABASE_MAINTENANCE_RESULT_UNCONFIRMED"
+			return finish(e)
+		}
+		lastSession = nil
+		if run.Err() != nil {
+			commandCause = context.Cause(run)
+			break
 		}
 		var stopped *repo.IncrementalBatchStop
 		_, waitErr := s.maintenanceDeliveryChange(run, item, v.ID, false, func(x *DatabaseMaintenanceRun) error {
@@ -563,14 +571,9 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 			budgetInterrupted && errors.Is(context.Cause(run), context.DeadlineExceeded))
 	retryTail := finalState == "failed" && (errors.Is(e, repo.ErrIncrementalProtected) || rotation && localTailStop(e))
 	if v.DailyStartUTCMinute != nil && ctx.Err() == nil && (windowExpired || retryTail) {
-		check, cancel := context.WithTimeout(ctx, 3*time.Second)
-		defer cancel()
-		if lastSession != nil {
-			active, err := s.maintenance.backend.SessionActive(check, *lastSession, false)
-			if err != nil || active {
-				finalState, problem = "unconfirmed", "DATABASE_MAINTENANCE_RESULT_UNCONFIRMED"
-				return finish(e)
-			}
+		if lastSession != nil && !s.maintenanceSessionReleased(ctx, *lastSession) {
+			finalState, problem = "unconfirmed", "DATABASE_MAINTENANCE_RESULT_UNCONFIRMED"
+			return finish(e)
 		}
 		retryWindow = true
 		if windowExpired {
@@ -578,6 +581,26 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 		}
 	}
 	return finish(e)
+}
+
+// PostgreSQL may still be handling a pgx cancellation when Execute returns.
+// Recheck only the same session within the original three-second budget.
+// A failed lookup never proves the old command exited.
+func (s *Service) maintenanceSessionReleased(ctx context.Context, session repo.MaintenanceSession) bool {
+	check, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	for delay := 100 * time.Millisecond; check.Err() == nil; delay = min(2*delay, 500*time.Millisecond) {
+		active, err := s.maintenance.backend.SessionActive(check, session, false)
+		if err != nil || !active {
+			return err == nil && check.Err() == nil
+		}
+		select {
+		case <-check.Done():
+			return false
+		case <-time.After(delay):
+		}
+	}
+	return false
 }
 
 const (
@@ -597,6 +620,11 @@ func maintenancePause(err, cause error) *DatabaseMaintenanceWait {
 	}
 	if code := dto.CodeOf(safetyError); isMaintenanceBudgetWait(code) {
 		return &DatabaseMaintenanceWait{Code: code}
+	}
+	// The WAL budget could not be measured. Do not manufacture a threshold
+	// breach or assume space is available. Execute rechecks the original limit.
+	if cause == nil && errors.Is(err, repo.ErrIncrementalWALProbeTimeout) {
+		return &DatabaseMaintenanceWait{Code: maintenanceBudgetUnavailable}
 	}
 	if cause == nil && errors.Is(err, repo.ErrIncrementalTableLock) {
 		return &DatabaseMaintenanceWait{Code: maintenanceLockTimeout}
