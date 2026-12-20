@@ -104,8 +104,16 @@ func statusDB(t *testing.T) *gorm.DB {
 		&iam.Permission{}, &iam.Role{}, &iam.RolePermission{}, &iam.RoleBinding{}, &iam.MemberAssignment{},
 		&install.Installation{}, &settings.PluginInstanceConfig{},
 		&m.RoutingRevision{}, &m.RoutingBinding{}, &m.RoutingOverride{}, &m.RoutingPlan{}, &m.RoutingTask{}, &m.RoutingOperation{}, &m.RoutingEvent{}))
-	require.NoError(t, db.Exec(`CREATE TABLE agents (id INTEGER PRIMARY KEY, uuid TEXT, env TEXT, tenant_uuid TEXT, key TEXT,
-		status TEXT, owner_plugin_id TEXT, owner_tenant_uuid TEXT, managed_by_plugin BOOLEAN, deleted_at DATETIME)`).Error)
+	// The two production models have PostgreSQL-specific jsonb defaults.
+	require.NoError(t, db.Exec(`CREATE TABLE agents (id INTEGER PRIMARY KEY, uuid TEXT UNIQUE, env TEXT, tenant_uuid TEXT, key TEXT,
+		name TEXT, description TEXT, type_id TEXT, scene TEXT, prompt_seed TEXT, persona TEXT, source TEXT, owner_plugin_id TEXT,
+		owner_tenant_uuid TEXT, managed_by_plugin BOOLEAN, scope TEXT, visibility TEXT, status TEXT, default_persona_id INTEGER,
+		blueprint_refs TEXT DEFAULT '[]', intent_cards_ref TEXT DEFAULT '[]', tool_allowlist TEXT DEFAULT '[]', session_singleton BOOLEAN,
+		default_ttl_days INTEGER, default_max_kb INTEGER, default_max_tokens INTEGER, kb_strategy TEXT, meta TEXT DEFAULT '{}',
+		created_at DATETIME, updated_at DATETIME, deleted_at DATETIME, UNIQUE(env,tenant_uuid,key))`).Error)
+	require.NoError(t, db.Exec(`CREATE TABLE agent_settings (id INTEGER PRIMARY KEY, env TEXT, tenant_uuid TEXT, agent_id INTEGER,
+		provider TEXT, model TEXT, params TEXT, override_flags TEXT, quota_policy TEXT, health_status TEXT, health_info TEXT,
+		created_at DATETIME, updated_at DATETIME, deleted_at DATETIME, UNIQUE(env,tenant_uuid,agent_id))`).Error)
 	for _, name := range []string{(&iam.Member{}).TableName(), (&iam.User{}).TableName(), (&tenants.Tenant{}).TableName()} {
 		require.NoError(t, db.Exec("CREATE TABLE "+name+` (id INTEGER PRIMARY KEY, uuid TEXT, tenant_uuid TEXT,
 			user_id INTEGER, user_uuid TEXT, status INTEGER, is_root BOOLEAN, deleted_at DATETIME)`).Error)
@@ -145,7 +153,33 @@ func bindStatusSkill(t *testing.T, ctx context.Context, db *gorm.DB, p adapter.P
 	t.Helper()
 	tenant := p.Tenant.String()
 	ag := agentsvc.NewAgentService(db, skills.NewRuntimeDependencyService(db))
-	require.NoError(t, ag.ReplacePluginRegistryGrantsFromSkills(ctx, p.Env, &tenant, p.Agent, spu.Plugin, []string{spu.Skill}, reqctx.GetUserUUID(ctx)))
+	var draft struct {
+		Env         string   `json:"env"`
+		Key         string   `json:"key"`
+		Name        string   `json:"name"`
+		Description string   `json:"description"`
+		Status      string   `json:"status"`
+		Owner       string   `json:"ownerPluginId"`
+		Managed     bool     `json:"managedByPlugin"`
+		Skills      []string `json:"skillIds"`
+	}
+	require.NoError(t, json.Unmarshal(statusAsset(t, spu.SkillPath+"locales/zh-CN/agent-draft.json"), &draft))
+	require.Equal(t, p.Env, draft.Env)
+	require.Equal(t, spu.AgentKey, draft.Key)
+	require.Equal(t, "PowerXECommerce", draft.Name)
+	require.Equal(t, "draft", draft.Status)
+	require.Equal(t, spu.Plugin, draft.Owner)
+	require.True(t, draft.Managed)
+	require.Equal(t, []string{spu.Skill}, draft.Skills)
+	row := &agentmodel.Agent{Key: draft.Key, Name: draft.Name, Description: draft.Description, Status: draft.Status,
+		Source: "plugin:" + draft.Owner, ManagedByPlugin: draft.Managed, OwnerPluginID: &draft.Owner, OwnerTenantUUID: &tenant}
+	row.UUID = p.Agent
+	created, err := ag.Create(ctx, draft.Env, &tenant, row)
+	require.NoError(t, err)
+	require.Equal(t, p.Agent, created.UUID)
+	var settings agentmodel.AgentSetting
+	require.NoError(t, db.Where("agent_id = ? AND tenant_uuid = ?", created.ID, tenant).Take(&settings).Error)
+	require.NoError(t, ag.ReplacePluginRegistryGrantsFromSkills(ctx, draft.Env, &tenant, created.UUID, draft.Owner, draft.Skills, reqctx.GetUserUUID(ctx)))
 	var grants []agentmodel.AgentCapabilityGrant
 	require.NoError(t, db.Find(&grants).Error)
 	require.Len(t, grants, 1)
@@ -212,7 +246,6 @@ func statusFixture(t *testing.T, tenant, key, image string, request func(plugin_
 	for name, id := range map[string]string{(&iam.Member{}).TableName(): managerMember, (&iam.User{}).TableName(): root} {
 		require.NoError(t, db.Exec("INSERT INTO "+name+" VALUES (2,?,?,2,?,1,true,NULL)", id, p.Tenant, root).Error)
 	}
-	require.NoError(t, db.Exec("INSERT INTO agents VALUES (1,?,'dev',?,?,'active',?,?,true,NULL)", p.Agent, tenant, spu.AgentKey, spu.Plugin, tenant).Error)
 	installed := install.Installation{TenantUUID: tenant, ActorID: 1, ActorUUID: run.Subject, PluginID: spu.Plugin, Version: spu.Version,
 		Status: "succeeded", RequestID: uuid.NewString(), PrivateRequest: []byte("{}"), InstalledRevision: p.Revision}
 	installed.UUID = p.Installation
@@ -345,6 +378,18 @@ func statusFixture(t *testing.T, tenant, key, image string, request func(plugin_
 	require.ErrorIs(t, err, routing.ErrConflict)
 	bindStatusSkill(t, admin, db, p)
 	grantStatusFixture(t, admin, db, p)
+	review, err = admission.Preview(admin, image)
+	require.NoError(t, err)
+	require.Equal(t, "agent_binding", review.Stage)
+	require.Equal(t, p.Agent.String(), review.Agent)
+	agents := agentsvc.NewAgentService(db, skills.NewRuntimeDependencyService(db))
+	record, err := agents.GetByUUID(admin, p.Env, &tenant, p.Agent)
+	require.NoError(t, err)
+	require.Equal(t, "draft", record.Status)
+	require.NoError(t, agents.SetStatus(admin, p.Env, &tenant, record.ID, agentmodel.AgentStatusActive))
+	var count int64
+	require.NoError(t, db.Model(&agentmodel.Agent{}).Where("tenant_uuid = ? AND key = ?", tenant, spu.AgentKey).Count(&count).Error)
+	require.EqualValues(t, 1, count)
 	review, err = admission.Preview(admin, image)
 	require.NoError(t, err)
 	require.Equal(t, "routing", review.Stage)
