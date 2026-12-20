@@ -464,11 +464,11 @@ def prepare(svc, src, digest, job_id):
     return path, target, new
 
 
-def restore_slots(state, baseline, *updates):
-    """Walk committed UI updates backwards, checking both slots at every step."""
-    check(re.fullmatch(SHA, baseline) and updates and len(set(updates)) == len(updates),
+def restore_slots(state, svc, baseline, *updates):
+    """Walk one component's committed updates backwards, checking both slots."""
+    check(svc in COMPONENTS and re.fullmatch(SHA, baseline) and updates and len(set(updates)) == len(updates),
           'Expected baseline digest and ordered update archives')
-    slots = state['web-admin'].copy()
+    slots = state[svc].copy()
     for name in reversed(updates):
         folder = archive_path({'archive': name})
         receipt = folder/'switch.json'
@@ -478,21 +478,21 @@ def restore_slots(state, baseline, *updates):
               and not receipt.stat().st_mode & 0o077, 'Unsafe restore receipt')
         step = read(receipt)
         check(step['archive'] == name and step['action'] == 'update'
-              and step['component'] == 'web-admin' and step['result'] == 'committed'
+              and step['component'] == svc and step['result'] == 'committed'
               and step['candidate'] == slots['current'] and step['before'] == slots['previous']
               and step['job_id'] == step['candidate']['job_id'], 'Unexpected update chain')
         slots.update(current=step['before'], previous=step['retire'])
-    original = {**state, 'web-admin': slots}
+    original = {**state, svc: slots}
     check(hashlib.sha256(encoded(original)).hexdigest() == baseline,
           'Original state does not match baseline')
     for version in (slots['current'], slots['previous']):
         if version:
-            verify(release('web-admin', version['name']), 'web-admin', version)
+            verify(release(svc, version['name']), svc, version)
     return slots
 
 
 def apply(state, report, action, svc, expected_state, *args):
-    is_restore = action == 'restore' and svc == 'web-admin' and len(args) >= 2
+    is_restore = action == 'restore' and len(args) >= 2
     check(svc in COMPONENTS and (action in ('update', 'rollback') or is_restore), 'Invalid action')
     old = state[svc]['current']
     prev = state[svc].get('previous')
@@ -512,7 +512,7 @@ def apply(state, report, action, svc, expected_state, *args):
             src, target, new = prepare(svc, *args)
             tx['retire'] = prev
         elif is_restore:
-            slots = restore_slots(state, *args)
+            slots = restore_slots(state, svc, *args)
             new = slots['current']
             check(new != old, 'Already running the baseline')
             target = release(svc, new['name'])
