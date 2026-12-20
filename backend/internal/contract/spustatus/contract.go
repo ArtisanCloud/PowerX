@@ -72,6 +72,15 @@ func Lookup(id string) (Operation, bool) {
 }
 
 func (o Operation) Permission() string { return Plugin + "." + o.LocalPermission }
+
+// IAM uses the local permission declared in plugin.d/rbac.yaml. The plugin
+// owner is checked independently. Only the agent grant uses the qualified ID.
+func (o Operation) IAM() (module, resource, action string) {
+	left, action, _ := strings.Cut(o.LocalPermission, ":")
+	module, resource, _ = strings.Cut(left, ".")
+	return module, resource, action
+}
+
 func (o Operation) Path() string {
 	return "/plugin/commerce/spu-status/" + strings.TrimPrefix(o.ID, Prefix)
 }
@@ -145,7 +154,7 @@ func Match(raw []byte, expected any) bool {
 }
 
 func (o Operation) Matches(record *model.CapabilityRecord) bool {
-	if record == nil || record.UUID == uuid.Nil || record.PluginID != Plugin || record.PluginVersion != Version ||
+	if record == nil || record.DeletedAt.Valid || record.UUID == uuid.Nil || record.PluginID != Plugin || record.PluginVersion != Version ||
 		record.CapabilityID != o.ID || record.Status != "published" || record.CapabilitiesHash == "" || record.ProtocolHash == "" ||
 		!Match(record.Protocols, []model.ProtocolBinding{o.Protocol()}) || !Match(record.Policy, o.Policy()) {
 		return false
@@ -166,4 +175,34 @@ func (o Operation) Matches(record *model.CapabilityRecord) bool {
 func ValidCode(code string) bool {
 	return code != "" && strings.TrimSpace(code) == code && utf8.ValidString(code) && utf8.RuneCountInString(code) <= 120 &&
 		!strings.ContainsRune(code, utf8.RuneError) && strings.IndexFunc(code, unicode.IsControl) == -1
+}
+
+// Mentioned does an exact, case-sensitive check on the original turn. A
+// selector may copy an example or a prefix of a different, authorized SPU.
+// Chinese prose can touch an ASCII code without separating whitespace.
+func Mentioned(text, code string) bool {
+	if !ValidCode(code) {
+		return false
+	}
+	first, _ := utf8.DecodeRuneInString(code)
+	last, _ := utf8.DecodeLastRuneInString(code)
+	boundary := func(next, edge rune) bool {
+		return unicode.IsSpace(next) || strings.ContainsRune("，。！？、；：‘’“”《》【】（）()[]{}\"',;!?:", next) ||
+			(unicode.Is(unicode.Han, next) && edge < utf8.RuneSelf)
+	}
+	for start := 0; start < len(text); {
+		at := strings.Index(text[start:], code)
+		if at < 0 {
+			return false
+		}
+		at += start
+		end := at + len(code)
+		before, _ := utf8.DecodeLastRuneInString(text[:at])
+		after, _ := utf8.DecodeRuneInString(text[end:])
+		if (at == 0 || boundary(before, first)) && (end == len(text) || boundary(after, last)) {
+			return true
+		}
+		start = at + 1
+	}
+	return false
 }

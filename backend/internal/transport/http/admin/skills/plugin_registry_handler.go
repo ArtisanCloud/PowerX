@@ -110,7 +110,7 @@ func (h *pluginRegistryHandler) Sync(c *gin.Context) {
 	checksum := strings.TrimSpace(req.Checksum)
 	if checksum == "" {
 		sum := sha256.Sum256(raw)
-		checksum = hex.EncodeToString(sum[:])
+		checksum = "sha256:" + hex.EncodeToString(sum[:])
 	}
 	record, err := h.importSvc.ImportPluginPublished(c.Request.Context(), skillservice.ImportRequest{
 		SkillID:    skillID,

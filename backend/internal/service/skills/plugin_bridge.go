@@ -13,6 +13,7 @@ import (
 
 	"gorm.io/datatypes"
 
+	spu "github.com/ArtisanCloud/PowerX/internal/contract/spustatus"
 	skillmodel "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/skills"
 )
 
@@ -122,6 +123,15 @@ func (s *PluginSkillDiscoveryService) DiscoverAndImport(ctx context.Context, in 
 		}
 		if manifest.Provider != provider {
 			return nil, fmt.Errorf("manifest provider %q does not match plugin %q", manifest.Provider, provider)
+		}
+		// Discovery omits the signed-off registry fields. Keep this reserved
+		// Skill on the explicit registry path, including after a restart.
+		if manifest.SkillID == spu.Skill {
+			if provider != spu.Plugin || manifest.Version != spu.Version || manifest.Executor.Capability != spu.Read ||
+				manifest.Executor.PrepareCapability != spu.Prepare || len(manifest.Executor.ActionMap) != 1 || manifest.Executor.ActionMap["lookup"] != spu.Read {
+				return nil, spu.ErrUnavailable
+			}
+			continue
 		}
 		raw, err := json.Marshal(manifest)
 		if err != nil {

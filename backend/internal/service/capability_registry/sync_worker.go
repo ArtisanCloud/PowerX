@@ -172,7 +172,7 @@ func (w *SyncWorker) ProcessArtifact(ctx context.Context, path string) error {
 
 	var errs []error
 	for _, capability := range catalog.Capabilities {
-		if err := w.syncCapability(ctx, artifactPath, root, pluginMeta, capability); err != nil {
+		if err := w.syncCapability(ctx, artifactPath, root, pluginMeta, capability, true); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", capability.capabilityID(), err))
 		}
 	}
@@ -214,7 +214,7 @@ func (w *SyncWorker) raiseAssetAlert(ctx context.Context, artifactPath string, p
 	return alertErr
 }
 
-func (w *SyncWorker) syncCapability(ctx context.Context, artifactPath, root string, plugin pluginMetadata, capability catalogCapability) error {
+func (w *SyncWorker) syncCapability(ctx context.Context, artifactPath, root string, plugin pluginMetadata, capability catalogCapability, syncIAM bool) error {
 	capabilityID := capability.capabilityID()
 	if capabilityID == "" {
 		return errors.New("capability id missing")
@@ -332,6 +332,9 @@ func (w *SyncWorker) syncCapability(ctx context.Context, artifactPath, root stri
 		syncErr = err
 		return syncErr
 	}
+	if !syncIAM {
+		return nil
+	}
 	if err := w.syncCapabilityPermissions(ctx, plugin, capability); err != nil {
 		syncErr = err
 		return syncErr
@@ -349,13 +352,10 @@ func (w *SyncWorker) syncCapabilityPermissions(ctx context.Context, plugin plugi
 		return errors.New("plugin id missing")
 	}
 	codes := permissionCodesFromCatalogCapability(pluginID, capability)
-	if capability.routingProtocol != nil {
-		// Materialize the qualified Core permission once. Keep the local
-		// service declaration in annotations, never grant a role on sync.
-		capability.Permissions = append([]pluginPermissionDeclaration(nil), capability.Permissions...)
-		for i := range capability.Permissions {
-			capability.Permissions[i].PermissionCode = pluginID + "." + capability.Permissions[i].PermissionCode
-		}
+	if capability.declaredPermissionsOnly {
+		// A reviewed package already declares the entire IAM surface. Neither
+		// V5 tool scopes nor qualified agent grant IDs are local permissions.
+		codes = nil
 	}
 	explicitCodes := map[string]bool{}
 	for _, declaration := range capability.Permissions {
@@ -404,7 +404,7 @@ func (w *SyncWorker) syncCapabilityPermissions(ctx context.Context, plugin plugi
 	if err != nil {
 		return err
 	}
-	if capability.routingProtocol != nil {
+	if capability.declaredPermissionsOnly {
 		return nil
 	}
 	for _, row := range accepted {
@@ -1743,30 +1743,31 @@ type pluginMetadata struct {
 }
 
 type catalogCapability struct {
-	routingProtocol   *models.ProtocolBinding
-	ID                string                        `json:"id"`
-	CapabilityIDAlias string                        `json:"capability_id"`
-	Type              string                        `json:"-"`
-	Version           string                        `json:"version,omitempty"`
-	Title             string                        `json:"title"`
-	TitleI18n         map[string]string             `json:"title_i18n"`
-	Description       string                        `json:"description"`
-	DescriptionI18n   map[string]string             `json:"description_i18n"`
-	PermissionCode    string                        `json:"permission_code"`
-	AgentUsable       *bool                         `json:"agent_usable"`
-	RiskLevel         string                        `json:"risk_level"`
-	DefaultRoleGrants []string                      `json:"default_role_grants"`
-	Categories        []string                      `json:"categories"`
-	Intents           []string                      `json:"intents"`
-	ToolScope         []string                      `json:"tool_scope"`
-	Policy            json.RawMessage               `json:"policy"`
-	Protocols         []models.ProtocolBinding      `json:"protocols"`
-	Permissions       []pluginPermissionDeclaration `json:"permissions"`
-	WorkflowTemplates []catalogWorkflowTemplate     `json:"workflow_templates"`
-	CompositeGraphs   json.RawMessage               `json:"composite_graphs"`
-	Annotations       json.RawMessage               `json:"annotations"`
-	Status            string                        `json:"status"`
-	PublishedAt       *time.Time                    `json:"published_at"`
+	routingProtocol         *models.ProtocolBinding
+	declaredPermissionsOnly bool
+	ID                      string                        `json:"id"`
+	CapabilityIDAlias       string                        `json:"capability_id"`
+	Type                    string                        `json:"-"`
+	Version                 string                        `json:"version,omitempty"`
+	Title                   string                        `json:"title"`
+	TitleI18n               map[string]string             `json:"title_i18n"`
+	Description             string                        `json:"description"`
+	DescriptionI18n         map[string]string             `json:"description_i18n"`
+	PermissionCode          string                        `json:"permission_code"`
+	AgentUsable             *bool                         `json:"agent_usable"`
+	RiskLevel               string                        `json:"risk_level"`
+	DefaultRoleGrants       []string                      `json:"default_role_grants"`
+	Categories              []string                      `json:"categories"`
+	Intents                 []string                      `json:"intents"`
+	ToolScope               []string                      `json:"tool_scope"`
+	Policy                  json.RawMessage               `json:"policy"`
+	Protocols               []models.ProtocolBinding      `json:"protocols"`
+	Permissions             []pluginPermissionDeclaration `json:"permissions"`
+	WorkflowTemplates       []catalogWorkflowTemplate     `json:"workflow_templates"`
+	CompositeGraphs         json.RawMessage               `json:"composite_graphs"`
+	Annotations             json.RawMessage               `json:"annotations"`
+	Status                  string                        `json:"status"`
+	PublishedAt             *time.Time                    `json:"published_at"`
 }
 
 func (c catalogCapability) capabilityID() string {

@@ -40,7 +40,9 @@ func (p *ResponsePlanner) PlanBusiness(run routing.Run, states []routing.Project
 			labels[i] = "等待独立审批"
 		case "clarify":
 			labels[i], plan.NeedsClarification = "请明确要办理的事项", true
-			if state.Reason == "routing.missing_input" {
+			if state.Reason == "routing.spu_code_required" {
+				labels[i] = "请提供完整的 SPU 编码"
+			} else if state.Reason == "routing.missing_input" {
 				labels[i] = "请补充所需信息"
 			}
 		case "unknown", "executing":

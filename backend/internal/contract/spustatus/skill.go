@@ -9,21 +9,45 @@ import (
 )
 
 const (
-	SkillPath     = "skills/spu-status-query/"
-	SkillSHA256   = "1939dfe70e443d5bf2b4620af20ab9b0fcdd4cc24632613807787e523b5fb104"
-	SkillSyncPath = SkillPath + "locales/zh-CN/skill-sync.json"
-	RoutingPath   = SkillPath + "locales/zh-CN/business-routing.v1.json"
-	SkillChecksum = "sha256:" + SkillSHA256
+	SkillPath        = "skills/spu-status-query/"
+	SkillSHA256      = "1939dfe70e443d5bf2b4620af20ab9b0fcdd4cc24632613807787e523b5fb104"
+	SkillSyncPath    = SkillPath + "locales/zh-CN/skill-sync.json"
+	RoutingPath      = SkillPath + "locales/zh-CN/business-routing.v1.json"
+	SkillChecksum    = "sha256:" + SkillSHA256
+	RegistryBundle   = "plugin-registry://" + Plugin + "/" + Skill + "/" + Version
+	RegistryChecksum = "sha256:d8e37b75a3e48946d043f621c3f1b288310bdf03ee55ef684d3f261b320ef19a"
 )
+
+// RegistryManifest matches what the plugin sync endpoint materializes from
+// the reviewed SkillSyncPath. JSONB may reorder keys and reformat the bytes.
+func RegistryManifest(version, bundle, checksum string, raw []byte) bool {
+	if version != Version || bundle != RegistryBundle || checksum != RegistryChecksum {
+		return false
+	}
+	var doc map[string]any
+	if utils.DecodeStrictJSON(raw, &doc) != nil {
+		return false
+	}
+	canonical, err := json.Marshal(doc)
+	return err == nil && "sha256:"+Digest(canonical) == RegistryChecksum
+}
 
 // VerifySkill checks the installed skill and its exact references. Binding
 // still requires a published tenant revision, registration and running image.
 func VerifySkill(dir string) error {
+	_, err := ReviewedSkillFiles(dir)
+	return err
+}
+
+// ReviewedSkillFiles returns the same bounded bytes verified under the
+// installed root. Publication cannot reopen a path after checking its hash.
+func ReviewedSkillFiles(dir string) (map[string][]byte, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return ErrUnavailable
+		return nil, ErrUnavailable
 	}
 	defer root.Close()
+	files := make(map[string][]byte)
 	op, _ := Lookup(Read)
 	for path, hash := range map[string]string{
 		SkillPath + "SKILL.md":           SkillSHA256,
@@ -34,10 +58,11 @@ func VerifySkill(dir string) error {
 	} {
 		raw, err := readAsset(root, path)
 		if err != nil || Digest(raw) != hash {
-			return ErrUnavailable
+			return nil, ErrUnavailable
 		}
+		files[path] = raw
 	}
-	return nil
+	return files, nil
 }
 
 // Tool binds the single executable target. The two auxiliary checks are

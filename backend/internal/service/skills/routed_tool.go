@@ -87,7 +87,8 @@ func CheckSPUStatusSkill(ctx context.Context, db *gorm.DB, ag *agentmodel.Agent)
 	}
 	record, err := skillrepo.NewSkillRegistryRepository(db).GetLatestPublished(ctx, spu.Skill)
 	if err != nil || record.UUID == uuid.Nil || record.Version != spu.Version || record.Source != skillmodel.SkillSourcePlugin ||
-		record.PublishedAt == nil || record.PublishedAt.After(time.Now()) || !record.IsLatestPublished || record.Checksum == "" {
+		record.PublishedAt == nil || record.PublishedAt.After(time.Now()) || !record.IsLatestPublished ||
+		!spu.RegistryManifest(record.Version, record.BundleURI, record.Checksum, record.ManifestJSON) {
 		return fail()
 	}
 	var manifest struct {
@@ -109,6 +110,11 @@ func CheckSPUStatusSkill(ctx context.Context, db *gorm.DB, ag *agentmodel.Agent)
 	rev, err := repo.GetCurrentRevision(ctx, tenant, draft.UUID.String())
 	if err != nil || rev.DraftUUID != draft.UUID.String() || rev.UUID.String() != draft.CurrentRevisionUUID ||
 		rev.Status != skillmodel.SkillDefinitionRevisionStatusPublished || rev.PublishedChecksum != spu.SkillChecksum || requireObjectURI(rev.PublishedArtifactURI) != nil {
+		return fail()
+	}
+	source, err := repo.GetPackageSource(ctx, tenant, draft.PackageSourceUUID)
+	if err != nil || source.SourceKind != skillmodel.SkillPackageSourceExternalImport || source.Checksum != spu.SkillChecksum ||
+		source.ArtifactURI != rev.PublishedArtifactURI {
 		return fail()
 	}
 	tool, err := spu.ParseDefinition(rev.DefinitionJSON)

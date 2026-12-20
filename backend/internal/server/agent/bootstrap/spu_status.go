@@ -7,6 +7,8 @@ import (
 
 	"github.com/ArtisanCloud/PowerX/config"
 	spu "github.com/ArtisanCloud/PowerX/internal/contract/spustatus"
+	agentmodel "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/model"
+	agentrepo "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/repository"
 	routing "github.com/ArtisanCloud/PowerX/internal/service/agent_routing"
 	adapter "github.com/ArtisanCloud/PowerX/internal/service/agent_routing/spustatus"
 	catalog "github.com/ArtisanCloud/PowerX/internal/service/capability_registry"
@@ -17,6 +19,7 @@ import (
 	install "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/plugin_install"
 	tenants "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/tenant"
 	repo "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/agent"
+	iamrepo "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/iam"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
 	"github.com/ArtisanCloud/PowerX/pkg/plugin_mgr"
 	"github.com/google/uuid"
@@ -89,25 +92,71 @@ func (d *statusDispatcher) invoke(ctx context.Context, call catalog.RoutingInvoc
 	return d.forwarder.Invoke(ctx, req, d.recheck(call))
 }
 
+// 身份只取自宿主认证上下文。复核真实成员、用户、租户和管理员状态，拒绝支持会话。
+func statusMember(ctx context.Context, db *gorm.DB, admin bool) (iam.Member, error) {
+	var member iam.Member
+	var user iam.User
+	var tenant tenants.Tenant
+	id, err := uuid.Parse(reqctx.GetTenantUUID(ctx))
+	_, service := routing.Principal(ctx)
+	if err != nil || id == uuid.Nil || id.String() != reqctx.GetTenantUUID(ctx) || reqctx.GetEnv(ctx) == "" ||
+		service || catalog.ServiceCredential(ctx) || reqctx.AuthenticatedAPIKeyHash(ctx) != "" ||
+		reqctx.GetSubject(ctx) == "service_actor" || reqctx.GetSupportSessionID(ctx) != 0 ||
+		reqctx.GetMemberID(ctx) == 0 || ctx.Err() != nil || db == nil || (admin && !reqctx.IsRoot(ctx)) {
+		return member, routing.ErrDenied
+	}
+	db = db.WithContext(ctx)
+	if db.Select("uuid", "user_id", "user_uuid").Where("tenant_uuid = ? AND id = ? AND uuid = ? AND user_uuid = ? AND status = ?",
+		id.String(), reqctx.GetMemberID(ctx), reqctx.GetMemberUUID(ctx), reqctx.GetUserUUID(ctx), 1).Take(&member).Error != nil ||
+		db.Select("uuid", "is_root").Where("uuid = ? AND id = ? AND status = ?", reqctx.GetUserUUID(ctx), member.UserID, iam.UserStatusActive).Take(&user).Error != nil ||
+		db.Select("uuid").Where("uuid = ? AND status = ?", id, tenants.TenantStatusActive).Take(&tenant).Error != nil ||
+		member.UUID == uuid.Nil || user.UUID == uuid.Nil || user.UUID.String() != reqctx.GetUserUUID(ctx) ||
+		member.UUID.String() != reqctx.GetMemberUUID(ctx) || (admin && !user.IsRoot) {
+		return iam.Member{}, routing.ErrDenied
+	}
+	return member, nil
+}
+
+// 数字 ID 的常规鉴权之外，按当前角色有效期、UUID、插件归属及 allow 再核对三项权限。
+func liveStatusPermissions(ctx context.Context, db *gorm.DB, scope routing.Scope, member string) bool {
+	tenant, id := scope.Tenant.String(), reqctx.GetMemberID(ctx)
+	roles, err := iamrepo.NewPluginIdentityRepository(db).RoleUUIDs(ctx, tenant, member, id, time.Now())
+	if err != nil {
+		return false
+	}
+	ok, err := agentrepo.NewAgentAccessGrantRepository(db).HasEnabledForSubjects(ctx, scope.Env, tenant, scope.Agent, map[string][]string{
+		agentmodel.AgentAccessGrantSubjectMember: {member}, agentmodel.AgentAccessGrantSubjectRole: roles,
+	})
+	if err != nil || !ok {
+		return false
+	}
+	permissions := iamrepo.NewPermissionRepository(db)
+	for _, op := range spu.Operations() {
+		if _, err := catalog.SPUPermission(ctx, db, op); err != nil {
+			return false
+		}
+		module, resource, action := op.IAM()
+		allowed, err := permissions.MemberHasLivePermissionFromSources(ctx, tenant, member, id, module, resource, action, []string{"plugin:" + spu.Plugin})
+		if err != nil || !allowed {
+			return false
+		}
+	}
+	return true
+}
+
 // No actor claims come from the model or the plugin. Even a Root performing
 // an actual query needs a live tenant membership, access and user permissions.
 func (d *statusDispatcher) recheck(call catalog.RoutingInvocation) adapter.Recheck {
 	return func(ctx context.Context) (adapter.Access, error) {
 		fail := func() (adapter.Access, error) { return adapter.Access{}, routing.ErrDenied }
-		if d == nil || d.db == nil || reqctx.GetTenantUUID(ctx) != call.Tenant.String() || reqctx.GetMemberID(ctx) == 0 ||
-			reqctx.GetSubject(ctx) == "service_actor" || reqctx.GetSupportSessionID(ctx) != 0 || ctx.Err() != nil {
+		if d == nil || d.db == nil || reqctx.GetTenantUUID(ctx) != call.Tenant.String() {
 			return fail()
 		}
 		ctx = reqctx.WithIsRoot(ctx, false)
 		db := d.db.WithContext(ctx)
 		scope := routing.Scope{Tenant: call.Tenant, Agent: call.Agent, Env: reqctx.GetEnv(ctx)}
-		var member iam.Member
-		var user iam.User
-		var tenant tenants.Tenant
-		if db.Select("uuid", "user_id").Where("tenant_uuid = ? AND id = ? AND uuid = ? AND user_uuid = ? AND status = ?",
-			scope.Tenant.String(), reqctx.GetMemberID(ctx), reqctx.GetMemberUUID(ctx), reqctx.GetUserUUID(ctx), 1).Take(&member).Error != nil ||
-			db.Select("uuid").Where("uuid = ? AND id = ? AND status = ?", reqctx.GetUserUUID(ctx), member.UserID, iam.UserStatusActive).Take(&user).Error != nil ||
-			db.Select("uuid").Where("uuid = ? AND status = ?", scope.Tenant, tenants.TenantStatusActive).Take(&tenant).Error != nil {
+		member, err := statusMember(ctx, db, false)
+		if err != nil || !liveStatusPermissions(ctx, db, scope, member.UUID.String()) {
 			return fail()
 		}
 		var installed install.Installation
@@ -143,7 +192,7 @@ func (d *statusDispatcher) recheck(call catalog.RoutingInvocation) adapter.Reche
 			return fail()
 		}
 		return adapter.Access{Principal: adapter.Principal{
-			Tenant: scope.Tenant, Agent: scope.Agent, Env: scope.Env, User: user.UUID, Member: member.UUID,
+			Tenant: scope.Tenant, Agent: scope.Agent, Env: scope.Env, User: uuid.MustParse(member.UserUUID), Member: member.UUID,
 			Installation: installed.UUID, Revision: installed.InstalledRevision, Implementation: res.ImplementationSHA256,
 		}, Proof: proof, Runtime: runtime}, nil
 	}

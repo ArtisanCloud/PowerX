@@ -133,8 +133,8 @@ func (f *Forwarder) Invoke(ctx context.Context, r Request, recheck Recheck) (map
 	if err != nil || len(raw) > 4096 || send.Err() != nil {
 		return nil, spu.ErrUnavailable
 	}
-	again, latest, err := r.authorize(ctx, recheck)
-	if err != nil || latest != grant || again.Proof != live.Proof || ctx.Err() != nil {
+	again, latest, err := r.authorize(send, recheck)
+	if err != nil || latest != grant || again.Proof != live.Proof || send.Err() != nil || !time.Now().Before(expiry) {
 		return nil, spu.ErrUnavailable
 	}
 	return r.result(raw)

@@ -10,6 +10,7 @@ import (
 	"gorm.io/datatypes"
 	"gorm.io/gorm/clause"
 
+	spu "github.com/ArtisanCloud/PowerX/internal/contract/spustatus"
 	skillmodel "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/skills"
 	skillrepo "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/skills"
 )
@@ -231,6 +232,9 @@ func (s *ImportService) ImportPluginPublished(ctx context.Context, req ImportReq
 	}
 	if err := integrity.ValidateImport(req); err != nil {
 		return nil, err
+	}
+	if req.SkillID == spu.Skill && !spu.RegistryManifest(req.Version, req.BundleURI, req.Checksum, req.Manifest) {
+		return nil, errors.New("checksum mismatch: unexpected routed skill manifest")
 	}
 	record := &skillmodel.SkillRegistryRecord{
 		SkillID:      req.SkillID,

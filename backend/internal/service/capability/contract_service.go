@@ -206,6 +206,12 @@ func (s *ContractService) ListContracts(ctx context.Context, tenantUUID string, 
 
 // PublishContract 校验并发布契约。
 func (s *ContractService) PublishContract(ctx context.Context, in *PublishInput) (*Contract, []capability.ValidationIssue, error) {
+	return s.publishContract(ctx, in, s.emitAuditAndEvent)
+}
+
+type publicationEvent func(context.Context, *gorm.DB, *capmodel.CapabilityContract, string, map[string]any) error
+
+func (s *ContractService) publishContract(ctx context.Context, in *PublishInput, emit publicationEvent) (*Contract, []capability.ValidationIssue, error) {
 	entity, err := s.contractRepo.FindByKeyVersion(ctx, strings.TrimSpace(in.TenantUUID), in.CapabilityKey, in.Version, true)
 	if err != nil {
 		return nil, nil, err
@@ -243,7 +249,7 @@ func (s *ContractService) PublishContract(ctx context.Context, in *PublishInput)
 		if err := tx.Save(entity).Error; err != nil {
 			return err
 		}
-		return s.emitAuditAndEvent(ctx, tx, entity, "integration.capability.published", map[string]any{
+		return emit(ctx, tx, entity, "integration.capability.published", map[string]any{
 			"notes": in.Notes,
 		})
 	})

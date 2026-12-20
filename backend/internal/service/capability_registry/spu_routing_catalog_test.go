@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -55,8 +54,8 @@ func TestSPUStatusCatalogMaterializesOnlyReviewedOperations(t *testing.T) {
 		require.NoError(t, db.Where("capability_id = ? AND tenant_uuid = ?", op.ID, tenant).Preload("Adapters").Take(&reg).Error)
 		require.True(t, op.Registered(reg, tenant, time.Now()), op.ID)
 		var permission iammodel.Permission
-		resource, action, _ := strings.Cut(op.LocalPermission, ":")
-		require.NoError(t, db.Where("module = ? AND resource = ? AND action = ?", spu.Plugin, resource, action).Take(&permission).Error)
+		module, resource, action := op.IAM()
+		require.NoError(t, db.Where("module = ? AND resource = ? AND action = ?", module, resource, action).Take(&permission).Error)
 		require.False(t, permission.AllowAPIKey)
 		require.Equal(t, "plugin:"+spu.Plugin, permission.Source)
 	}

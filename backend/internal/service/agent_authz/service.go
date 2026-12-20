@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	spu "github.com/ArtisanCloud/PowerX/internal/contract/spustatus"
 	agentmodel "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/model"
 	agentrepo "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/repository"
 	iamsvc "github.com/ArtisanCloud/PowerX/internal/service/iam"
@@ -997,6 +998,14 @@ func ParsePermissionCode(code string) (module, resource, action string, ok bool)
 
 func ParsePermissionCodeForPlugin(code string, pluginID string) (module, resource, action string, ok bool) {
 	code = strings.TrimSpace(code)
+	if strings.TrimSpace(pluginID) == spu.Plugin {
+		for _, op := range spu.Operations() {
+			if code == op.Permission() {
+				module, resource, action = op.IAM()
+				return module, resource, action, true
+			}
+		}
+	}
 	left, right, found := strings.Cut(code, ":")
 	if !found {
 		return "", "", "", false

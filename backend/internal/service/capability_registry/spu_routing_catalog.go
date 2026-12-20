@@ -29,7 +29,7 @@ func prepareRoutingCatalog(root string, manifest *plugin_mgr.Manifest, plugin pl
 	if len(index) == 0 {
 		return nil
 	}
-	if len(index) != len(spu.Operations()) {
+	if len(index) != len(spu.Operations()) || (manifest.Endpoints.HTTPBasePath != "" && manifest.Endpoints.HTTPBasePath != spu.HTTPBase) {
 		return spu.ErrUnavailable
 	}
 	assets, err := spu.VerifyAssets(root)
@@ -43,6 +43,27 @@ func prepareRoutingCatalog(root string, manifest *plugin_mgr.Manifest, plugin pl
 			return err
 		}
 		entries[i] = projected
+	}
+	// 电商的源目录用标准 HTTP base 占位符，权限清单用插件内相对路径。
+	// 仅在已核验的整组声明中去掉这一固定前缀。所有旧权限仍逐条匹配，
+	// 任何一条冲突都要在写入第一条记录前失败。
+	const base = "${POWERX_PLUGIN_HTTP_BASE:-/api/v1}"
+	for i := range entries {
+		entry := &entries[i]
+		entry.declaredPermissionsOnly = true
+		for j, binding := range entry.Protocols {
+			if binding.Channel == "rest" && strings.HasPrefix(binding.Endpoint, base+"/") {
+				relative := strings.TrimPrefix(binding.Endpoint, base)
+				if strings.ContainsAny(relative, "$?#\\%") || strings.Contains(relative, "//") ||
+					strings.Contains("/"+relative+"/", "/../") || strings.Contains("/"+relative+"/", "/./") {
+					return spu.ErrUnavailable
+				}
+				entry.Protocols[j].Endpoint = relative
+			}
+		}
+		if err := validatePluginPermissionDeclarations(plugin.ID, entry.capabilityID(), entry.Protocols, entry.Permissions); err != nil {
+			return err
+		}
 	}
 	return nil
 }

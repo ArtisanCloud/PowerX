@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"time"
 
+	spu "github.com/ArtisanCloud/PowerX/internal/contract/spustatus"
 	r "github.com/ArtisanCloud/PowerX/pkg/corex/agent/routing"
 	m "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/agent"
 	"github.com/google/uuid"
@@ -174,12 +175,21 @@ func (o *Router) decide(ctx context.Context, run Run, req Request, choose Select
 			continue
 		}
 		g.Pin, g.Inputs, g.Activation = opt.binding.pin, p.Inputs, opt.activation
-		g.Decision = o.selectGoal(ctx, run, opt, g, &budget)
+		g.Decision = o.selectGoal(ctx, run, opt, g, &budget, req.Text)
 	}
 	return goals
 }
 
-func (o *Router) selectGoal(ctx context.Context, run Run, opt option, g *goal, budget *int) r.Decision {
+func (o *Router) selectGoal(ctx context.Context, run Run, opt option, g *goal, budget *int, text string) r.Decision {
+	if opt.def.Target.ID == spu.Read {
+		code, provided := g.Inputs["spu_code"]
+		input, ok := code.(string)
+		if !provided || (ok && (!spu.ValidCode(input) || (g.Action == "" && !spu.Mentioned(text, input)))) {
+			g.Inputs = map[string]any{}
+			g.Missing = []string{"spu_code"}
+			return stop("clarify", "spu_code_required")
+		}
+	}
 	missing, err := validateInputs(opt.Fields, g.Inputs)
 	if err != nil {
 		return stop("blocked", "invalid_input")
@@ -232,6 +242,9 @@ func (o *Router) selectGoal(ctx context.Context, run Run, opt option, g *goal, b
 	if len(missing) > 0 {
 		g.Missing = missing
 		return stop("clarify", "missing_input")
+	}
+	if res.Target.ID == spu.Read && opt.def.Target.ID != spu.Read {
+		return stop("blocked", "invalid_selection")
 	}
 	g.SkillPin = res.SkillPin
 	g.Object, err = o.inspect(ctx, run, res, g.Inputs)
