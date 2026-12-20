@@ -14,11 +14,17 @@ on_home() {
 }
 usage() {
     echo 'powerx-build dev status [--json] | update backend|web-admin | rollback backend|web-admin' >&2
+    echo 'powerx-build dev restore web-admin BASELINE_SHA256 UPDATE_ARCHIVE [UPDATE_ARCHIVE ...]' >&2
     exit 2
 }
 case ${1:-} in
     status) [[ $# == 1 || ( $# == 2 && $2 == --json ) ]] || usage ;;
     update|rollback) [[ $# == 2 && ( $2 == backend || $2 == web-admin ) ]] || usage ;;
+    restore)
+        [[ $# -ge 4 && $2 == web-admin && $3 =~ ^[0-9a-f]{64}$ ]] || usage
+        for name in "${@:4}"; do
+            [[ $name =~ ^[0-9]{8}-[0-9]{6}-dev-[0-9a-f]{32}$ ]] || usage
+        done ;;
     *) usage ;;
 esac
 # Do not call an old installed "status" that might create a disposable container.
@@ -42,6 +48,9 @@ printf '%s\n' "$before"
 state=$(awk '$1 == "state_sha256" {print $2}' <<<"$before")
 [[ $state =~ ^[0-9a-f]{64}$ ]] || exit 1
 args=("$1" "$2" "$state")
+if [[ $1 == restore ]]; then
+    args+=("${@:3}")
+fi
 if [[ $1 == update ]]; then
     build=dev-build
     if [[ $2 == web-admin ]]; then build=dev-web-build; fi

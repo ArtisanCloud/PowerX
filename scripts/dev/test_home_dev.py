@@ -153,6 +153,112 @@ class HomeSwitchTest(unittest.TestCase):
         self.assertTrue(any('node' in a and '--check' in a for a in self.docker))
         self.assertEqual(self.releases(), ['00000001'])
 
+    def rehearsal(self, count=3, *, legacy=False):
+        self.update(2, 'web-admin')
+        state = dev.read(dev.STATE)
+        slots = state['web-admin']
+        if legacy:
+            for slot, version in slots.items():
+                slots[slot] = {k: version[k] for k in ('name', 'digest', 'id')}
+            dev.save(dev.STATE, state)
+        else:
+            self.pins = dev.ROOT/'protected.json'
+            dev.save(self.pins, {'web-admin': [v['name'] for v in slots.values()]})
+        baseline = dev.file_sha(dev.STATE)
+        self.docker.clear()
+        updates = []
+        for i in range(3, 3 + count):
+            before = set(dev.ARCHIVE.iterdir())
+            self.update(i, 'web-admin')
+            new, = set(dev.ARCHIVE.iterdir()) - before
+            updates.append(new.name)
+        return ['restore', 'web-admin', dev.file_sha(dev.STATE), baseline, *updates]
+
+    def test_restore_exact_pair_after_three_updates(self):
+        args = self.rehearsal()
+        self.assertEqual(self.releases('web-admin'), ['00000001', '00000002', '00000004', '00000005'])
+        self.invoke(*args)
+        self.assertEqual(dev.file_sha(dev.STATE), args[3])
+        self.assertEqual(self.releases('web-admin'), ['00000001', '00000002'])
+        self.assertEqual(self.restarts(), ['web-admin'] * 4)
+        receipts = [dev.read(p) for p in dev.ARCHIVE.glob('*/switch.json')]
+        restored, = (r for r in receipts if r['action'] == 'restore')
+        self.assertEqual((restored['cleanup'], restored['cleanup_previous']), ('removed', 'removed'))
+        self.assertFalse(dev.PENDING.exists())
+
+    def test_restore_after_one_update_preserves_original_previous(self):
+        args = self.rehearsal(1)
+        self.invoke(*args)
+        self.assertEqual(dev.file_sha(dev.STATE), args[3])
+        self.assertEqual(self.releases('web-admin'), ['00000001', '00000002'])
+
+    def test_restore_legacy_pair_without_expanding_old_records(self):
+        args = self.rehearsal(legacy=True)
+        self.invoke(*args)
+        self.assertEqual(dev.file_sha(dev.STATE), args[3])
+        self.assertEqual(self.releases('web-admin'), ['00000001', '00000002'])
+
+    def test_restore_rejects_intervening_backend_update(self):
+        args = self.rehearsal()
+        self.update(6)
+        args[2] = dev.file_sha(dev.STATE)
+        with self.assertRaisesRegex(RuntimeError, 'baseline'):
+            self.invoke(*args)
+        self.assertEqual(dev.file_sha(dev.STATE), args[2])
+        self.assertEqual(self.restarts(), ['web-admin'] * 3 + ['backend'])
+
+    def test_restore_rejects_wrong_state_chain_and_unsafe_receipts(self):
+        args = self.rehearsal()
+        for invalid in [args[:1] + ['backend'] + args[2:], args[:3] + ['0'*64] + args[4:],
+                        args[:4] + args[4:][::-1], args[:-1], args + [args[-1]], args + ['../bad']]:
+            with self.assertRaises(RuntimeError):
+                self.invoke(*invalid)
+        receipt = dev.ARCHIVE/args[4]/'switch.json'
+        original = dev.read(receipt)
+        dev.save(receipt, dict(original, result='rejected'))
+        with self.assertRaisesRegex(RuntimeError, 'Unexpected update'):
+            self.invoke(*args)
+        dev.save(receipt, original)
+        receipt.rename(receipt.with_suffix('.old'))
+        receipt.symlink_to('switch.old')
+        with self.assertRaisesRegex(RuntimeError, 'Unsafe restore'):
+            self.invoke(*args)
+        self.assertEqual(self.restarts(), ['web-admin'] * 3)
+        self.assertEqual(dev.file_sha(dev.STATE), args[2])
+        self.assertFalse(dev.PENDING.exists())
+
+    def test_restore_verifies_inactive_original_before_restart(self):
+        args = self.rehearsal()
+        version = dev.read(dev.ARCHIVE/args[4]/'switch.json')['retire']
+        (dev.release('web-admin', version['name'])/'source.txt').unlink()
+        with self.assertRaisesRegex(RuntimeError, 'checksum'):
+            self.invoke(*args)
+        self.assertEqual(self.restarts(), ['web-admin'] * 3)
+        self.assertEqual(dev.file_sha(dev.STATE), args[2])
+
+    def test_failed_restore_keeps_baseline_for_retry(self):
+        args = self.rehearsal(2)
+        self.pins.unlink()
+        with patch.object(dev, 'switch', side_effect=InterruptedError):
+            with self.assertRaises(InterruptedError):
+                self.invoke(*args)
+        self.assertEqual(dev.file_sha(dev.STATE), args[2])
+        self.assertEqual(self.releases('web-admin'), ['00000001', '00000002', '00000003', '00000004'])
+        self.invoke(*args)
+        self.assertEqual(dev.file_sha(dev.STATE), args[3])
+
+    def test_interrupted_restore_retires_only_unused_candidates(self):
+        args = self.rehearsal()
+        with patch.object(dev, 'finish', side_effect=InterruptedError):
+            with self.assertRaises(InterruptedError):
+                self.invoke(*args)
+        self.unused.side_effect = [False, True]
+        self.invoke('recover')
+        self.invoke('recover')
+        self.assertEqual(dev.file_sha(dev.STATE), args[3])
+        self.assertEqual(self.restarts(), ['web-admin'] * 4)
+        self.assertEqual(self.releases('web-admin'), ['00000001', '00000002', '00000005'])
+
     def test_readback_failure_restores_previous_component(self):
         def check(svc, expected):
             if svc == 'backend' and (dev.ROOT/'dev/backend/current').resolve().name.endswith('00000002'):
@@ -358,6 +464,15 @@ exit "$RESULT"
         self.assertFalse(self.launch('status', '--json;bad', code=2))
         self.env['TOOL_SHA'] = '0'*64
         self.assertFalse(self.launch('status', code=1))
+
+    def test_restore_arguments_never_start_a_build_or_pass_shell_text(self):
+        tx = '20261220-120000-dev-' + 'a'*32
+        calls = self.launch('restore', 'web-admin', 'b'*64, tx, tx[:-1] + 'c')
+        self.assertIn('restore web-admin ' + '1'*64 + ' ' + 'b'*64 + ' ' + tx + ' ' + tx[:-1] + 'c', calls)
+        self.assertNotIn('dev-web-build', calls)
+        for args in [('backend', 'b'*64, tx), ('web-admin', 'b'*63, tx),
+                     ('web-admin', 'b'*64, tx + ';bad'), ('web-admin', 'b'*64)]:
+            self.assertFalse(self.launch('restore', *args, code=2))
 
     def test_no_switch_after_build_failure_or_ambiguous_receipt(self):
         self.env['RESULT'] = '125'
