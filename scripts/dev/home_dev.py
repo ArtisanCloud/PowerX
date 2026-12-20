@@ -39,11 +39,15 @@ def read(path):
     return json.loads(path.read_text())
 
 
+def encoded(value):
+    return json.dumps(value, indent=2).encode()
+
+
 def save(path, value):
-    with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as f:
+    with tempfile.NamedTemporaryFile(mode='wb', dir=path.parent, delete=False) as f:
         tmp = Path(f.name)
         try:
-            json.dump(value, f, indent=2)
+            f.write(encoded(value))
             f.flush()
             os.fsync(f.fileno())
             tmp.replace(path)
@@ -395,15 +399,22 @@ def retire(svc, version):
     return 'removed'
 
 
+def cleanup_result(svc, version):
+    try:
+        return retire(svc, version)
+    except (OSError, ValueError, KeyError, AttributeError, TypeError, RuntimeError, subprocess.SubprocessError) as exc:
+        return 'retained-' + type(exc).__name__
+
+
 def finish(tx, result, retire_version=None):
     # The switch is already committed or restored. A cleanup issue must not reverse it.
-    try:
-        cleanup = retire(tx['component'], retire_version)
-    except (OSError, ValueError, KeyError, AttributeError, TypeError, RuntimeError, subprocess.SubprocessError) as exc:
-        cleanup = 'retained-' + type(exc).__name__
+    cleanup = cleanup_result(tx['component'], retire_version)
     if cleanup == 'absent' and tx.get('source_directory') and Path(tx['source_directory']).exists():
         cleanup = 'review-unconsumed-artifact'
-    record(tx, result, cleanup=cleanup, cleanup_target=retire_version)
+    extra = {}
+    if result == 'committed' and tx.get('retire_previous'):
+        extra['cleanup_previous'] = cleanup_result(tx['component'], tx['retire_previous'])
+    record(tx, result, cleanup=cleanup, cleanup_target=retire_version, **extra)
     PENDING.unlink()
     sync_dir(ROOT)
 
@@ -430,8 +441,11 @@ def recover():
     else:
         switch(svc, current)
     committed = current == candidate
+    # Only an update introduced a new directory. A failed restore must keep
+    # both of the original releases available for a retry.
+    abandoned = candidate if tx['action'] == 'update' else None
     finish(tx, 'committed' if committed else 'restored',
-           tx.get('retire') if committed else candidate)
+           tx.get('retire') if committed else abandoned)
 
 
 def prepare(svc, src, digest, job_id):
@@ -450,8 +464,36 @@ def prepare(svc, src, digest, job_id):
     return path, target, new
 
 
+def restore_slots(state, baseline, *updates):
+    """Walk committed UI updates backwards, checking both slots at every step."""
+    check(re.fullmatch(SHA, baseline) and updates and len(set(updates)) == len(updates),
+          'Expected baseline digest and ordered update archives')
+    slots = state['web-admin'].copy()
+    for name in reversed(updates):
+        folder = archive_path({'archive': name})
+        receipt = folder/'switch.json'
+        check(folder.stat().st_uid == os.getuid() and not folder.stat().st_mode & 0o077
+              and not receipt.is_symlink() and receipt.is_file()
+              and receipt.stat().st_uid == os.getuid() and receipt.stat().st_nlink == 1
+              and not receipt.stat().st_mode & 0o077, 'Unsafe restore receipt')
+        step = read(receipt)
+        check(step['archive'] == name and step['action'] == 'update'
+              and step['component'] == 'web-admin' and step['result'] == 'committed'
+              and step['candidate'] == slots['current'] and step['before'] == slots['previous']
+              and step['job_id'] == step['candidate']['job_id'], 'Unexpected update chain')
+        slots.update(current=step['before'], previous=step['retire'])
+    original = {**state, 'web-admin': slots}
+    check(hashlib.sha256(encoded(original)).hexdigest() == baseline,
+          'Original state does not match baseline')
+    for version in (slots['current'], slots['previous']):
+        if version:
+            verify(release('web-admin', version['name']), 'web-admin', version)
+    return slots
+
+
 def apply(state, report, action, svc, expected_state, *args):
-    check(svc in COMPONENTS and action in ('update', 'rollback'), 'Invalid action')
+    is_restore = action == 'restore' and svc == 'web-admin' and len(args) >= 2
+    check(svc in COMPONENTS and (action in ('update', 'rollback') or is_restore), 'Invalid action')
     old = state[svc]['current']
     prev = state[svc].get('previous')
     tx = dict(component=svc, action=action, before=old, started=time.time(),
@@ -469,6 +511,13 @@ def apply(state, report, action, svc, expected_state, *args):
         if action == 'update':
             src, target, new = prepare(svc, *args)
             tx['retire'] = prev
+        elif is_restore:
+            slots = restore_slots(state, *args)
+            new = slots['current']
+            check(new != old, 'Already running the baseline')
+            target = release(svc, new['name'])
+            tx.update(baseline=args[0], updates=args[1:], restore_previous=slots['previous'],
+                      retire=old, retire_previous=prev if len(args) > 2 else None)
         else:
             check(prev and not args, 'No previous version')
             new = prev
@@ -478,7 +527,8 @@ def apply(state, report, action, svc, expected_state, *args):
         record(tx, 'prepared')
         save(PENDING, tx)
     except Exception as exc:
-        record(tx, 'rejected', error=type(exc).__name__, cleanup='review-unconsumed-artifact')
+        cleanup = 'review-unconsumed-artifact' if action == 'update' else 'none'
+        record(tx, 'rejected', error=type(exc).__name__, cleanup=cleanup)
         raise
 
     try:
@@ -496,7 +546,7 @@ def apply(state, report, action, svc, expected_state, *args):
                 '/opt/powerx-dev/releases/' + target.name + '/.output/server/index.mjs')
         check(file_sha(STATE) == expected_state, 'State changed after preflight')
         switch(svc, new)
-        state[svc].update(current=new, previous=old)
+        state[svc].update(current=new, previous=tx.get('restore_previous', old))
         save(STATE, state)
     except BaseException as exc:
         print('Switch failed:', type(exc).__name__, file=sys.stderr, flush=True)
@@ -511,7 +561,7 @@ def main(args):
     os.umask(0o077)
     check(socket.gethostname().split('.')[0] == 'home-pc-ubuntu' and ROOT.resolve() == ROOT, 'Wrong host')
     status = args in (['status'], ['status', '--json'])
-    check(status or args == ['recover'] or (len(args) >= 3 and args[0] in ('update', 'rollback')),
+    check(status or args == ['recover'] or (len(args) >= 3 and args[0] in ('update', 'rollback', 'restore')),
           'Invalid arguments')
     with (ROOT/'.switch.lock').open('rb') as lock:
         fcntl.flock(lock, (fcntl.LOCK_SH if status else fcntl.LOCK_EX) | fcntl.LOCK_NB)
