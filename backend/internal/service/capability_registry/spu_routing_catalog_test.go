@@ -101,3 +101,18 @@ func TestSPUStatusCatalogFailsBeforePartialPublication(t *testing.T) {
 		require.Error(t, prepareRoutingCatalog(statusAssets, manifest, catalog.Plugin, catalog.Capabilities))
 	}
 }
+
+func TestSPUStatusCatalogRejectsUnsafeLegacyBaseBeforePublishing(t *testing.T) {
+	manifest, err := loadManifest(statusAssets)
+	require.NoError(t, err)
+	const base = "${POWERX_PLUGIN_HTTP_BASE:-/api/v1}"
+	for _, path := range []string{"//other", "/../item", "/a/./b", "/item?x=1", "/item#x", "/item%2Fx", "/$path", "/a\\b"} {
+		catalog, err := loadCatalog(statusAssets, manifest)
+		require.NoError(t, err)
+		other := catalogCapability{ID: spu.Plugin + ".example", Protocols: []models.ProtocolBinding{
+			{Channel: "rest", Method: "GET", Endpoint: base + path},
+		}}
+		require.ErrorIs(t, prepareRoutingCatalog(statusAssets, manifest, pluginMetadata{ID: spu.Plugin, Version: spu.Version},
+			append(catalog.Capabilities, other)), spu.ErrUnavailable, path)
+	}
+}

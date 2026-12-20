@@ -10,6 +10,7 @@ import (
 	spu "github.com/ArtisanCloud/PowerX/internal/contract/spustatus"
 	models "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/capability_registry"
 	iam "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/iam"
+	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
 	"github.com/google/uuid"
 	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
@@ -112,12 +113,20 @@ func (set *SPURegistration) RegisterInitial(ctx context.Context, tx *gorm.DB, te
 	if err != nil || id == uuid.Nil || id.String() != tenant || tx == nil || set == nil || len(set.entries) != len(spu.Operations()) {
 		return spu.ErrUnavailable
 	}
+	if _, transactional := tx.Statement.ConnPool.(gorm.TxCommitter); !transactional || reqctx.GetTenantUUID(ctx) != tenant ||
+		!reqctx.IsRoot(ctx) || reqctx.GetSupportSessionID(ctx) != 0 || ServiceCredential(ctx) || reqctx.GetSubject(ctx) == "service_actor" ||
+		reqctx.AuthenticatedAPIKeyHash(ctx) != "" {
+		return spu.ErrUnavailable
+	}
 	worker := NewSyncWorker(SyncWorkerConfig{DB: tx, TenantUUID: tenant})
 	plugin := pluginMetadata{ID: spu.Plugin, Version: spu.Version, Name: "PowerXECommerce"}
 	for _, entry := range set.entries {
 		op, ok := spu.Lookup(entry.capabilityID())
 		if !ok || entry.routingProtocol == nil {
 			return spu.ErrUnavailable
+		}
+		if _, err := SPUPermission(ctx, tx, op); err != nil {
+			return err
 		}
 		var count int64
 		if tx.WithContext(ctx).Unscoped().Model(&models.CapabilityRegistration{}).

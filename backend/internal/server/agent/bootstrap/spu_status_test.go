@@ -94,7 +94,7 @@ func statusDB(t *testing.T) *gorm.DB {
 	pool.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = pool.Close() })
 	require.NoError(t, db.AutoMigrate(
-		&agentmodel.AgentAccessGrant{}, &agentmodel.AgentCapabilityGrant{}, &agentmodel.AgentSkillBinding{},
+		&agentmodel.AgentRunSnapshot{}, &agentmodel.AgentAccessGrant{}, &agentmodel.AgentCapabilityGrant{}, &agentmodel.AgentSkillBinding{},
 		&skillmodel.SkillRegistryRecord{}, &skillmodel.SkillCapabilityBinding{}, &skillmodel.SkillPackageSource{},
 		&skillmodel.SkillDefinitionDraft{}, &skillmodel.SkillDefinitionRevision{},
 		&capmodel.CapabilityContract{}, &capmodel.CapabilityIOSchema{}, &capmodel.CapabilityTransportProfile{},
@@ -433,6 +433,26 @@ func TestSPUStatusTenantSkillAndRevocation(t *testing.T) {
 		require.Equal(t, "routing.spu_code_required", state[0].Reason)
 		require.Empty(t, runtime.calls)
 	}
+	// Losing just the inspector after planning must prevent the target read.
+	attempt := run
+	attempt.ID, attempt.Message, attempt.Revision = uuid.New(), uuid.New(), uuid.New()
+	approved, handled, err := router.Plan(ctx, attempt, routing.Request{Action: &routing.Action{ID: spu.Action,
+		Inputs: map[string]any{"spu_code": "PX-DEMO-001"}}}, nil)
+	require.NoError(t, err)
+	require.True(t, handled)
+	require.Equal(t, "selected", approved.Goals[0].Outcome)
+	require.Equal(t, []string{"prepare", "inspect"}, runtime.calls)
+	inspector := db.Model(&agentmodel.AgentCapabilityGrant{}).Where("capability_id = ?", spu.Inspect)
+	require.NoError(t, inspector.Update("status", "disabled").Error)
+	after, err := router.Execute(ctx, attempt, approved.ID, approved.Goals[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, "denied", after.Status)
+	require.Equal(t, "routing.revoked", after.Reason)
+	require.Empty(t, after.Value)
+	require.Equal(t, []string{"prepare", "inspect"}, runtime.calls)
+	require.NoError(t, inspector.Update("status", "enabled").Error)
+	statusDialogue(t, db, ctx, run, router, runtime, "PX-DEMO-001", "草稿", true)
+	statusDialogue(t, db, ctx, run, router, runtime, "PX-DEMO-001", "草稿", false)
 	plan, goal := queryStatus(t, ctx, router, run, runtime, "PX-DEMO-001", "草稿", true)
 	runtime.calls = nil
 	block := func() {
@@ -460,7 +480,10 @@ func TestSPUStatusTenantSkillAndRevocation(t *testing.T) {
 	require.NoError(t, permission.Update("source", "plugin:com.example.other").Error)
 	block()
 	require.NoError(t, permission.Update("source", "plugin:"+spu.Plugin).Error)
-	_, err := router.Current(ctx, run, plan)
+	require.NoError(t, permission.Update("allow_api_key", true).Error)
+	block()
+	require.NoError(t, permission.Update("allow_api_key", false).Error)
+	_, err = router.Current(ctx, run, plan)
 	require.NoError(t, err)
 	require.NoError(t, os.Remove(os.Getenv(adapter.ScopeFileEnv)))
 	block()
