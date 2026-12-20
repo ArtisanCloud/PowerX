@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	spu "github.com/ArtisanCloud/PowerX/internal/contract/spustatus"
 	agentmodel "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/model"
 	agentrepo "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/repository"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/agent/evidence"
@@ -145,11 +146,20 @@ func (s *Service) pluginSkillGrants(ctx context.Context, ag *agentmodel.Agent) (
 		if !evidence.ValidToolDependency(tool) || tool.Binding.Kind != "capability" || tool.ToolKey != executor.CapabilityID {
 			return nil, ErrCapabilityNotGrantable
 		}
+		if _, reserved := spu.Lookup(tool.ToolKey); reserved {
+			if _, err := spu.ParseDefinition(rev.DefinitionJSON); err != nil || pluginOwner(ag) != spu.Plugin ||
+				ag.Key != spu.AgentKey || link.SkillID != spu.Skill || rev.PublishedChecksum != spu.SkillChecksum {
+				return nil, ErrCapabilityNotGrantable
+			}
+		}
 		snap, err := tools.LoadToolCapability(ctx, tenant, tool.Binding.CapabilityUUID, tool.Binding.ContractUUID)
 		if err != nil {
 			return nil, err
 		}
 		rec, contract, reg := snap.Record, snap.Contract, snap.Registration
+		if op, reserved := spu.Lookup(tool.ToolKey); reserved && !op.Matches(&rec) {
+			return nil, ErrCapabilityNotGrantable
+		}
 		if rec.PluginID != pluginOwner(ag) {
 			continue // 跨插件须由管理员显式授权。
 		}

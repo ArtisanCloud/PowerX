@@ -23,7 +23,10 @@ type routingInvoker interface {
 	InvokeRoutingCapability(context.Context, capservice.RoutingInvocation) (map[string]any, error)
 }
 
-type routingHost struct{ invoker routingInvoker }
+type routingHost struct {
+	invoker routingInvoker
+	status *statusDispatcher
+}
 
 // NewBusinessRouting 为内部注册和执行装配同一套目录、授权及能力调用器。
 func NewBusinessRouting(db *gorm.DB, invoker *capservice.InvocationService) (*routing.Registry, *routing.Router, error) {
@@ -34,7 +37,8 @@ func NewBusinessRouting(db *gorm.DB, invoker *capservice.InvocationService) (*ro
 	if err != nil {
 		return nil, nil, err
 	}
-	host := routingHost{invoker: invoker}
+	status := newStatusDispatcher(db)
+	host := routingHost{invoker: invoker.WithRoutingPlugin(status.invoke), status: status}
 	router, err := routing.NewRouter(registry, host, routing.Options{
 		Approvals: agentruntime.BusinessApprovals{}, Resolver: host,
 		MaxGoals: 8, MaxResolvers: 3, ResolverTimeout: 3 * time.Second,
@@ -104,7 +108,7 @@ func (h routingHost) call(ctx context.Context, run routing.Run, ref routing.Read
 	}
 	result, err := h.invoker.InvokeRoutingCapability(ctx, capservice.RoutingInvocation{
 		CapabilityID: ref.ID, Capability: ref.UUID, Tenant: run.Tenant, Version: ref.Version, Operation: op,
-		Agent: run.Agent, Run: run.ID, Permission: ref.PermissionCode, BindingDigest: ref.BindingDigest, Arguments: data,
+		Agent: run.Agent, Run: run.ID, Permission: ref.PermissionCode, BindingDigest: ref.BindingDigest, SkillPin: ref.SkillPin, Arguments: data,
 	})
 	if err != nil || result == nil {
 		return nil, routing.ErrDependency
@@ -113,12 +117,19 @@ func (h routingHost) call(ctx context.Context, run routing.Run, ref routing.Read
 }
 
 func resourceRef(res routing.Resource) routing.ReadBinding {
-	return routing.ReadBinding{ID: res.Target.ID, Version: res.Binding.Version, UUID: res.UUID, PermissionCode: res.PermissionCode, BindingDigest: res.BindingDigest}
+	return routing.ReadBinding{ID: res.Target.ID, Version: res.Binding.Version, UUID: res.UUID, PermissionCode: res.PermissionCode, BindingDigest: res.BindingDigest, SkillPin: res.SkillPin}
 }
 
 func (h routingHost) Inspect(ctx context.Context, run routing.Run, res routing.Resource, inputs map[string]any) (routing.Object, error) {
 	if !res.RequiresObject {
 		return routing.Object{Tenant: run.Tenant, Minimum: r.Policy{Effect: "none", Risk: "low"}}, nil
+	}
+	if res.Preparer != nil {
+		raw, err := h.call(ctx, run, *res.Preparer, uuid.New(), capservice.RoutingArguments{Role: "prepare", Inputs: inputs})
+		var ready struct { OK bool `json:"ready_to_execute"` }
+		if err != nil || utils.DecodeStrictJSON(raw, &ready) != nil || !ready.OK {
+			return routing.Object{}, routing.ErrDenied
+		}
 	}
 	ref := res.Inspector
 	raw, err := h.call(ctx, run, ref, uuid.New(), capservice.RoutingArguments{Role: "inspect", Inputs: inputs})

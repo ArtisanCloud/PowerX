@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	spu "github.com/ArtisanCloud/PowerX/internal/contract/spustatus"
 	agentauthz "github.com/ArtisanCloud/PowerX/internal/service/agent_authz"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/agent/evidence"
 	registrymodel "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/capability_registry"
@@ -37,6 +38,8 @@ type DependencyCheckInput struct {
 	Env        string
 	AgentID    uint64
 	Definition map[string]any
+	skillID, checksum string
+	routed bool
 }
 
 // V2 DTO 与可信执行边界共享，避免预检和回执分别维护协议。
@@ -195,6 +198,20 @@ func (s *DependencyService) Check(ctx context.Context, in DependencyCheckInput) 
 	}
 	if typ == "capability" && (capabilityCount != 1 || len(requirements.Tools) != 1 || requirements.Tools[0].ToolKey != asStringInterface(executor["capability_id"])) {
 		return fail("skill.tool_dependency_invalid")
+	}
+	// A service_actor is never a substitute for the current admin user.
+	// Only the reviewed route has an independent dispatch and object check.
+	if typ == "capability" && requirements.Tools[0].ToolKey == spu.Read {
+		raw, err := json.Marshal(in.Definition)
+		if err != nil || in.skillID != spu.Skill || in.checksum != spu.SkillChecksum ||
+			(in.Stage == DependencyExecute && !in.routed) {
+			return fail("skill.tool_dependency_denied")
+		}
+		if _, err = spu.ParseDefinition(raw); err != nil {
+			return fail("skill.tool_dependency_invalid")
+		}
+		in.routed = true
+		return s.checkTool(ctx, in, requirements.Tools[0])
 	}
 	// 外部多工具计划尚未接入；只允许已经接线的 typed 内置计算流程。
 	if typ != "capability" && capabilityCount > 0 {

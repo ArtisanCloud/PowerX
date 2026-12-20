@@ -146,7 +146,7 @@ func (o *Router) Execute(ctx context.Context, run Run, planID uuid.UUID, goalID 
 		if err != nil {
 			return Projection{}, err
 		}
-		return project(task), nil
+		return o.replay(ctx, run, goals, project(task))
 	}
 	db := o.registry.db.WithContext(ctx)
 	allowed, err := condition(db, run, planID, goals, g)
@@ -249,7 +249,7 @@ func (o *Router) Execute(ctx context.Context, run Run, planID uuid.UUID, goalID 
 		return Projection{}, err
 	}
 	if !dispatch {
-		return project(task), nil
+		return o.replay(ctx, run, goals, project(task))
 	}
 	call := Call{Run: run, Goal: g.ID, Resource: res, Inputs: g.Inputs, Object: g.Object, Operation: *task.Operation}
 	receipt, invokeErr := o.host.Invoke(ctx, call)
@@ -321,7 +321,7 @@ func (o *Router) Reconcile(ctx context.Context, run Run, id uuid.UUID, goalID st
 		return Projection{}, ErrDenied
 	}
 	if task.Status == "completed" {
-		return project(task), nil
+		return o.replay(ctx, run, goals, project(task))
 	}
 	if task.Status != "unknown" && task.Status != "executing" {
 		return Projection{}, ErrDenied

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	spu "github.com/ArtisanCloud/PowerX/internal/contract/spustatus"
 	agentauthz "github.com/ArtisanCloud/PowerX/internal/service/agent_authz"
 	evidencesvc "github.com/ArtisanCloud/PowerX/internal/service/agent_evidence"
 	iamsvc "github.com/ArtisanCloud/PowerX/internal/service/iam"
@@ -15,7 +16,7 @@ import (
 )
 
 // NewRuntimeDependencyService 是当前 Core 的统一生产装配。没有 Workflow/脚本端口，
-// 内置 typed 计算/V5 需要受控存储及显式新 Revision；外部工具仅开放已安装且固定原生实现的 HTTP/admin_user 计算合同。
+// 外部计算走 HTTP/admin_user。受控商品读取只能由业务路由消费。
 func NewRuntimeDependencyService(db *gorm.DB) *DependencyService {
 	checks, _ := NewRuntimeSkillTools(db, pluginmanager.CurrentPluginManager)
 	return checks
@@ -40,6 +41,9 @@ func NewRuntimeSkillTools(db *gorm.DB, plugins PluginRuntimeProvider) (*Dependen
 		if tool.Binding.Kind != "builtin" {
 			if pins == nil {
 				return dependencyError(in, "skill.tool_protocol_unavailable", tool.DependencyKey, nil)
+			}
+			if in.routed {
+				return pins.checkRouted(ctx, in, tool, snapshot)
 			}
 			return pins.check(ctx, in, tool, snapshot)
 		}
@@ -74,7 +78,10 @@ func NewRuntimeToolService() *evidence.ToolService {
 func runtimeToolAuthorizer(agents *agentauthz.Service, rbac *iamsvc.RBACService) ToolAuthorizer {
 	return func(ctx context.Context, in DependencyCheckInput, tool ToolDependencyV2, snapshot *skillrepo.ToolCapabilitySnapshot) error {
 		// 不从 Skill payload/context map 读取 root、用户或 member；缺失受信任身份即拒绝。
-		if reqctx.GetTenantUUID(ctx) != in.TenantUUID || reqctx.GetUserUUID(ctx) == "" || (reqctx.GetMemberID(ctx) == 0 && !reqctx.IsRoot(ctx)) || tool.Permission.Actor != "admin_user" {
+		routed := in.routed && tool.ToolKey == spu.Read && tool.Permission.Actor == "service_actor" &&
+			reqctx.AuthenticatedAPIKeyHash(ctx) == "" && reqctx.GetSubject(ctx) != "service_actor"
+		if reqctx.GetTenantUUID(ctx) != in.TenantUUID || reqctx.GetUserUUID(ctx) == "" || (reqctx.GetMemberID(ctx) == 0 && !reqctx.IsRoot(ctx)) ||
+			(tool.Permission.Actor != "admin_user" && !routed) {
 			return fmt.Errorf("skill.tool_dependency_denied")
 		}
 		if in.Stage != DependencyPublish {

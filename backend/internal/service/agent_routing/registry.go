@@ -61,6 +61,7 @@ type Field struct {
 }
 
 type ReadBinding struct {
+	SkillPin string `json:",omitempty"`
 	Installation                               string `json:",omitempty"`
 	ID, Version, PermissionCode, BindingDigest string
 	UUID                                       uuid.UUID
@@ -79,6 +80,9 @@ type Resource struct {
 	RequiresObject bool
 	ExclusiveGroup string
 	PublicValues   map[string]string
+	Preparer *ReadBinding `json:",omitempty"`
+	SkillPin string `json:",omitempty"`
+	ImplementationSHA256 string `json:",omitempty"`
 	Inspector      ReadBinding
 	EvidenceReader ReadBinding
 	ReceiptReader  ReadBinding

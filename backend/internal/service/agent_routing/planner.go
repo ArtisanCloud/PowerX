@@ -233,6 +233,7 @@ func (o *Router) selectGoal(ctx context.Context, run Run, opt option, g *goal, b
 		g.Missing = missing
 		return stop("clarify", "missing_input")
 	}
+	g.SkillPin = res.SkillPin
 	g.Object, err = o.inspect(ctx, run, res, g.Inputs)
 	if err != nil {
 		return stop("blocked", "object_denied")

@@ -142,9 +142,43 @@ func (o *Router) read(ctx context.Context, run Run, id uuid.UUID) (*m.RoutingPla
 	return row, goals, nil
 }
 
+// Replaying a private skill result requires a fresh disclosure check, not
+// a new execution or a fresh model decision. Public legacy receipts retain
+// their original behavior. A failed check never returns the stored value.
+func (o *Router) replay(ctx context.Context, run Run, goals []goal, p Projection) (Projection, error) {
+	if p.Value == "" {
+		return p, nil
+	}
+	i := slices.IndexFunc(goals, func(g goal) bool { return g.ID == p.Goal })
+	if i < 0 {
+		return Projection{}, ErrDenied
+	}
+	g := goals[i]
+	if g.SkillPin == "" {
+		return p, nil
+	}
+	guard, ok := o.host.(interface { CheckDisclosure(context.Context, Call) error })
+	if !ok || g.Decision.Target == nil {
+		return Projection{}, ErrDenied
+	}
+	db := o.registry.db.WithContext(ctx)
+	live, _, err := o.registry.open(ctx, db, run.Scope, &g.Pin)
+	if err != nil || len(live) != 1 || live[0].actor != run.Subject || !live[0].contains(g.Decision.RouteID) {
+		return Projection{}, ErrDenied
+	}
+	if _, err := o.liveGoal(ctx, db, run, &live[0], g); err != nil {
+		return Projection{}, ErrDenied
+	}
+	res, err := live[0].resource(*g.Decision.Target)
+	if err != nil || res.SkillPin != g.SkillPin || guard.CheckDisclosure(ctx, Call{Run: run, Goal: g.ID, Resource: res, Object: g.Object, Inputs: g.Inputs}) != nil {
+		return Projection{}, ErrDenied
+	}
+	return p, nil
+}
+
 // History is also the catch-up path for reconnects. It cannot call a tool.
 func (o *Router) History(ctx context.Context, run Run, id uuid.UUID, after uint64) ([]Event, error) {
-	_, _, err := o.read(ctx, run, id)
+	_, goals, err := o.read(ctx, run, id)
 	if err != nil {
 		return nil, err
 	}
@@ -157,6 +191,10 @@ func (o *Router) History(ctx context.Context, run Run, id uuid.UUID, after uint6
 		var evt Event
 		if json.Unmarshal(row.Projection, &evt.Projection) != nil {
 			return nil, ErrDependency
+		}
+		evt.Projection, err = o.replay(ctx, run, goals, evt.Projection)
+		if err != nil {
+			return nil, err
 		}
 		evt.Cursor = row.ID
 		out = append(out, evt)
@@ -175,7 +213,11 @@ func (o *Router) Current(ctx context.Context, run Run, id uuid.UUID) ([]Projecti
 	}
 	out := make([]Projection, 0, len(tasks))
 	for _, task := range tasks {
-		out = append(out, project(&task))
+		p, err := o.replay(ctx, run, goals, project(&task))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
 	}
 	return out, nil
 }

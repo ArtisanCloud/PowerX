@@ -163,6 +163,9 @@ func (w *SyncWorker) ProcessArtifact(ctx context.Context, path string) error {
 	if pluginMeta.Name == "" {
 		pluginMeta.Name = manifest.Name
 	}
+	if err := prepareRoutingCatalog(root, manifest, pluginMeta, catalog.Capabilities); err != nil {
+		return err
+	}
 	if err := validateCatalogAPIKeyPermissionOwnership(pluginMeta, catalog.Capabilities); err != nil {
 		return err
 	}
@@ -298,6 +301,11 @@ func (w *SyncWorker) syncCapability(ctx context.Context, artifactPath, root stri
 		return syncErr
 	}
 
+	// The plugin declares its local REST permission. Only the reviewed Core
+	// adapter may replace its execution protocol, after validating the source.
+	if capability.routingProtocol != nil {
+		capability.Protocols = []models.ProtocolBinding{*capability.routingProtocol}
+	}
 	record, err := buildCapabilityRecord(plugin, capability, w.now())
 	if err != nil {
 		syncErr = err
@@ -341,6 +349,14 @@ func (w *SyncWorker) syncCapabilityPermissions(ctx context.Context, plugin plugi
 		return errors.New("plugin id missing")
 	}
 	codes := permissionCodesFromCatalogCapability(pluginID, capability)
+	if capability.routingProtocol != nil {
+		// Materialize the qualified Core permission once. Keep the local
+		// service declaration in annotations, never grant a role on sync.
+		capability.Permissions = append([]pluginPermissionDeclaration(nil), capability.Permissions...)
+		for i := range capability.Permissions {
+			capability.Permissions[i].PermissionCode = pluginID + "." + capability.Permissions[i].PermissionCode
+		}
+	}
 	explicitCodes := map[string]bool{}
 	for _, declaration := range capability.Permissions {
 		explicitCodes[strings.TrimSpace(declaration.PermissionCode)] = true
@@ -387,6 +403,9 @@ func (w *SyncWorker) syncCapabilityPermissions(ctx context.Context, plugin plugi
 	accepted, err := w.permissionRepo.UpsertPluginCapabilityPermissions(ctx, rows)
 	if err != nil {
 		return err
+	}
+	if capability.routingProtocol != nil {
+		return nil
 	}
 	for _, row := range accepted {
 		if err := w.grantCapabilityPermissionsToDefaultRoles(ctx, []iammodel.Permission{row}, roleGrants[pluginPermissionRowKey(row)]); err != nil {
@@ -1448,6 +1467,10 @@ func loadDescriptorCapability(root string, provide capabilityManifestProvide) (c
 		return catalogCapability{}, fmt.Errorf("read capability descriptor %s: %w", descriptor, err)
 	}
 
+	return parseDescriptorCapability(raw, descriptor, provide)
+}
+
+func parseDescriptorCapability(raw []byte, descriptor string, provide capabilityManifestProvide) (catalogCapability, error) {
 	var descriptorDoc struct {
 		ID              string            `yaml:"id"`
 		Type            string            `yaml:"type"`
@@ -1720,6 +1743,7 @@ type pluginMetadata struct {
 }
 
 type catalogCapability struct {
+	routingProtocol *models.ProtocolBinding
 	ID                string                        `json:"id"`
 	CapabilityIDAlias string                        `json:"capability_id"`
 	Type              string                        `json:"-"`

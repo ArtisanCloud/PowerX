@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	spu "github.com/ArtisanCloud/PowerX/internal/contract/spustatus"
 	pluginmanager "github.com/ArtisanCloud/PowerX/internal/infra/plugin/manager"
 	agentmodel "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/model"
 	agentruntime "github.com/ArtisanCloud/PowerX/internal/server/agent/runtime"
@@ -133,7 +134,14 @@ func (d routingDirectory) binding(ctx context.Context, tx *gorm.DB, scope routin
 	if id == "" || tx.WithContext(ctx).Where("capability_id = ? AND status = ?", id, "published").Take(&rec).Error != nil ||
 		rec.UUID == uuid.Nil || rec.PluginVersion == "" || rec.PluginID == "" ||
 		json.Unmarshal(rec.Policy, &policy) != nil || utils.DecodeStrictJSON(policy.Routing, &meta) != nil ||
-		meta.Version != 1 || meta.Permission == "" || !slices.Contains([]string{"target", "resolver", "inspect", "evidence", "receipt"}, meta.Role) {
+		meta.Version != 1 || meta.Permission == "" || !slices.Contains([]string{"target", "resolver", "inspect", "evidence", "receipt", "prepare"}, meta.Role) {
+		return fail()
+	}
+	if op, reserved := spu.Lookup(id); reserved {
+		if source.Kind != "plugin" || source.Namespace != spu.Plugin || !op.Matches(&rec) || meta.Role != op.Role {
+			return fail()
+		}
+	} else if meta.Role == "prepare" {
 		return fail()
 	}
 	var annotations struct {
@@ -268,6 +276,11 @@ func (d routingDirectory) Resolve(ctx context.Context, tx *gorm.DB, scope routin
 			BindingDigest: bound.BindingDigest, Installation: bound.Installation}
 		if bound.Activation != "" {
 			resource.Activation += "/" + aux.role + "/" + bound.Activation
+		}
+	}
+	if target.ID == spu.Read {
+		if err := d.bindSPUStatus(ctx, tx, scope, source, &resource); err != nil {
+			return routing.Resource{}, routing.ErrDependency
 		}
 	}
 	return resource, nil

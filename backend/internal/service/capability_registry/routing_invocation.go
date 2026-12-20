@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 
+	spu "github.com/ArtisanCloud/PowerX/internal/contract/spustatus"
 	"github.com/ArtisanCloud/PowerX/internal/service/capability_registry/router"
 	models "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/capability_registry"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
@@ -21,6 +22,7 @@ type RoutingInvocation struct {
 	CapabilityID, Version, BindingDigest, Permission string
 	Capability, Tenant, Run, Agent, Operation        uuid.UUID
 	Arguments                                        RoutingArguments
+	SkillPin string
 }
 
 type RoutingArguments struct {
@@ -51,6 +53,16 @@ func (call RoutingInvocation) body(record *models.CapabilityRecord) (map[string]
 	}
 	body := map[string]any{"contract_version": 1, "operation_uuid": call.Operation.String(), "resource_version": call.Version}
 	switch args.Role {
+	case "prepare":
+		if call.CapabilityID != spu.Prepare || args.Object != uuid.Nil || args.Original != uuid.Nil ||
+			args.Evidence != uuid.Nil || len(args.Inputs) != 1 {
+			return nil, errRoutingBinding
+		}
+		code, _ := args.Inputs["spu_code"].(string)
+		if !spu.ValidCode(code) {
+			return nil, errRoutingBinding
+		}
+		return map[string]any{"spu_code": code}, nil
 	case "evidence":
 		if args.Evidence == uuid.Nil || args.Original != uuid.Nil || args.Inputs != nil || args.Object != uuid.Nil {
 			return nil, errRoutingBinding
@@ -116,10 +128,29 @@ func routingBinding(record *models.CapabilityRecord) (string, string, error) {
 	return endpoint, hex.EncodeToString(sum[:]), nil
 }
 
+// RoutingDispatcher has a private, typed plugin port. The general Invoker
+// and CoreCapabilityMux never receive service credentials or this port.
+type RoutingDispatcher struct {
+	service *InvocationService
+	plugin func(context.Context, RoutingInvocation) (map[string]any, error)
+}
+
+// WithRoutingPlugin attaches the trusted host implementation only to the
+// business router. It does not change the shared, generic invocation service.
+func (s *InvocationService) WithRoutingPlugin(invoke func(context.Context, RoutingInvocation) (map[string]any, error)) RoutingDispatcher {
+	return RoutingDispatcher{service: s, plugin: invoke}
+}
+
+// InvokeRoutingCapability retains the original, non-plugin entry point.
+func (s *InvocationService) InvokeRoutingCapability(ctx context.Context, call RoutingInvocation) (map[string]any, error) {
+	return s.WithRoutingPlugin(nil).InvokeRoutingCapability(ctx, call)
+}
+
 // InvokeRoutingCapability shares the normal publication, live credential,
 // version lock and tenant adapter gates. A fallback, REST or generic proxy
 // cannot take over the business operation. Audit retains references only.
-func (s *InvocationService) InvokeRoutingCapability(ctx context.Context, call RoutingInvocation) (map[string]any, error) {
+func (d RoutingDispatcher) InvokeRoutingCapability(ctx context.Context, call RoutingInvocation) (map[string]any, error) {
+	s := d.service
 	if s == nil || s.coreInvoker == nil || call.Tenant == uuid.Nil || call.Tenant.String() != reqctx.GetTenantUUID(ctx) ||
 		call.Run == uuid.Nil || call.Agent == uuid.Nil || call.Operation == uuid.Nil || call.Capability == uuid.Nil || call.Permission == "" {
 		return nil, errRoutingBinding
@@ -149,11 +180,20 @@ func (s *InvocationService) InvokeRoutingCapability(ctx context.Context, call Ro
 		(selected.Labels["method"] != "" && selected.Labels["method"] != "INVOKE") {
 		return nil, errRoutingBinding
 	}
-	result, err := s.coreInvoker.InvokeCoreCapability(ctx, CoreCapabilityInvokeInput{
+	var result map[string]any
+	if op, reserved := spu.Lookup(call.CapabilityID); reserved {
+		if d.plugin == nil || call.SkillPin == "" || !op.Matches(record) || op.Role != call.Arguments.Role || op.Permission() != call.Permission ||
+			endpoint != op.Protocol().Endpoint || len(call.Arguments.Inputs) != 1 || ServiceCredential(ctx) {
+			return nil, errRoutingBinding
+		}
+		result, err = d.plugin(ctx, call)
+	} else {
+		result, err = s.coreInvoker.InvokeCoreCapability(ctx, CoreCapabilityInvokeInput{
 		CapabilityID: record.CapabilityID, TenantUUID: call.Tenant.String(), Env: reqctx.GetEnv(ctx),
 		Method: "INVOKE", Endpoint: endpoint, Body: body, Payload: map[string]any{"body": body},
 		Context: map[string]any{"agent_uuid": call.Agent.String(), "run_id": call.Run.String(), "permission_code": call.Permission},
-	})
+		})
+	}
 	if err != nil || result == nil {
 		return nil, errRoutingBinding
 	}

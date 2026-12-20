@@ -1,0 +1,21 @@
+# Only the three declarations under test from the 0.4.15 handoff.
+capabilities:
+  provides:
+    - descriptor: contracts/capabilities/com.powerx.plugins.ecommerce.product.spu.status.inspect.yaml
+      id: com.powerx.plugins.ecommerce.product.spu.status.inspect
+      schemas:
+        input: contracts/schema/input/com.powerx.plugins.ecommerce.product.spu.status.inspect.json
+        output: contracts/schema/output/com.powerx.plugins.ecommerce.product.spu.status.inspect.json
+      version: 1.0.0
+    - descriptor: contracts/capabilities/com.powerx.plugins.ecommerce.product.spu.status.prepare.yaml
+      id: com.powerx.plugins.ecommerce.product.spu.status.prepare
+      schemas:
+        input: contracts/schema/input/com.powerx.plugins.ecommerce.product.spu.status.prepare.json
+        output: contracts/schema/output/com.powerx.plugins.ecommerce.product.spu.status.prepare.json
+      version: 1.0.0
+    - descriptor: contracts/capabilities/com.powerx.plugins.ecommerce.product.spu.status.read.yaml
+      id: com.powerx.plugins.ecommerce.product.spu.status.read
+      schemas:
+        input: contracts/schema/input/com.powerx.plugins.ecommerce.product.spu.status.read.json
+        output: contracts/schema/output/com.powerx.plugins.ecommerce.product.spu.status.read.json
+      version: 1.0.0
