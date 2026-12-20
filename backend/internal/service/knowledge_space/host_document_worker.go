@@ -12,7 +12,9 @@ import (
 	models "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/knowledge"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
 	"github.com/ArtisanCloud/PowerX/pkg/dto"
+	"github.com/ArtisanCloud/PowerX/pkg/utils/logger"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -50,15 +52,41 @@ func strictJSON(raw []byte, out any) error {
 // Run 由 Core 生命周期启动；数据库保存低频受理/终态，high 在未领取队列中优先。
 // 文本处理无需外部副作用，单实例一个执行槽；并发实例通过行锁及 claim token 互斥。
 func (s *HostContractService) Run(ctx context.Context) error {
+	return runHostDocumentWorker(ctx, s.wake, s.ProcessNextDocumentJob)
+}
+
+func runHostDocumentWorker(ctx context.Context, wake <-chan struct{}, next func(context.Context) (bool, error)) error {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	var backoff time.Duration
 	for {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		handled, err := s.ProcessNextDocumentJob(ctx)
+		handled, err := next(ctx)
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "53300" {
+			// The server refused a connection. Resume the claim loop, never
+			// replay a claimed job or bypass its token and lease on a wakeup.
+			if backoff == 0 {
+				logger.WarnF(ctx, "Knowledge Host worker waiting for PostgreSQL connections (SQLSTATE 53300)")
+				backoff = time.Second
+			} else {
+				backoff = min(2*backoff, 30*time.Second)
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(backoff):
+				continue
+			}
+		}
 		if err != nil && !errors.Is(err, context.Canceled) {
 			return err
+		}
+		if backoff != 0 && err == nil {
+			logger.InfoF(ctx, "Knowledge Host worker resumed after PostgreSQL connection pressure")
+			backoff = 0
 		}
 		if handled {
 			continue
@@ -67,10 +95,11 @@ func (s *HostContractService) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-		case <-s.wake:
+		case <-wake:
 		}
 	}
 }
+
 func (s *HostContractService) ProcessNextDocumentJob(ctx context.Context) (bool, error) {
 	now := time.Now()
 	// 中断的任务明确失败，避免伪造成功或无限 running；重试由新的提交受理。

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"time"
 
@@ -18,6 +19,42 @@ import (
 )
 
 type Authorize func(context.Context) error
+
+// Share the budget across tenants and both entry points. Only database work
+// holds a slot, never Redis I/O, an idle subscription or a slow HTTP client.
+var streamReads = make(chan struct{}, 8)
+
+func withStreamRead(ctx context.Context, read func() error) error {
+	select {
+	case streamReads <- struct{}{}:
+		defer func() { <-streamReads }()
+	case <-ctx.Done():
+		return mediasvc.MediaUnauthorizedError(ctx.Err())
+	}
+	if err := ctx.Err(); err != nil {
+		return mediasvc.MediaUnauthorizedError(err)
+	}
+	if err := read(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return mediasvc.MediaUnauthorizedError(err)
+	}
+	return nil
+}
+
+func reauthorizeAt(ctx context.Context, now time.Time, lifetime time.Duration) time.Time {
+	deadline := now.Add(lifetime)
+	if claims := reqctx.GetClaims(ctx); claims != nil && claims.ExpiresAt != nil && claims.ExpiresAt.Time.Before(deadline) {
+		deadline = claims.ExpiresAt.Time
+	}
+	// Spread a burst of subscriptions over the last 12s of the minute.
+	// Never extend a credential or repeatedly shorten a nearly expired one.
+	if window := deadline.Sub(now) - 48*time.Second; window > 0 {
+		deadline = deadline.Add(-rand.N(window))
+	}
+	return deadline
+}
 
 // Serve subscribes before the initial read and never polls status. Service
 // access is checked before reading and emitting each snapshot, using live grants.
@@ -35,19 +72,7 @@ func serve(c *gin.Context, client *redis.Client, tenant, asset string, authorize
 	serveChannel(c, client, tenant, asset, mediasvc.ImageDerivativeEventChannel(tenant, asset), authorize, status, lifetime, heartbeatInterval)
 }
 func serveChannel(c *gin.Context, client *redis.Client, tenant, asset, channel string, authorize Authorize, status func(context.Context) (*mediasvc.ImageDerivatives, error), lifetime, heartbeatInterval time.Duration) {
-	id, err := uuid.Parse(asset)
-	if err != nil || id == uuid.Nil || id.String() != asset || c.Request.URL.RawQuery != "" {
-		dto.RespondErrorFrom(c, mediasvc.MediaInvalidArgumentError(errors.New("invalid derivative event request")))
-		return
-	}
-	if client == nil || status == nil {
-		dto.RespondErrorFrom(c, mediasvc.MediaUpstreamDependencyError(errors.New("media events unavailable")))
-		return
-	}
-	deadline := time.Now().Add(lifetime)
-	if claims := reqctx.GetClaims(c.Request.Context()); claims != nil && claims.ExpiresAt != nil && claims.ExpiresAt.Time.Before(deadline) {
-		deadline = claims.ExpiresAt.Time
-	}
+	deadline := reauthorizeAt(c.Request.Context(), time.Now(), lifetime)
 	ctx, cancel := context.WithDeadline(c.Request.Context(), deadline)
 	defer cancel()
 	check := func() error {
@@ -59,8 +84,18 @@ func serveChannel(c *gin.Context, client *redis.Client, tenant, asset, channel s
 		}
 		return nil
 	}
-	if err := check(); err != nil {
+	// The service preflight belongs inside the same budget as the snapshots.
+	if err := withStreamRead(ctx, check); err != nil {
 		dto.RespondErrorFrom(c, err)
+		return
+	}
+	id, err := uuid.Parse(asset)
+	if err != nil || id == uuid.Nil || id.String() != asset || c.Request.URL.RawQuery != "" {
+		dto.RespondErrorFrom(c, mediasvc.MediaInvalidArgumentError(errors.New("invalid derivative event request")))
+		return
+	}
+	if client == nil || status == nil {
+		dto.RespondErrorFrom(c, mediasvc.MediaUpstreamDependencyError(errors.New("media events unavailable")))
 		return
 	}
 	sub := client.Subscribe(ctx, channel)
@@ -70,18 +105,21 @@ func serveChannel(c *gin.Context, client *redis.Client, tenant, asset, channel s
 		return
 	}
 	snapshot := func() (*mediasvc.ImageDerivatives, error) {
-		if err := check(); err != nil {
-			return nil, err
-		}
-		state, err := status(ctx)
-		if errors.Is(err, mediasvc.ErrAssetNotFound) {
-			err = mediasvc.MediaAssetNotFoundError(err)
-		} else if err != nil {
-			err = mediasvc.MediaUpstreamDependencyError(err)
-		}
-		if err == nil {
-			err = check()
-		}
+		var state *mediasvc.ImageDerivatives
+		err := withStreamRead(ctx, func() error {
+			if err := check(); err != nil {
+				return err
+			}
+			result, err := status(ctx)
+			if errors.Is(err, mediasvc.ErrAssetNotFound) {
+				return mediasvc.MediaAssetNotFoundError(err)
+			}
+			if err != nil {
+				return mediasvc.MediaUpstreamDependencyError(err)
+			}
+			state = result
+			return check()
+		})
 		return state, err
 	}
 	initial, err := snapshot()
