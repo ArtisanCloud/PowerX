@@ -1,10 +1,10 @@
 # PowerXECommerce 开发交接单 · 首个 Skill 查询 SPU 状态
 
-**可以直接把下面这段发给电商插件开发。** 用 Codex 接手时，在电商仓库打开会话，把本单和同目录下的 `examples/ecommerce-spu-status/` 一起给它。
+**2026-12-20 交接进度**　电商已交第 7.1～7.4 节代码，Core 已用电商实际路由和合成数据完成第 7.5 节的隔离联调。Home 在用电商仍为 `0.4.14`，真实会话待验。下面这段可直接转给电商发布负责人。
 
-> 请在 `com.powerx.plugins.ecommerce` 维护一个通用托管智能体 **PowerXECommerce**，固定 Key 为 `powerx-ecommerce`。把“按完整 SPU 编码查当前状态”作为它的第一个 Skill。查到已有记录时复用其 UUID，不为商品查询单独建智能体。先用测试数据做通一件事。租户 A 同时有 `PX-DEMO-001`（草稿）和 `PX-DEMO-0010`（已发布）时，有权限的人查 `PX-DEMO-001` 只能得到“草稿”。换成无权账号后看不到状态。保留现有商品搜索，别改商品、价格、库存和授权。
+> 请基于完整、可复现的电商基线合入 `462bd1d` 的 37 个文件变更，在 `plugin.yaml` 的 `runtime` 下设置 `pin_executable: true`，同时核对合并清单。请交一份经过核准、可安装的 `0.4.15` 完整包 `dist/0.4.15/package.tar.gz`，包含 Linux amd64 的 `backend/bin/plugin`、迁移入口、管理端、三项能力与输入输出 Schema、RBAC、Skill 源文件及同步、路由和 Agent 草稿。继续使用通用 `PowerXECommerce`（`powerx-ecommerce`），无需再开发一个智能体。
 >
-> 交回两个只读操作的代码和契约、一个路由文件、插件托管智能体配置，以及可复现的测试结果。请标明实际提交、版本、测试租户别名、可查与不可查的测试编码，附一对脱敏的请求与回执。先交代码和样例给 Core 核对，无需先安装或启用。先完成 7.1～7.2，把成功和拒绝各一例交给 Core 并行接入。随后补齐 7.3～7.4。7.5 由 Core 负责。
+> 请附完整提交号、依赖锁定结果、整包及解包后 `backend/bin/plugin` 各自的 SHA-256、升级副作用、回退步骤和包内文件清单。确认 `integration_idempotency_records` 可用，核对委托凭据最长 10 秒，并给出可读、不可读的专用测试对象和预期状态。请勿发送密钥、账号或客户资料，也不要自行升级共享实例。见[包验收清单和联调步骤](ecommerce-spu-status-core.md)。
 
 [电商分步实现](#plugin-work) · [五份样例](#files) · [Core 接手条件](#core-work) · [验收表](#acceptance) · [浏览器操作](../features/024-ai-engineering-skills/usecase-ecommerce-product-status.md#check-product)
 
@@ -14,13 +14,13 @@
 
 用户只提供一个 SPU（商品主档）编码。最终答复只展示允许公开的状态，例如“草稿”。SKU 是商品规格，不能用 SKU 编码替代 SPU 编码。
 
-Home 电商 0.4.14 的 `product.configuration.read` 支持按 UUID 或关键字查询。关键字会匹配名称和编码的子串，结果还可能包含购买选项和价格。**本次建议新增两项小范围读取能力**，原查询、原权限和既有调用方维持现状。
+Home 电商 0.4.14 的 `product.configuration.read` 支持按 UUID 或关键字查询。关键字会匹配名称和编码的子串，结果还可能包含购买选项和价格。候选实现把参数准备、对象核验和状态读取拆成 `prepare`、`inspect`、`read` 三项独立能力，原查询、原权限和既有调用方维持现状。
 
 ## 2. 角色与适用范围
 
 | 谁来做 | 完成时交给谁、交什么 |
 | --- | --- |
-| 电商后端 | 给 Core 两份请求和响应定义、精确查找与鉴权实现、权限码、路由草案和可核对的候选版本 |
+| 电商后端 | 交付三项能力和契约、精确查找与鉴权实现、路由、可核验的完整包及回退说明 |
 | 电商测试 | 给 Core 可复现的合成数据、正反例、读取次数和脱敏回执。给验收人测试租户别名和可查编码 |
 | Core 开发与获准管理员 | 接入实际插件，核对普通用户、智能体与对象权限，登记路由，交回可用的智能体名称、Key 与联调记录 |
 | 业务验收人 | 对照后台状态提问，记录时间和回答。无需改权限、发 API 请求或编辑插件 |
@@ -30,7 +30,8 @@ Home 电商 0.4.14 的 `product.configuration.read` 支持按 UUID 或关键字�
 ```mermaid
 flowchart LR
   A[用户给出完整编码] --> B[Core 核对身份并选择路由]
-  B --> C[电商 inspect 核对归属与版本]
+  B --> P[电商 prepare 核对参数]
+  P --> C[电商 inspect 核对归属与版本]
   C --> D[电商 read 复核并返回状态回执]
   D --> E[Core 校验回执并展示状态]
 ```
@@ -64,12 +65,12 @@ flowchart TD
 
 ## 6. 前置条件与依赖
 
-**先在电商仓库开发即可。** 目录名 `com.powerx.plugin.ecommerce` 与正式插件 ID `com.powerx.plugins.ecommerce` 拼写不同。通用智能体的名称、Key 与首个 Skill ID 见下表。样例路径、版本 `0.4.15-demo.1`、UUID 和商品用于联调说明。交接时替换为真实候选版本和专用测试标识。无需复制账号、令牌、客户数据或私有配置。
+**原型与实际文件**　目录名 `com.powerx.plugin.ecommerce` 与正式插件 ID `com.powerx.plugins.ecommerce` 拼写不同。下表五个文件是最初的教学样例，版本 `0.4.15-demo.1`。0.4.15 接入使用[已核对的电商合同](../../../backend/internal/service/agent_routing/spustatus/testdata/0.4.15/)与实际安装包，请勿提交教学样例、替换版本号或直接导入数据库。
 
 | 文件 | 谁用、怎么用 |
 | --- | --- |
 | [请求与回执](examples/ecommerce-spu-status/exchange.example.json) | 电商先按 `inspect` 与 `read` 的 `request`、`response` 写测试。顶层是对照表，不能把整份文件当作一次 HTTP 请求 |
-| [能力登记对照表](examples/ecommerce-spu-status/capabilities.example.json) | 两端核对 Core 应读到的两条能力记录的关键字段。插件仍按自身 YAML 与 Schema 规则声明，禁止向数据库直接导入样例 |
+| [能力登记对照表](examples/ecommerce-spu-status/capabilities.example.json) | 展示核验和读取两条记录。实际接入还需要独立的参数准备能力。插件仍按自身 YAML 与 Schema 规则声明，禁止向数据库直接导入样例 |
 | [业务路由](examples/ecommerce-spu-status/business-routing.v1.json) | 电商交给 Core 预检。文字和受信任动作指向同一个读取目标 |
 | [Skill 同步请求](examples/ecommerce-spu-status/skill-sync.example.json) | 采用插件 Skill 同步流程时使用，准备参数与校验商品归属分开执行 |
 | [智能体草稿请求](examples/ecommerce-spu-status/agent-draft.example.json) | `PowerXECommerce`（`powerx-ecommerce`）首期绑定 `com.powerx.plugins.ecommerce.spu-status-query`。先核对本租户已发布且可运行的对应 Skill 定义 |
@@ -82,7 +83,7 @@ flowchart TD
 
 1. 在电商 `backend/internal/contracts/commerce/spu_status.go` 定义输入输出。用户可填的业务字段只有 `spu_code`，例如 `{"spu_code":"PX-DEMO-001"}`。空白、超出 120 个字符、重复键、额外字段都要拒绝。缺少编码时由会话提示补充。
 2. 在 `backend/internal/services/commerce/spu_status.go` 复用 `service.go` 的 `withTenant`。租户和调用者来自验证过的身份上下文。以 `product.SPU` 为模型，按当前租户和完整编码等值匹配，沿用软删除过滤。只选取鉴权、识别对象、生成版本和核对状态所需的列。用 `Where("tenant_uuid = ? AND code = ?", tenant, code).Limit(2).Find(&rows)` 区分 0、1、多条，检查查询错误和对象可见范围。禁用模糊匹配、取第一条和缺省列出全部商品。
-3. 在 `backend/internal/transport/http/plugin/commerce/` 对照 `configuration.go` 的服务身份校验和权限映射，为两个操作各登记专用权限。建议在原 API 前缀下新增 `POST /plugin/commerce/spu-status/inspect` 和 `POST /plugin/commerce/spu-status/read`。沿用 `RequireServiceActor` 验证服务身份。它不会自动证明原用户有权查看商品。由 Core 与电商约定可验证的委托上下文，绑定租户、实际调用主体、目标能力、操作与有效期。不要把浏览器 JWT 直接转给服务接口，也不要相信请求体或自填请求头里的用户身份。缺少可信上下文或商品权限时拒绝。
+3. 在 `backend/internal/transport/http/plugin/commerce/` 对照 `configuration.go` 的服务身份校验和权限映射，为三个操作各登记专用权限。实际路径为 `POST /plugin/commerce/spu-status/prepare`、`POST /plugin/commerce/spu-status/inspect` 和 `POST /plugin/commerce/spu-status/read`。沿用 `RequireServiceActor` 验证服务身份。它不会自动证明原用户有权查看商品。按[已联调的用户委托](ecommerce-spu-status-core.md#delegation)验证上下文，绑定租户、实际调用主体、目标能力、操作与有效期。不要把浏览器 JWT 直接转给服务接口，也不要相信请求体或自填请求头里的用户身份。缺少可信上下文或商品权限时拒绝。
 
 ### 7.2 电商后端实现核对和读取
 
@@ -90,6 +91,7 @@ flowchart TD
 
 | 操作 | 插件实际要做的事 | 成功时返回 |
 | --- | --- | --- |
+| `prepare` | 校验完整编码，缺少时提示补充。无商品查询 | 参数检查结果或缺失字段 |
 | `inspect` | 验证服务权限、调用主体、租户、唯一 SPU 和对象访问权。此步骤可能重复执行 | `allowed`、`tenant_uuid`、`object_uuid`、`object_version` 和完整 `minimum`，见样例。此时不返回商品状态 |
 | `read` | 在同一租户内重新核对身份、编码、对象、版本和权限，再读取这件商品的状态 | 当前租户和对象 UUID、**本次 read 的** `operation_uuid`、有效 `receipt_uuid`、`status=completed`、`value=draft` 等 |
 
@@ -99,18 +101,19 @@ flowchart TD
 
 ### 7.3 电商补齐插件声明并交给 Core
 
-1. 在 `contracts/capabilities/<完整能力 ID>.yaml` 和 `contracts/schema/{input,output}/<完整能力 ID>.json` 声明两项服务、权限和请求响应。参考 `com.powerx.plugins.ecommerce.product.configuration.read.yaml` 的目录结构。建议用 `commerce.spu_status_inspection:read` 与 `commerce.spu_status:read`，对照 Core 登记后的插件前缀。不要复用管理员权限或扩大原查询的可见范围。若对 API Key 开放，分别声明插件自有的服务权限、能力 ID 和资源范围，明示 `service_actor`、`tenant`，单独审核授权。
+1. 在 `contracts/capabilities/<完整能力 ID>.yaml` 和 `contracts/schema/{input,output}/<完整能力 ID>.json` 声明三项服务、权限和请求响应。参考 `com.powerx.plugins.ecommerce.product.configuration.read.yaml` 的目录结构。建议用 `commerce.spu_status_inspection:read` 与 `commerce.spu_status:read`，对照 Core 登记后的插件前缀。不要复用管理员权限或扩大原查询的可见范围。若对 API Key 开放，分别声明插件自有的服务权限、能力 ID 和资源范围，明示 `service_actor`、`tenant`，单独审核授权。
 2. 核对 `plugin.yaml`、`plugin.d/capabilities.yaml`、`exposure.yaml`、`rbac.yaml` 和实际使用的工具声明。若字段由 `backend/cmd/capability_catalog` 生成，改声明源并检查生成结果，避免手改生成物后丢失。用户可见的提示和名称沿用电商本地化资源。
 3. 路由文件用 `lookup` 这条路由，动作 ID 以 `.show` 结尾，唯一目标为 `.read`。在读取能力的 `policy.business_routing.inspect_capability_id` 指向 `.inspect`。交付候选插件版本、文件清单、实际能力 ID、权限码、输入输出 Schema 和测试记录。提供包时附本次提交号与 SHA-256。
-4. 按[托管智能体同步规则](plugin_agent_skill_bridge.md#domain-binding)准备 `PowerXECommerce`（`powerx-ecommerce`）。保留 Skill `com.powerx.plugins.ecommerce.spu-status-query`，显示名“电商商品状态查询”。提供只做参数检查的 `.prepare` 或已验证兼容的准备能力，缺编码就要求补充。Skill 的 `lookup` 动作映射到 `.read`。`.prepare` 不查库，不代替 `.inspect`，也不能直接让模型调用 `.read`。前两项只读操作可以先行联调，单独的路由联测通过后仍须验收 Skill 绑定。
+4. 按[托管智能体同步规则](plugin_agent_skill_bridge.md#domain-binding)准备 `PowerXECommerce`（`powerx-ecommerce`）。保留 Skill `com.powerx.plugins.ecommerce.spu-status-query`，显示名“电商商品状态查询”。使用只做参数检查的 `.prepare`，缺编码就要求补充。Skill 的 `lookup` 动作映射到 `.read`。`.prepare` 不查库，不代替 `.inspect`，也不能直接让模型调用 `.read`。三项操作完成后还需核对 Skill 绑定与路由。
 
 ### 7.4 电商先自行验证
 
-只在 Home 已调度的电商项目测试工作区执行。先检查测试夹具使用专用合成数据，无外部写入或新服务。以下是给电商开发的命令，当前文档没有替电商执行。将新增用例以 `TestSPUStatus` 开头命名，两个包都要有对应的测试。
+电商已提交第一轮隔离记录，见电商仓库 `docs/contracts/spu-status/README.md`。下列命令供电商在已调度的 Home 隔离工作区复验。先确认使用合成数据，清除真实数据源变量，无外部写入或新服务。
 
 ```sh
 # 在电商插件仓库根目录执行。plugin-yaml-check 会重新生成声明，请先确认工作区范围。
 set -eu
+unset COMMERCE_TEST_POSTGRES_DSN TEST_DATABASE_URL DATABASE_URL
 make plugin-yaml-check
 make manifest-align-check
 cd backend
@@ -123,12 +126,11 @@ go test -count=1 -v -run '^(TestSPUStatus.*|TestTenantIsolationAndExistingProduc
 
 ### 7.5 Core 接手后完成真实调用
 
-1. **接通插件。** 在 Core 正式发布与调用链里补齐从插件声明到受控调用的映射，核对能力 UUID、契约、摘要、安装修订、版本与主体。逐项回读 `annotations.agent_usable`、`risk_level`、`permission_codes` 和 `policy.business_routing`，每个操作均须有唯一受支持的 `core_internal / INVOKE / service_actor / tenant` 绑定。示例 `core://plugin-routing/v1/...` 是拟议的内部地址，尚无对应的真实电商执行器。Core 只转交固定结构和可信身份，不接受任意 URL、HTTP 方法或请求头。商品查询逻辑留在电商插件内。
-2. **核对 Skill 与托管智能体。** 同步前先核准授权变化。按 [Bridge 流程](plugin_agent_skill_bridge.md)使用 `POST /api/v1/admin/skills/plugin-registry/{skillId}/sync`，路径与请求体 `skill_id` 相同。使用 API Key 同步时，分别核对 `_scope.plugin.skill_registry.sync` 和 `_scope.plugin.agent_registry.sync` 对应的方法及资源范围。同步权限不包含路由发布权。记录返回的 `powerx_skill_id`。还须确认测试租户中对应的已发布定义、修订、制品校验值和固定工具依赖可用。当前 V5 外部工具只接入受支持的 `http / admin_user` 合同。两份 `core_internal / service_actor` 业务路由记录不能直接充当该合同。Core 须先验证可运行的工具绑定及用户权限，缺失时停在待接入状态。
+1. **验包并核对版本**　按[第 7.5 节操作单](ecommerce-spu-status-core.md)核对完整包、安装修订、可执行文件摘要与三项能力。当前交接提交依赖未入库的电商基线，原始清单缺 `runtime.pin_executable: true`。接入前须由电商补交完整包。
+2. **按批准范围接入**　确认升级与授权范围后，同步 `skill-sync.json`。Core Root 逐步预检并登记三个定型调用、发布只绑定 `.read` 的 V5 Skill。检查 `powerx-ecommerce` 是否已存在，复用同一托管 UUID。分别确认用户、Agent、成员访问权和具体商品范围。
+3. **启用与验收**　由具备该 Agent 访问权的 Root 核对后首次发布路由，回读代次与修订。再按[浏览器操作](../features/024-ai-engineering-skills/usecase-ecommerce-product-status.md)和内部受信任动作各查一次，核对回执、重放及拒绝路径。
 
-   在测试租户用 `GET /api/v1/admin/agents?env=dev&owner_plugin_id=com.powerx.plugins.ecommerce` 查全部状态，按 `powerx-ecommerce` 精确核对 Key。确认没有记录后才由获准接入方提交 `POST /api/v1/admin/agents` 草稿。草稿也可能同步权限。已有同一托管记录时用 `PATCH /api/v1/admin/agents/{uuid}?env=dev` 并保留 UUID。传 `skillIds` 时包含所有要保留的 Skill，发布路由新修订时同样保留要继续使用的路由。创建失败时先查是否已留有草稿，避免反复提交。若发现以前的查询专用草稿，先核对归属、会话与绑定，单独评估迁移。不要重复创建或直接删除。
-3. **核对谁能查。** 分别读取 `GET /api/v1/admin/agents/{uuid}/grants?env=dev` 和 `GET /api/v1/admin/agents/{uuid}/access-grants?env=dev`。确认测试用户可使用该智能体，用户与智能体能分别使用 `.inspect` 和 `.read`，且插件按对象复核。Skill 同步不会自动保证检查能力获权。插件服务会话另查服务身份和明确的能力范围。缺授权时记录具体缺项，按审批范围处理。
-4. **登记并回读。** 获准启用后，按[内部注册步骤](agent-business-routing.md#core-routing)由具有该智能体访问权的 Core Root 在测试租户核对当前安装 UUID 和版本，预检并发布路由，记录修订、摘要和代次。当前没有插件自助上传路由的 HTTP 接口。用新会话和受信任动作各查一次，拿到真实回执后再交业务人员。会话框不能直接接收动作 JSON。
+[隔离联调记录](../../../specs/024-ai-engineering-skills/ecommerce-spu-status-acceptance.md)保留了实际调用与限制。真实安装、授权和登录用户的浏览器结果要另外记录。
 
 <a id="acceptance"></a>
 
@@ -184,4 +186,4 @@ go test -count=1 -v -run '^(TestSPUStatus.*|TestTenantIsolationAndExistingProduc
 
 - 三种状态逐一通过文本与受信任动作，共 6 次成功读取。重放新增读取 0 次。执行前改变权限或版本时阻断，错误操作号和未声明状态没有产生可展示的答案。
 - Skill 请求通过字段与声明校验。省略路径 ID 或与正文不一致时，处理器均返回 400。智能体草稿通过字段解码。未调用实际同步、创建或授权接口。
-- 这些结果只覆盖样例与 Core 调用约束。电商代码、真实登录用户、真实模型选择及真实回执仍待联调。临时测试文件随任务目录回收。
+- 以上为前期样例验证。2026-12-20 新增电商实际处理代码的隔离联调记录见[第 7.5 节](#core-work)。实际运行环境尚未完成业务验收。

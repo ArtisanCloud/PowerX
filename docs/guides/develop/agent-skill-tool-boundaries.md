@@ -148,4 +148,4 @@ Trace 必须关联本轮、节点、Skill Revision、工具身份与版本、脱
 
 ## T204 原生插件计算增量（2026-10-15）
 
-[接入合同、步骤与验证记录](../../../specs/024-ai-engineering-skills/plugin-tool-example-implementation.md) 已覆盖固定原生 HTTP/admin_user 工具。客户 Skill 只声明依赖，插件实现领域算法，Core 处理当前授权、可信来源、真实回执和 V5；原始结构化用户值在 Planner 前冻结。其他外部类型未开放。现有运行环境未升级，部署和浏览器业务验收仍归 T205。
+[接入合同、步骤与验证记录](../../../specs/024-ai-engineering-skills/plugin-tool-example-implementation.md) 已覆盖固定原生 HTTP/admin_user 工具。客户 Skill 只声明依赖，插件实现领域算法，Core 处理当前授权、可信来源、真实回执和 V5；原始结构化用户值在 Planner 前冻结。另有[电商商品状态查询](ecommerce-spu-status-core.md)按固定版本、安装修订和可执行文件摘要单独接入，V5 只声明 `.read` 目标。业务分发分别核权并执行 `.prepare`、`.inspect` 和 `.read`。未开放通用 `core_internal` 工具或任意 HTTP 转发。现有运行环境未升级，部署和浏览器业务验收仍归 T205。

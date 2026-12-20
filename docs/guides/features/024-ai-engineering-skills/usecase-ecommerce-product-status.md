@@ -1,6 +1,6 @@
 # 在 Home 验证 PowerXECommerce 查询商品状态
 
-**现在可以做 [第 7.1 步](#check-now)。** 2026-12-19 22:31（北京时间）复核，Home 有电商商品查询接口，没有对应的插件托管智能体和业务路由。搜不到该智能体时，请停在这里。不要新建一个同名智能体或给现有智能体加权限。
+**现在请先做[第 7.1 步](#check-now)。** 2026-12-20 16:42（北京时间），Core 和电商已用测试数据查对三种状态。Home 在用电商仍为 `0.4.14`，还没有可用的 `PowerXECommerce` 查询路由。搜不到该智能体时请停在这里。[完整包和接入手续](../../develop/ecommerce-spu-status-core.md)由电商和 Core 负责人处理。请勿手工新建同名智能体或调整授权。
 
 **接入后选哪个智能体？** 选择通用的 **PowerXECommerce**，Key 为 `powerx-ecommerce`。“电商商品状态查询”是它的第一项技能。无需另找商品专用智能体。
 
@@ -75,7 +75,7 @@ flowchart LR
 
 **验收人开始聊天前，需要拿到三样东西**，即测试租户名、已启用的电商智能体名称或 Key、允许查询的测试 SPU 编码。SPU 是商品主档，同一商品的某个规格叫 SKU。两者的编码不能混用。请接入人员确认已支持按 SPU 编码查询，并能核对每次调用的回执。
 
-**本次查到的缺项**　Home 的电商插件 0.4.14 发布了 `com.powerx.plugins.ecommerce.product.configuration.read`，只登记了 `rest` 通道。Core 当前的业务分发还要求 `policy.business_routing` 和受支持的 `core_internal` 定型调用。该能力缺少这两项。Home 当时也没有对应的插件托管智能体、有效 Agent 能力授权或路由绑定。页面没有一键注册业务路由的开关。
+**0.4.14 现场记录**　Home 的电商插件 0.4.14 发布了 `com.powerx.plugins.ecommerce.product.configuration.read`，只登记了 `rest` 通道。Core 的业务分发还要求 `policy.business_routing` 和受支持的 `core_internal` 定型调用。该能力缺少这两项。Home 当时也没有对应的插件托管智能体、有效 Agent 能力授权或路由绑定。页面没有一键注册业务路由的开关。
 
 把[电商开发交接单](../../develop/ecommerce-spu-status-handoff.md)交给电商后端。第 7 节附精确查询、权限检查和读取回执的实现步骤，第 8 节列出双方应交回的证据。
 
@@ -94,8 +94,8 @@ flowchart LR
 1. 连接能访问 Home 的网络，打开[登录页](https://powerx.home.test/users/login)。使用自己的开发账号，确认当前租户是约定的测试租户。无权进入管理页时，跳过该页，请有权限的管理员核对，勿借用他人账号。
 2. 打开[智能体管理](https://powerx.home.test/settings/ai/agents)，点 **全部分类**。把 **全部来源** 改成 **插件托管**，**全部状态** 改成 **启用**。在“搜索智能体名称、Key 或插件”中粘贴 `com.powerx.plugins.ecommerce`。结果会随输入变化。
 3. 查看数量和卡片。接入后应看到 **PowerXECommerce**（`powerx-ecommerce`）。本次复核仍为 **0 个**，提示“当前分类下没有符合筛选条件的智能体”。可再将状态改回 **全部状态**，排除只存在草稿或停用记录的情况。加载失败、权限不足与零条结果要分别记录。
-4. **仅 Root 可选**　打开[插件能力](https://powerx.home.test/settings/ai/capability-registry)，点 **重置**。在“搜索能力 ID、标题或意图”输入 `com.powerx.plugins.ecommerce.product.configuration.read`，插件 ID 填 `com.powerx.plugins.ecommerce`，保留“全部协议”和“插件能力”，点 **应用筛选**。核对“插件”列中的版本及 `published`，再看“接入通道”。本次是 0.4.14 和 `rest`。已发布只说明插件提供了查询服务。
-5. **接入后再核对新能力**　按交接单中的提案，分别搜索 `com.powerx.plugins.ecommerce.product.spu.status.inspect` 和 `com.powerx.plugins.ecommerce.product.spu.status.read`。若实际 ID 不同，以接入方交付的清单为准。两项都应属于该电商插件的同一在用版本。请 Core 确认受控调用和路由已接通。
+4. **仅 Root 可选**　打开[插件能力](https://powerx.home.test/settings/ai/capability-registry)，点 **重置**。在“搜索能力 ID、标题或意图”输入 `com.powerx.plugins.ecommerce.product.spu.status.read`，插件 ID 填 `com.powerx.plugins.ecommerce`，保留“全部协议”和“插件能力”，点 **应用筛选**。核对“插件”列中的版本及 `published`，再看“接入通道”。本次是 0.4.14 和 `rest`。已发布只说明插件提供了查询服务。
+5. **接入后核对三项能力**　再用相同前缀搜索 `.prepare` 和 `.inspect`。三项都应属于同一电商在用版本，具备 `core_internal` 通道。仅能看到旧的 `product.configuration.read` 或只有 `rest` 时，联系接入负责人核对。
 
 **没有匹配的已启用智能体，或接入人员还没确认路由，就停在这里。** 不点“新建智能体”，不在“配置权限”里勾选或保存。即使已有普通智能体能回答商品问题，也无法据此确认它调用了电商插件。
 
@@ -162,16 +162,16 @@ flowchart LR
     curl -q --fail --silent --show-error --noproxy powerx.home.test \
       --header @- --get 'https://powerx.home.test/api/v1/admin/capabilities' \
       --data-urlencode 'plugin_id=com.powerx.plugins.ecommerce' \
-      --data-urlencode 'search=com.powerx.plugins.ecommerce.product.configuration.read' \
+      --data-urlencode 'search=com.powerx.plugins.ecommerce.product.spu.status.read' \
       --data-urlencode 'source=plugin' |
-    jq -e '.data.items[] | select(.capability_id == "com.powerx.plugins.ecommerce.product.configuration.read") | {plugin_version,status,channels:[.protocols[].channel]}'
+    jq -e '.data.items[] | select(.capability_id == "com.powerx.plugins.ecommerce.product.spu.status.read") | {plugin_version,status,channels:[.protocols[].channel]}'
 )
 ```
 
-按本次 Home 登记信息整理的预期输出如下。若收到 401 或 403，核对登录身份及租户。无匹配记录时核对插件版本、租户可见范围和能力发布记录。
+在用 0.4.14 时本查询无匹配项，`jq -e` 会以非零状态退出。若收到 401 或 403，先核对登录身份及租户。完成 0.4.15 接入后再与下列预期比对。
 
 ```json
-{"plugin_version":"0.4.14","status":"published","channels":["rest"]}
+{"plugin_version":"0.4.15","status":"published","channels":["core_internal"]}
 ```
 
 **复验已实现的 Core 功能**　从 Mac 的 Core 仓库根目录核对分支和本次快照后，调用项目入口在 Home 启动以下四个隔离用例。无需另开 Core、插件或数据库。核对每个用例的 `PASS`，不要把 `no tests to run` 当成通过。

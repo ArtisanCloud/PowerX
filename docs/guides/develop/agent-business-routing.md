@@ -6,6 +6,8 @@
 
 本指南用「查询打样进度」演示如何让业务按钮和自然语言选中同一查询，并用真实查询结果核对答复。**Core 已实现受信任的内部注册和执行入口。当前可在 Home 隔离验证，尚无插件路由上传接口，现有插件会话接口不接受动作输入。**
 
+电商首个 Skill 有单独的 [Root 预检和首次登记步骤](ecommerce-spu-status-core.md)。管理员只能核对已安装的固定版本与提交审核摘要。该入口不接收自定义路由或业务请求。
+
 ## 2. 角色与适用范围
 
 按[插件领域智能体规范](agent-skill-tool-boundaries.md#domain-agent)，同一环境和租户中的一个业务插件默认维护一个通用托管 Agent。新增任务优先在原 UUID 下[扩展 Skill 列表](plugin_agent_skill_bridge.md#domain-binding)，按需增加路由和逐项授权。只有受众、会话、权限、审批或数据确需隔离时才增加独立智能体。
@@ -182,7 +184,7 @@ Framework 代码在 Home 的 PowerXPlugin 仓库，分支 `025-framework-busines
 
 <a id="domain-checks"></a>
 
-**通用智能体验证**　2026-12-19 在 Home 以 Core 测试提交 `124f6eb6` 运行 18 个定向用例。使用内存 SQLite 和测试替身，未接入真实电商。复查新增用例可在 Mac 的 Core 仓库用已登记的 Home 入口执行以下命令。
+**通用智能体验证**　2026-12-19 在 Home 以 Core 测试提交 `124f6eb6` 运行 18 个定向用例。使用内存 SQLite 和测试替身，当时尚未接入真实电商。2026-12-20 使用电商处理代码的记录见[隔离联调](../../../specs/024-ai-engineering-skills/ecommerce-spu-status-acceptance.md)。复查新增用例可在 Mac 的 Core 仓库用已登记的 Home 入口执行以下命令。
 
 ```sh
 powerx-home test --ref 124f6eb6fcb1b8ae3d3e9c96265cd960a01ff9af -- -race -vet=all -v -run '^TestPluginAgent(MultipleSkillsAndIndependentGrants|SkillDependencyLimits|MultipleRoutesFilterUnavailableTarget)$' ./internal/service/agent ./internal/service/agent_routing
