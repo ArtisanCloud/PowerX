@@ -153,26 +153,66 @@ class HomeSwitchTest(unittest.TestCase):
         self.assertTrue(any('node' in a and '--check' in a for a in self.docker))
         self.assertEqual(self.releases(), ['00000001'])
 
-    def rehearsal(self, count=3, *, legacy=False):
-        self.update(2, 'web-admin')
+    def rehearsal(self, count=3, *, legacy=False, svc='web-admin'):
+        self.update(2, svc)
         state = dev.read(dev.STATE)
-        slots = state['web-admin']
+        slots = state[svc]
         if legacy:
             for slot, version in slots.items():
                 slots[slot] = {k: version[k] for k in ('name', 'digest', 'id')}
             dev.save(dev.STATE, state)
         else:
             self.pins = dev.ROOT/'protected.json'
-            dev.save(self.pins, {'web-admin': [v['name'] for v in slots.values()]})
+            dev.save(self.pins, {svc: [v['name'] for v in slots.values()]})
         baseline = dev.file_sha(dev.STATE)
         self.docker.clear()
         updates = []
         for i in range(3, 3 + count):
             before = set(dev.ARCHIVE.iterdir())
-            self.update(i, 'web-admin')
+            self.update(i, svc)
             new, = set(dev.ARCHIVE.iterdir()) - before
             updates.append(new.name)
-        return ['restore', 'web-admin', dev.file_sha(dev.STATE), baseline, *updates]
+        return ['restore', svc, dev.file_sha(dev.STATE), baseline, *updates]
+
+    def test_restore_backend_legacy_pair_after_one_update(self):
+        args = self.rehearsal(1, legacy=True, svc='backend')
+        ui = dev.read(dev.STATE)['web-admin']
+        self.invoke(*args)
+        self.assertEqual(dev.file_sha(dev.STATE), args[3])
+        self.assertEqual(self.releases(), ['00000001', '00000002'])
+        self.assertEqual(dev.read(dev.STATE)['web-admin'], ui)
+        self.assertEqual(self.restarts(), ['backend', 'backend'])
+        self.assertFalse(any('node' in a for a in self.docker))
+        self.assertFalse(dev.PENDING.exists())
+
+    def test_restore_backend_rejects_wrong_component_and_changed_ui(self):
+        args = self.rehearsal(1, svc='backend')
+        with self.assertRaisesRegex(RuntimeError, 'Unexpected update chain'):
+            self.invoke('restore', 'web-admin', *args[2:])
+        self.update(6, 'web-admin')
+        args[2] = dev.file_sha(dev.STATE)
+        with self.assertRaisesRegex(RuntimeError, 'baseline'):
+            self.invoke(*args)
+        self.assertEqual(dev.file_sha(dev.STATE), args[2])
+        self.assertEqual(self.restarts(), ['backend', 'web-admin'])
+
+    def test_restore_backend_failure_recovers_running_candidate_and_can_retry(self):
+        args = self.rehearsal(1, svc='backend')
+
+        def unavailable(svc, expected):
+            if svc == 'backend' and (dev.ROOT/'dev/backend/current').resolve().name.endswith('00000002'):
+                raise RuntimeError('plugin not ready')
+
+        with patch.object(dev, 'healthy', side_effect=unavailable), \
+             patch.object(dev.time, 'monotonic', side_effect=[0, 99, 100]):
+            with self.assertRaisesRegex(RuntimeError, 'plugin not ready'):
+                self.invoke(*args)
+        self.assertEqual(dev.file_sha(dev.STATE), args[2])
+        self.assertEqual(self.releases(), ['00000001', '00000002', '00000003'])
+        self.assertFalse(dev.PENDING.exists())
+        self.invoke(*args)
+        self.assertEqual(dev.file_sha(dev.STATE), args[3])
+        self.assertEqual(self.restarts(), ['backend'] * 4)
 
     def test_restore_exact_pair_after_three_updates(self):
         args = self.rehearsal()
@@ -470,7 +510,10 @@ exit "$RESULT"
         calls = self.launch('restore', 'web-admin', 'b'*64, tx, tx[:-1] + 'c')
         self.assertIn('restore web-admin ' + '1'*64 + ' ' + 'b'*64 + ' ' + tx + ' ' + tx[:-1] + 'c', calls)
         self.assertNotIn('dev-web-build', calls)
-        for args in [('backend', 'b'*64, tx), ('web-admin', 'b'*63, tx),
+        calls = self.launch('restore', 'backend', 'b'*64, tx)
+        self.assertIn('restore backend ' + '1'*64 + ' ' + 'b'*64 + ' ' + tx, calls)
+        self.assertNotIn('dev-build', calls)
+        for args in [('postgres', 'b'*64, tx), ('web-admin', 'b'*63, tx),
                      ('web-admin', 'b'*64, tx + ';bad'), ('web-admin', 'b'*64)]:
             self.assertFalse(self.launch('restore', *args, code=2))
 
