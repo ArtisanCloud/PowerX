@@ -31,6 +31,7 @@ const (
 	incrementalRowsPerTransaction          = 500
 	incrementalMoveTimeLimit               = 4 * time.Second
 	incrementalRollbackReserve             = time.Second
+	incrementalTableLockRetry              = 2 * time.Second
 	incrementalVersionsPerTransaction      = 1200
 	incrementalSlicesPerRun                = 64
 	incrementalSlicesPerPlan               = 512
@@ -50,10 +51,13 @@ var (
 	ErrIncrementalLimit       = errors.New("database_maintenance_incremental_limit")
 	ErrIncrementalWAL         = errors.New("database_maintenance_incremental_wal_budget")
 	ErrIncrementalNoReclaim   = errors.New("database_maintenance_incremental_no_reclaim")
-	// ErrIncrementalTableLock 表示搬行表锁被拒绝，且本次事务已确认回滚。
+	// ErrIncrementalTableLock indicates that the table lock was refused and the move transaction rolled back.
 	ErrIncrementalTableLock = errors.New("database_maintenance_incremental_table_lock")
 	// ErrIncrementalLongTransaction 表示集群配置受支持，但仍有超过安全阈值的事务。
 	ErrIncrementalLongTransaction = errors.New("database_maintenance_incremental_long_transaction")
+	// ErrIncrementalWALProbeTimeout identifies only our read-only VACUUM guard's deadline.
+	// A new attempt still requires independent confirmation that its session is gone.
+	ErrIncrementalWALProbeTimeout = errors.New("database_maintenance_incremental_wal_probe_timeout")
 )
 
 // IncrementalWALStop records the protection measurement in the maintenance receipt.
@@ -595,6 +599,7 @@ FROM pg_class WHERE oid=to_regclass($1) AND oid=$2 AND pg_relation_filenode(oid)
 
 func prepareIncrementalTail(ctx context.Context, c *sql.Conn, name string, table MaintenanceTable, start, end int64, check, pace func() error, walLimit int64) error {
 	pages := int64(incrementalPagesPerTransaction)
+	retriedLock := false
 	for end > start {
 		if e := check(); e != nil {
 			return e
@@ -604,6 +609,22 @@ func prepareIncrementalTail(ctx context.Context, c *sql.Conn, name string, table
 		}
 		low := max(start, end-pages)
 		e := moveIncrementalWindow(ctx, c, name, table, low, end, walLimit)
+		if errors.Is(e, ErrIncrementalTableLock) {
+			// Only one short retry per range. Persistent contention must release
+			// the pinned connection and enter the worker's visible lock wait.
+			if retriedLock {
+				return e
+			}
+			retriedLock = true
+			timer := time.NewTimer(incrementalTableLockRetry)
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+				return errors.Join(e, ctx.Err())
+			}
+			continue
+		}
 		if errors.Is(e, ErrIncrementalLimit) && pages > 1 {
 			pages /= 2
 			continue
@@ -611,6 +632,7 @@ func prepareIncrementalTail(ctx context.Context, c *sql.Conn, name string, table
 		if e != nil {
 			return e
 		}
+		retriedLock = false
 		end = low
 	}
 	return nil
@@ -675,6 +697,39 @@ func (r *DatabaseMaintenanceRepository) vacuumIncrementalTail(ctx context.Contex
 	if e = checkIncrementalWALFiles("vacuum", walBytes, walLimit); e != nil {
 		return e
 	}
+	probe := func(check context.Context) (bool, error) {
+		var bytes int64
+		var waiting bool
+		err := pool.QueryRowContext(check, `SELECT (`+incrementalWALFilesSQL+`), EXISTS(
+ SELECT FROM pg_catalog.pg_stat_activity WHERE pid=$1 AND wait_event='VacuumTruncate')`, pid).Scan(&bytes, &waiting)
+		if err != nil {
+			return false, err
+		}
+		if err := checkIncrementalWALFiles("vacuum", bytes, walLimit); err != nil {
+			return waiting, err
+		}
+		if !r.incrementalDiskSafe() {
+			return waiting, ErrMaintenanceDisk
+		}
+		return waiting, nil
+	}
+	indexCleanup := "OFF"
+	if batch.VacuumAttempts == 0 {
+		indexCleanup = "ON"
+	}
+	batch.VacuumAttempts++
+	waited, err := runGuardedIncrementalVacuum(ctx, probe, func(work context.Context) error {
+		_, err := c.ExecContext(work, `VACUUM (TRUNCATE TRUE, INDEX_CLEANUP `+indexCleanup+`, PROCESS_TOAST FALSE,
+SKIP_DATABASE_STATS TRUE, PARALLEL 0, BUFFER_USAGE_LIMIT '2MB') `+name)
+		return err
+	})
+	if waited {
+		batch.TruncateLockWaits++
+	}
+	return err
+}
+
+func runGuardedIncrementalVacuum(ctx context.Context, probe func(context.Context) (bool, error), vacuum func(context.Context) error) (bool, error) {
 	work, stop := context.WithCancelCause(ctx)
 	done := make(chan struct{})
 	var observedTruncateLock bool
@@ -687,48 +742,36 @@ func (r *DatabaseMaintenanceRepository) vacuumIncrementalTail(ctx context.Contex
 			case <-work.Done():
 				return
 			case <-tick.C:
-				check, cancel := context.WithTimeout(work, time.Second)
-				var bytes int64
-				var waiting bool
-				e := pool.QueryRowContext(check, `SELECT (`+incrementalWALFilesSQL+`), EXISTS(
- SELECT FROM pg_catalog.pg_stat_activity WHERE pid=$1 AND wait_event='VacuumTruncate')`, pid).Scan(&bytes, &waiting)
+				check, cancel := context.WithTimeoutCause(work, time.Second, ErrIncrementalWALProbeTimeout)
+				waiting, err := probe(check)
+				if errors.Is(err, context.DeadlineExceeded) && context.Cause(check) == ErrIncrementalWALProbeTimeout {
+					err = ErrIncrementalWALProbeTimeout
+				}
 				cancel()
 				observedTruncateLock = observedTruncateLock || waiting
 				if work.Err() != nil {
 					return
 				}
-				if e != nil {
-					stop(e)
-					return
-				}
-				if e = checkIncrementalWALFiles("vacuum", bytes, walLimit); e != nil {
-					stop(e)
-					return
-				}
-				if !r.incrementalDiskSafe() {
-					stop(ErrMaintenanceDisk)
+				if err != nil {
+					stop(err)
 					return
 				}
 			}
 		}
 	}()
-	indexCleanup := "OFF"
-	if batch.VacuumAttempts == 0 {
-		indexCleanup = "ON"
-	}
-	batch.VacuumAttempts++
-	_, e = c.ExecContext(work, `VACUUM (TRUNCATE TRUE, INDEX_CLEANUP `+indexCleanup+`, PROCESS_TOAST FALSE,
-SKIP_DATABASE_STATS TRUE, PARALLEL 0, BUFFER_USAGE_LIMIT '2MB') `+name)
+	err := vacuum(work)
 	cause := context.Cause(work)
 	stop(nil)
 	<-done
-	if observedTruncateLock {
-		batch.TruncateLockWaits++
+	// Never turn an independent SQL error (including 57014) or a successful
+	// command into a retry just because the probe expired at the same time.
+	if cause == ErrIncrementalWALProbeTimeout && !errors.Is(err, context.Canceled) {
+		return observedTruncateLock, err
 	}
 	if cause != nil {
-		return cause
+		return observedTruncateLock, cause
 	}
-	return e
+	return observedTruncateLock, err
 }
 
 // Relocate untouched legacy notifications without adopting them into retention

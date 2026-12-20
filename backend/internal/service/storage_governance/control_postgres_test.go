@@ -3,13 +3,13 @@ package storagegov
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/ArtisanCloud/PowerX/internal/service/event_fabric/task_queue"
+	"github.com/ArtisanCloud/PowerX/internal/testutil/storagepg"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/db/database"
 	coremodel "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model"
 	mevent "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/event_fabric"
@@ -18,7 +18,6 @@ import (
 	"github.com/ArtisanCloud/PowerX/pkg/event_bus"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/postgres"
@@ -29,18 +28,8 @@ import (
 // 仅连接 Agent 自有临时实例；Redis 使用内存仿真，不连接日常服务。
 func ownedControlPostgres(t *testing.T) (*gorm.DB, *taskqueue.StreamDriver) {
 	t.Helper()
-	dsn := os.Getenv("POWERX_STORAGE_CONTROL_TEST_DSN")
-	if dsn == "" {
-		t.Skip("requires owned temporary PostgreSQL")
-	}
-	cfg, err := pgx.ParseConfig(dsn)
-	require.NoError(t, err)
-	require.True(t, strings.HasPrefix(cfg.Host, "/tmp/powerx-control-owned-"), "refuse daily PostgreSQL")
-	require.Equal(t, "storage_control_test", cfg.User)
-	require.Equal(t, "postgres", cfg.Database)
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	require.NoError(t, err)
-	pool, err := db.DB()
+	pool := storagepg.Open(t)
+	db, err := gorm.Open(postgres.New(postgres.Config{Conn: pool}), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
 	pool.SetMaxOpenConns(16)
 	old := coremodel.PowerXSchema
@@ -50,7 +39,6 @@ func ownedControlPostgres(t *testing.T) (*gorm.DB, *taskqueue.StreamDriver) {
 	t.Cleanup(func() {
 		require.NoError(t, db.Exec("DROP SCHEMA "+schema+" CASCADE").Error)
 		coremodel.PowerXSchema = old
-		require.NoError(t, pool.Close())
 	})
 	// 调用正式集中迁移挂载，重复执行验证幂等；只在自有新 schema 中运行。
 	require.NoError(t, database.MigrateStorageGovernanceModels(db))
