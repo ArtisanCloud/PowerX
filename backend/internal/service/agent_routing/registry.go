@@ -61,7 +61,7 @@ type Field struct {
 }
 
 type ReadBinding struct {
-	SkillPin string `json:",omitempty"`
+	SkillPin                                   string `json:",omitempty"`
 	Installation                               string `json:",omitempty"`
 	ID, Version, PermissionCode, BindingDigest string
 	UUID                                       uuid.UUID
@@ -69,23 +69,23 @@ type ReadBinding struct {
 
 type Resource struct {
 	// 安装修订属于发布快照。单次启用身份只进入任务摘要，避免停用后旧任务复活。
-	Installation   string `json:",omitempty"`
-	Activation     string `json:"-"`
-	Target         r.Target
-	UUID           uuid.UUID
-	Binding        r.Binding
-	PermissionCode string
-	BindingDigest  string
-	Fields         map[string]Field
-	RequiresObject bool
-	ExclusiveGroup string
-	PublicValues   map[string]string
-	Preparer *ReadBinding `json:",omitempty"`
-	SkillPin string `json:",omitempty"`
-	ImplementationSHA256 string `json:",omitempty"`
-	Inspector      ReadBinding
-	EvidenceReader ReadBinding
-	ReceiptReader  ReadBinding
+	Installation         string `json:",omitempty"`
+	Activation           string `json:"-"`
+	Target               r.Target
+	UUID                 uuid.UUID
+	Binding              r.Binding
+	PermissionCode       string
+	BindingDigest        string
+	Fields               map[string]Field
+	RequiresObject       bool
+	ExclusiveGroup       string
+	PublicValues         map[string]string
+	Preparer             *ReadBinding `json:",omitempty"`
+	SkillPin             string       `json:",omitempty"`
+	ImplementationSHA256 string       `json:",omitempty"`
+	Inspector            ReadBinding
+	EvidenceReader       ReadBinding
+	ReceiptReader        ReadBinding
 }
 
 type dependencies struct {

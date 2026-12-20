@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	spu "github.com/ArtisanCloud/PowerX/internal/contract/spustatus"
-	models "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/capability_registry"
 	"github.com/ArtisanCloud/PowerX/pkg/plugin_mgr"
 )
 
@@ -62,7 +61,9 @@ func routingCatalogEntry(op spu.Operation, incoming catalogCapability, descripto
 		http.AuthType != "bearer" || http.STSDirect || http.RPC != "" || http.ToolRef != "" || (http.SchemaRef != "" && http.SchemaRef != op.Schema("input")) {
 		return fail()
 	}
-	var meta struct { Descriptor string `json:"descriptor"` }
+	var meta struct {
+		Descriptor string `json:"descriptor"`
+	}
 	if json.Unmarshal(incoming.Annotations, &meta) != nil || meta.Descriptor != op.Descriptor() {
 		return fail()
 	}

@@ -157,7 +157,9 @@ func (o *Router) replay(ctx context.Context, run Run, goals []goal, p Projection
 	if g.SkillPin == "" {
 		return p, nil
 	}
-	guard, ok := o.host.(interface { CheckDisclosure(context.Context, Call) error })
+	guard, ok := o.host.(interface {
+		CheckDisclosure(context.Context, Call) error
+	})
 	if !ok || g.Decision.Target == nil {
 		return Projection{}, ErrDenied
 	}

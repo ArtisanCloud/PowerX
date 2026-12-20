@@ -17,7 +17,7 @@ func SPUStatusDraft(tenant string) CapabilityContractDraft {
 			{Direction: "output", Format: "json_schema", SchemaURI: tool.OutputSchema.ID, SchemaHash: tool.OutputSchema.SHA256},
 		},
 		TransportPreferences: []TransportPreference{{Transport: "core_internal", Mode: "only"}},
-		TransportProfiles: []TransportProfile{{Transport: "core_internal", Mode: "only", TimeoutMillis: 10000}},
+		TransportProfiles:    []TransportProfile{{Transport: "core_internal", Mode: "only", TimeoutMillis: 10000}},
 		ErrorTaxonomy: []ErrorTaxonomyEntry{{
 			Namespace: spu.Plugin, Category: "routing", Code: "SPU_STATUS_UNAVAILABLE", Severity: "ERROR", Stage: "invoke",
 		}},

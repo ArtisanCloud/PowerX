@@ -21,25 +21,25 @@ import (
 )
 
 const (
-	Plugin = "com.powerx.plugins.ecommerce"
-	Version = "0.4.15"
+	Plugin          = "com.powerx.plugins.ecommerce"
+	Version         = "0.4.15"
 	ContractVersion = "1.0.0"
-	AgentKey = "powerx-ecommerce"
-	Skill = Plugin + ".spu-status-query"
-	Prefix = Plugin + ".product.spu.status."
-	Prepare = Prefix + "prepare"
-	Inspect = Prefix + "inspect"
-	Read = Prefix + "read"
-	Route = Prefix + "lookup"
-	Action = Prefix + "show"
-	HTTPBase = "/api/v1"
-	internalBase = "core://plugin-routing/v1/"
+	AgentKey        = "powerx-ecommerce"
+	Skill           = Plugin + ".spu-status-query"
+	Prefix          = Plugin + ".product.spu.status."
+	Prepare         = Prefix + "prepare"
+	Inspect         = Prefix + "inspect"
+	Read            = Prefix + "read"
+	Route           = Prefix + "lookup"
+	Action          = Prefix + "show"
+	HTTPBase        = "/api/v1"
+	internalBase    = "core://plugin-routing/v1/"
 )
 
 var ErrUnavailable = errors.New("routing.spu_status_unavailable")
 
 type Operation struct {
-	ID, Role, LocalPermission string
+	ID, Role, LocalPermission             string
 	DescriptorHash, InputHash, OutputHash string
 }
 
@@ -72,8 +72,10 @@ func Lookup(id string) (Operation, bool) {
 }
 
 func (o Operation) Permission() string { return Plugin + "." + o.LocalPermission }
-func (o Operation) Path() string { return "/plugin/commerce/spu-status/" + strings.TrimPrefix(o.ID, Prefix) }
-func (o Operation) Descriptor() string { return "contracts/capabilities/" + o.ID + ".yaml" }
+func (o Operation) Path() string {
+	return "/plugin/commerce/spu-status/" + strings.TrimPrefix(o.ID, Prefix)
+}
+func (o Operation) Descriptor() string       { return "contracts/capabilities/" + o.ID + ".yaml" }
 func (o Operation) Schema(dir string) string { return "contracts/schema/" + dir + "/" + o.ID + ".json" }
 func (o Operation) Protocol() model.ProtocolBinding {
 	return model.ProtocolBinding{Channel: "core_internal", Method: "INVOKE", Endpoint: internalBase + o.Role, ActorContext: "service_actor", ResourceScope: "tenant"}
@@ -83,7 +85,7 @@ func (o Operation) Policy() map[string]any {
 	route := map[string]any{
 		"version": 1, "role": o.Role, "permission_code": o.Permission(),
 		"minimum": map[string]any{"effect": "read", "risk": "low", "confirmation": false, "approval": false},
-		"fields": map[string]any{"spu_code": map[string]any{"type": "string", "required": true}},
+		"fields":  map[string]any{"spu_code": map[string]any{"type": "string", "required": true}},
 	}
 	if o.ID == Read {
 		route["inspect_capability_id"] = Inspect
@@ -149,13 +151,13 @@ func (o Operation) Matches(record *model.CapabilityRecord) bool {
 		return false
 	}
 	var meta struct {
-		Agent bool `json:"agent_usable"`
-		Risk string `json:"risk_level"`
-		Version string `json:"version"`
-		Codes []string `json:"permission_codes"`
-		Descriptor string `json:"descriptor_sha256"`
-		Input string `json:"input_sha256"`
-		Output string `json:"output_sha256"`
+		Agent      bool     `json:"agent_usable"`
+		Risk       string   `json:"risk_level"`
+		Version    string   `json:"version"`
+		Codes      []string `json:"permission_codes"`
+		Descriptor string   `json:"descriptor_sha256"`
+		Input      string   `json:"input_sha256"`
+		Output     string   `json:"output_sha256"`
 	}
 	return json.Unmarshal(record.Annotations, &meta) == nil && meta.Agent && meta.Risk == "low" && meta.Version == ContractVersion &&
 		slices.Equal(meta.Codes, []string{o.Permission()}) && meta.Descriptor == o.DescriptorHash && meta.Input == o.InputHash && meta.Output == o.OutputHash

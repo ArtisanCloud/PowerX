@@ -22,7 +22,7 @@ type RoutingInvocation struct {
 	CapabilityID, Version, BindingDigest, Permission string
 	Capability, Tenant, Run, Agent, Operation        uuid.UUID
 	Arguments                                        RoutingArguments
-	SkillPin string
+	SkillPin                                         string
 }
 
 type RoutingArguments struct {
@@ -132,7 +132,7 @@ func routingBinding(record *models.CapabilityRecord) (string, string, error) {
 // and CoreCapabilityMux never receive service credentials or this port.
 type RoutingDispatcher struct {
 	service *InvocationService
-	plugin func(context.Context, RoutingInvocation) (map[string]any, error)
+	plugin  func(context.Context, RoutingInvocation) (map[string]any, error)
 }
 
 // WithRoutingPlugin attaches the trusted host implementation only to the
@@ -189,9 +189,9 @@ func (d RoutingDispatcher) InvokeRoutingCapability(ctx context.Context, call Rou
 		result, err = d.plugin(ctx, call)
 	} else {
 		result, err = s.coreInvoker.InvokeCoreCapability(ctx, CoreCapabilityInvokeInput{
-		CapabilityID: record.CapabilityID, TenantUUID: call.Tenant.String(), Env: reqctx.GetEnv(ctx),
-		Method: "INVOKE", Endpoint: endpoint, Body: body, Payload: map[string]any{"body": body},
-		Context: map[string]any{"agent_uuid": call.Agent.String(), "run_id": call.Run.String(), "permission_code": call.Permission},
+			CapabilityID: record.CapabilityID, TenantUUID: call.Tenant.String(), Env: reqctx.GetEnv(ctx),
+			Method: "INVOKE", Endpoint: endpoint, Body: body, Payload: map[string]any{"body": body},
+			Context: map[string]any{"agent_uuid": call.Agent.String(), "run_id": call.Run.String(), "permission_code": call.Permission},
 		})
 	}
 	if err != nil || result == nil {

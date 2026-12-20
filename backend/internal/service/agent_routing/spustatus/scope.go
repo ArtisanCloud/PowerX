@@ -18,25 +18,25 @@ import (
 const ScopeFileEnv = "POWERX_SPU_STATUS_GRANTS_FILE"
 
 type Principal struct {
-	Env string `json:"env"`
-	Tenant uuid.UUID `json:"tenant_uuid"`
-	User uuid.UUID `json:"user_uuid"`
-	Member uuid.UUID `json:"member_uuid"`
-	Agent uuid.UUID `json:"agent_uuid"`
-	Installation uuid.UUID `json:"installation_uuid"`
-	Revision string `json:"installed_revision"`
-	Implementation string `json:"implementation_sha256"`
+	Env            string    `json:"env"`
+	Tenant         uuid.UUID `json:"tenant_uuid"`
+	User           uuid.UUID `json:"user_uuid"`
+	Member         uuid.UUID `json:"member_uuid"`
+	Agent          uuid.UUID `json:"agent_uuid"`
+	Installation   uuid.UUID `json:"installation_uuid"`
+	Revision       string    `json:"installed_revision"`
+	Implementation string    `json:"implementation_sha256"`
 }
 
 type approval struct {
 	Principal
 	Reference uuid.UUID `json:"approval_uuid"`
-	Code string `json:"spu_code"`
-	Expires time.Time `json:"expires_at"`
+	Code      string    `json:"spu_code"`
+	Expires   time.Time `json:"expires_at"`
 }
 
 type policy struct {
-	Schema string `json:"schema"`
+	Schema    string     `json:"schema"`
 	Approvals []approval `json:"approvals"`
 }
 

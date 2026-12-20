@@ -25,7 +25,7 @@ type routingInvoker interface {
 
 type routingHost struct {
 	invoker routingInvoker
-	status *statusDispatcher
+	status  *statusDispatcher
 }
 
 // NewBusinessRouting 为内部注册和执行装配同一套目录、授权及能力调用器。
@@ -126,7 +126,9 @@ func (h routingHost) Inspect(ctx context.Context, run routing.Run, res routing.R
 	}
 	if res.Preparer != nil {
 		raw, err := h.call(ctx, run, *res.Preparer, uuid.New(), capservice.RoutingArguments{Role: "prepare", Inputs: inputs})
-		var ready struct { OK bool `json:"ready_to_execute"` }
+		var ready struct {
+			OK bool `json:"ready_to_execute"`
+		}
 		if err != nil || utils.DecodeStrictJSON(raw, &ready) != nil || !ready.OK {
 			return routing.Object{}, routing.ErrDenied
 		}

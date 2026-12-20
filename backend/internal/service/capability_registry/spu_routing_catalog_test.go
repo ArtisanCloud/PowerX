@@ -26,10 +26,10 @@ func TestSPUStatusCatalogMaterializesOnlyReviewedOperations(t *testing.T) {
 	worker := NewSyncWorker(SyncWorkerConfig{DB: db, TenantUUID: tenant})
 	var expected struct {
 		Entries []struct {
-			ID string `json:"capability_id"`
+			ID        string          `json:"capability_id"`
 			Protocols json.RawMessage `json:"protocols"`
-			Policy json.RawMessage `json:"policy"`
-			Path string `json:"plugin_post"`
+			Policy    json.RawMessage `json:"policy"`
+			Path      string          `json:"plugin_post"`
 		} `json:"expected_bindings"`
 	}
 	raw, err := os.ReadFile(filepath.Join(statusAssets, "docs/contracts/spu-status/bindings.expected.json"))
@@ -69,7 +69,7 @@ func TestSPUStatusCatalogMaterializesOnlyReviewedOperations(t *testing.T) {
 
 func TestSPUStatusCatalogFailsBeforePartialPublication(t *testing.T) {
 	op, _ := spu.Lookup(spu.Read)
-	for name, path := range map[string]string{"descriptor":op.Descriptor(), "input":op.Schema("input"), "output":op.Schema("output")} {
+	for name, path := range map[string]string{"descriptor": op.Descriptor(), "input": op.Schema("input"), "output": op.Schema("output")} {
 		t.Run(name, func(t *testing.T) {
 			db := newMemoryDB(t)
 			dir := t.TempDir()
@@ -91,7 +91,9 @@ func TestSPUStatusCatalogFailsBeforePartialPublication(t *testing.T) {
 		func(c *capabilityCatalog) { c.Plugin.Version = "0.4.14" },
 		func(c *capabilityCatalog) { c.Capabilities[0].Protocols[0].Endpoint = "https://example.invalid" },
 		func(c *capabilityCatalog) { c.Capabilities[0].Protocols[0].ActorContext = "admin_user" },
-		func(c *capabilityCatalog) { c.Capabilities[1].Protocols = append(c.Capabilities[1].Protocols, op.Protocol()) },
+		func(c *capabilityCatalog) {
+			c.Capabilities[1].Protocols = append(c.Capabilities[1].Protocols, op.Protocol())
+		},
 	} {
 		catalog, err := loadCatalog(statusAssets, manifest)
 		require.NoError(t, err)

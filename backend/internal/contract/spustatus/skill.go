@@ -9,10 +9,10 @@ import (
 )
 
 const (
-	SkillPath = "skills/spu-status-query/"
-	SkillSHA256 = "1939dfe70e443d5bf2b4620af20ab9b0fcdd4cc24632613807787e523b5fb104"
+	SkillPath     = "skills/spu-status-query/"
+	SkillSHA256   = "1939dfe70e443d5bf2b4620af20ab9b0fcdd4cc24632613807787e523b5fb104"
 	SkillSyncPath = SkillPath + "locales/zh-CN/skill-sync.json"
-	RoutingPath = SkillPath + "locales/zh-CN/business-routing.v1.json"
+	RoutingPath   = SkillPath + "locales/zh-CN/business-routing.v1.json"
 	SkillChecksum = "sha256:" + SkillSHA256
 )
 
@@ -26,11 +26,11 @@ func VerifySkill(dir string) error {
 	defer root.Close()
 	op, _ := Lookup(Read)
 	for path, hash := range map[string]string{
-		SkillPath + "SKILL.md": SkillSHA256,
-		SkillPath + "schema.input.json": "63663fd2705dc2da5613c3db3c0489c1dce618ba143c550a8546cca390547e97",
+		SkillPath + "SKILL.md":           SkillSHA256,
+		SkillPath + "schema.input.json":  "63663fd2705dc2da5613c3db3c0489c1dce618ba143c550a8546cca390547e97",
 		SkillPath + "schema.output.json": op.OutputHash,
-		SkillSyncPath: "fa52b35b95a3b9b6dc04a8ee15b0afecc48174b2f171caf306cc2c0a09ff7efb",
-		RoutingPath: "d10b8b4f9944b2666fb162b970cde3a495d4352ef81e7269e5e82e2141a307b0",
+		SkillSyncPath:                    "fa52b35b95a3b9b6dc04a8ee15b0afecc48174b2f171caf306cc2c0a09ff7efb",
+		RoutingPath:                      "d10b8b4f9944b2666fb162b970cde3a495d4352ef81e7269e5e82e2141a307b0",
 	} {
 		raw, err := readAsset(root, path)
 		if err != nil || Digest(raw) != hash {
@@ -46,9 +46,9 @@ func Tool(capability, contract, implementation string) evidence.ToolDependency {
 	op, _ := Lookup(Read)
 	return evidence.ToolDependency{
 		DependencyKey: "spu_status", ToolKey: Read, Version: ContractVersion,
-		InputSchema: evidence.ToolSchemaRef{ID: "powerx://" + Read + "/input/v1", SHA256: "sha256:" + op.InputHash},
+		InputSchema:  evidence.ToolSchemaRef{ID: "powerx://" + Read + "/input/v1", SHA256: "sha256:" + op.InputHash},
 		OutputSchema: evidence.ToolSchemaRef{ID: "powerx://" + Read + "/output/v1", SHA256: "sha256:" + op.OutputHash},
-		Permission: evidence.ToolPermission{Actor: "service_actor", Code: op.Permission()},
+		Permission:   evidence.ToolPermission{Actor: "service_actor", Code: op.Permission()},
 		Binding: evidence.ToolBinding{Kind: "capability", Protocol: "core_internal", CapabilityUUID: capability,
 			ContractUUID: contract, ProviderVersion: Version, ImplementationSHA256: implementation},
 	}
@@ -69,8 +69,8 @@ func Definition(t evidence.ToolDependency) map[string]any {
 // ParseDefinition only accepts the reviewed route and a single fixed V5 dependency.
 func ParseDefinition(raw []byte) (evidence.ToolDependency, error) {
 	var definition struct {
-		Schema string `json:"schema"`
-		Executor json.RawMessage `json:"executor"`
+		Schema       string                    `json:"schema"`
+		Executor     json.RawMessage           `json:"executor"`
 		Requirements evidence.ToolRequirements `json:"tool_dependencies"`
 	}
 	if utils.DecodeStrictJSON(raw, &definition) != nil || len(definition.Requirements.Tools) != 1 {

@@ -24,7 +24,7 @@ import (
 )
 
 type statusDispatcher struct {
-	db *gorm.DB
+	db        *gorm.DB
 	forwarder *adapter.Forwarder
 }
 

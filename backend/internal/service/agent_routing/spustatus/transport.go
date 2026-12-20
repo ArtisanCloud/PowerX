@@ -17,13 +17,13 @@ import (
 // Request is constructed only after the catalog, tenant adapter and operation
 // binding have been checked. No URL, identity assertion or headers are inputs.
 type Request struct {
-	ID, Code, ObjectVersion string
+	ID, Code, ObjectVersion          string
 	Tenant, Agent, Operation, Object uuid.UUID
 }
 
 type Access struct {
 	Principal
-	Proof plugin_mgr.PinnedHTTPIdentity
+	Proof   plugin_mgr.PinnedHTTPIdentity
 	Runtime plugin_mgr.PinnedHTTPRuntime
 }
 
@@ -31,7 +31,7 @@ type Recheck func(context.Context) (Access, error)
 
 type Forwarder struct {
 	issuer string
-	key []byte
+	key    []byte
 }
 
 func NewForwarder(issuer, secret string) *Forwarder {

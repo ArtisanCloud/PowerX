@@ -1743,7 +1743,7 @@ type pluginMetadata struct {
 }
 
 type catalogCapability struct {
-	routingProtocol *models.ProtocolBinding
+	routingProtocol   *models.ProtocolBinding
 	ID                string                        `json:"id"`
 	CapabilityIDAlias string                        `json:"capability_id"`
 	Type              string                        `json:"-"`

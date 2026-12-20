@@ -67,11 +67,11 @@ func TestSPUStatusDelegationBindsOnlyFinalBytes(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, verified.Valid)
 			require.Equal(t, []any{"service"}, claims["plats"])
-			require.Equal(t, []any{"plugin:"+spu.Plugin}, claims["aud"])
+			require.Equal(t, []any{"plugin:" + spu.Plugin}, claims["aud"])
 			require.Equal(t, a.Tenant.String(), claims["tid"])
 			require.Equal(t, []any{op.LocalPermission}, claims["permission_codes"])
 			require.NotEmpty(t, claims["sub"])
-			require.LessOrEqual(t, claims["exp"].(float64) - claims["iat"].(float64), 10.0)
+			require.LessOrEqual(t, claims["exp"].(float64)-claims["iat"].(float64), 10.0)
 			for _, k := range []string{"uid", "mid", "is_root", "uid_n", "mid_n", "roles", "email"} {
 				require.NotContains(t, claims, k)
 			}
@@ -89,7 +89,7 @@ func TestSPUStatusDelegationBindsOnlyFinalBytes(t *testing.T) {
 			if op.ID == spu.Inspect {
 				require.True(t, spu.Match(in.Body, body))
 				return json.Marshal(map[string]any{"tenant_uuid": a.Tenant, "object_uuid": obj, "object_version": version, "allowed": true,
-					"minimum": map[string]any{"effect":"read","risk":"low","approval":false,"confirmation":false}})
+					"minimum": map[string]any{"effect": "read", "risk": "low", "approval": false, "confirmation": false}})
 			}
 			body["object_uuid"], body["object_version"] = obj, version
 			require.True(t, spu.Match(in.Body, body))
@@ -97,7 +97,7 @@ func TestSPUStatusDelegationBindsOnlyFinalBytes(t *testing.T) {
 				"receipt_uuid": uuid.New(), "value": "draft", "status": "completed"})
 		})
 		checks := 0
-		out, err := f.Invoke(ctx, r, func(context.Context) (Access, error) {checks++; return live, nil})
+		out, err := f.Invoke(ctx, r, func(context.Context) (Access, error) { checks++; return live, nil })
 		require.NoError(t, err)
 		require.Equal(t, 2, checks)
 		require.NotNil(t, out)
@@ -108,30 +108,30 @@ func TestSPUStatusDelegationBindsOnlyFinalBytes(t *testing.T) {
 func TestSPUStatusScopeAndRevocation(t *testing.T) {
 	live, a, path := testScope(t)
 	f := NewForwarder("test-issuer", uuid.NewString())
-	r := Request{ID: spu.Read, Tenant: a.Tenant, Agent: a.Agent, Code: a.Code, Object: uuid.New(), Operation: uuid.New(), ObjectVersion: strings.Repeat("a",64)}
+	r := Request{ID: spu.Read, Tenant: a.Tenant, Agent: a.Agent, Code: a.Code, Object: uuid.New(), Operation: uuid.New(), ObjectVersion: strings.Repeat("a", 64)}
 	var sent int
 	live.Runtime = transportFunc(func(in plugin_mgr.PinnedHTTPRequest) ([]byte, error) {
 		sent++
 		require.NoError(t, os.Remove(path))
 		return json.Marshal(map[string]any{"tenant_uuid": a.Tenant, "object_uuid": r.Object, "operation_uuid": r.Operation,
-			"receipt_uuid": uuid.New(), "value": "draft", "status":"completed"})
+			"receipt_uuid": uuid.New(), "value": "draft", "status": "completed"})
 	})
 	ctx := context.Background()
-	recheck := func(context.Context) (Access, error) {return live, nil}
+	recheck := func(context.Context) (Access, error) { return live, nil }
 	require.NoError(t, r.CheckDisclosure(ctx, recheck))
 	for _, mutate := range []func(*Access){
-		func(l *Access){ l.User = uuid.New() }, func(l *Access){ l.Member = uuid.New() },
-		func(l *Access){ l.Agent = uuid.New() }, func(l *Access){ l.Tenant = uuid.New() },
-		func(l *Access){ l.Env = "prod" }, func(l *Access){ l.Revision = "replaced" },
-		func(l *Access){ l.Installation = uuid.New() }, func(l *Access){ l.Proof.Version = "0.4.14" },
-		func(l *Access){ l.Proof.ImplementationSHA256 = "" },
+		func(l *Access) { l.User = uuid.New() }, func(l *Access) { l.Member = uuid.New() },
+		func(l *Access) { l.Agent = uuid.New() }, func(l *Access) { l.Tenant = uuid.New() },
+		func(l *Access) { l.Env = "prod" }, func(l *Access) { l.Revision = "replaced" },
+		func(l *Access) { l.Installation = uuid.New() }, func(l *Access) { l.Proof.Version = "0.4.14" },
+		func(l *Access) { l.Proof.ImplementationSHA256 = "" },
 	} {
 		altered := live
 		mutate(&altered)
-		_, err := f.Invoke(ctx, r, func(context.Context) (Access,error){ return altered,nil })
+		_, err := f.Invoke(ctx, r, func(context.Context) (Access, error) { return altered, nil })
 		require.ErrorIs(t, err, spu.ErrUnavailable)
 	}
-	for _, code := range []string{"PX-DEMO-0010", "PX-DEMO-00", "px-demo-001", "*", a.Code+" ", "a\u0000b","\ufffd",strings.Repeat("界",121)} {
+	for _, code := range []string{"PX-DEMO-0010", "PX-DEMO-00", "px-demo-001", "*", a.Code + " ", "a\u0000b", "\ufffd", strings.Repeat("界", 121)} {
 		other := r
 		other.Code = code
 		_, err := f.Invoke(ctx, other, recheck)
@@ -141,11 +141,11 @@ func TestSPUStatusScopeAndRevocation(t *testing.T) {
 	out, err := f.Invoke(ctx, r, recheck)
 	require.ErrorIs(t, err, spu.ErrUnavailable)
 	require.Nil(t, out)
-	require.Equal(t,1,sent)
+	require.Equal(t, 1, sent)
 	require.Error(t, r.CheckDisclosure(ctx, recheck))
 	_, err = f.Invoke(ctx, r, recheck)
 	require.Error(t, err)
-	require.Equal(t,1,sent)
+	require.Equal(t, 1, sent)
 }
 
 func TestSPUStatusNoForwardedDecisionOrMalformedResponse(t *testing.T) {
@@ -156,17 +156,17 @@ func TestSPUStatusNoForwardedDecisionOrMalformedResponse(t *testing.T) {
 		`{"ready_to_execute":true,"url":"https://example.invalid"}`,
 	} {
 		out, err := r.result([]byte(raw))
-		require.Nil(t,out)
-		require.Error(t,err)
+		require.Nil(t, out)
+		require.Error(t, err)
 	}
-	r = Request{ID: spu.Read, Tenant: uuid.New(), Operation:uuid.New(), Object:uuid.New()}
-	for key, bad := range map[string]any{"operation_uuid":uuid.New(),"tenant_uuid":uuid.New(),"object_uuid":uuid.New(),"receipt_uuid":uuid.Nil,"status":"draft","value":"other","token":"forbidden"} {
-		response := map[string]any{"tenant_uuid":r.Tenant,"operation_uuid":r.Operation,"object_uuid":r.Object,"receipt_uuid":uuid.New(),"status":"completed","value":"draft"}
-		response[key]=bad
+	r = Request{ID: spu.Read, Tenant: uuid.New(), Operation: uuid.New(), Object: uuid.New()}
+	for key, bad := range map[string]any{"operation_uuid": uuid.New(), "tenant_uuid": uuid.New(), "object_uuid": uuid.New(), "receipt_uuid": uuid.Nil, "status": "draft", "value": "other", "token": "forbidden"} {
+		response := map[string]any{"tenant_uuid": r.Tenant, "operation_uuid": r.Operation, "object_uuid": r.Object, "receipt_uuid": uuid.New(), "status": "completed", "value": "draft"}
+		response[key] = bad
 		raw, err := json.Marshal(response)
-		require.NoError(t,err)
+		require.NoError(t, err)
 		out, err := r.result(raw)
-		require.ErrorIs(t,err,spu.ErrUnavailable)
-		require.Nil(t,out)
+		require.ErrorIs(t, err, spu.ErrUnavailable)
+		require.Nil(t, out)
 	}
 }

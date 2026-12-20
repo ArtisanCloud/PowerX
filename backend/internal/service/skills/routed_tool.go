@@ -64,7 +64,7 @@ func emptyOptions(raw []byte) bool {
 // RoutedSkill is the identity included in the route snapshot. An updated
 // revision or a replaced executable requires a fresh, reviewed publication.
 type RoutedSkill struct {
-	Registry, Revision uuid.UUID
+	Registry, Revision       uuid.UUID
 	Checksum, Implementation string
 }
 

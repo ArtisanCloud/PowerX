@@ -33,13 +33,13 @@ const (
 
 // DependencyCheckInput 由服务端传入阶段与 Agent，身份权限只从可信请求上下文读取。
 type DependencyCheckInput struct {
-	TenantUUID string
-	Stage      DependencyStage
-	Env        string
-	AgentID    uint64
-	Definition map[string]any
+	TenantUUID        string
+	Stage             DependencyStage
+	Env               string
+	AgentID           uint64
+	Definition        map[string]any
 	skillID, checksum string
-	routed bool
+	routed            bool
 }
 
 // V2 DTO 与可信执行边界共享，避免预检和回执分别维护协议。

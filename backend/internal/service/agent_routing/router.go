@@ -155,7 +155,7 @@ type option struct {
 }
 
 type goal struct {
-	SkillPin string `json:",omitempty"`
+	SkillPin   string `json:",omitempty"`
 	Activation string `json:",omitempty"`
 	ID         string
 	Decision   r.Decision
