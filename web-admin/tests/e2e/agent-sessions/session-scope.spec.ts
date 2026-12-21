@@ -90,9 +90,9 @@ for (const viewport of [
       params: Record<string, string>;
       body?: any;
     }[] = [];
-    await context.routeWebSocket(/\/api\/ws(?:\?|$)/, (socket) =>
-      socket.close(),
-    );
+    // Both the event bus and the chat connection probe use synthetic auth here.
+    // Keep all sockets in this test context off the running gateway.
+    await context.routeWebSocket(/.*/, (socket) => socket.close());
     await context.route("**/api/**", async (route) => {
       const request = route.request(),
         url = new URL(request.url()),
