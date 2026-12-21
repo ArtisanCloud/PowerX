@@ -1,5 +1,6 @@
 """Exercise the real release files and transaction logic, never a live service."""
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
+import fcntl
 import hashlib
 import io
 import json
@@ -17,13 +18,107 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+class Registry:
+    """Fake the CLI boundary including generation, delivery and replay semantics."""
+    def __init__(self, case, svc):
+        self.svc = svc
+        self.case = case
+        self.calls = []
+        self.rows = {}
+        self.failures = {}
+        self.events = {}
+        self.generation = 0
+        self.refs = dict(current=None, previous=None, protected=[])
+        dev.CLIENT_DIR.mkdir(mode=0o700)
+        dev.save(dev.client_path(svc), dict(token='never-log'))
+        self.run = subprocess.run
+        case.enterContext(patch.object(subprocess, 'run', self.invoke))
+
+    def changes(self):
+        return [r for r in self.calls if r['action'] != 'status']
+
+    def register(self, version, *, linked=True):
+        name = version['name']
+        origin = str(dev.BUILD/('artifacts-' + name[-8:]))
+        self.rows[name] = dict(job_id=version['job_id'], tool_id=version['tool_id'],
+                               resource_id=digest(name.encode())[:32], revision=version['upload_sha256'],
+                               released=1, derived_from=None, transferred=2 if linked else None, removed=None,
+                               release=name if linked else None, origin=origin,
+                               path=str(dev.release(self.svc, name)) if linked else origin)
+        return self.rows[name]
+
+    def invoke(self, args, **kw):
+        if args[0] != dev.RESOURCE_CLI:
+            return self.run(args, **kw)
+        self.case.assertEqual(args[1:], ['artifact', '--client', str(dev.client_path(self.svc))])
+        req = json.loads(kw['input'])
+        self.calls.append(req)
+        action = req['action']
+        if action != 'status':
+            self.case.assertFalse(dev.PENDING.exists())
+            with (dev.ROOT/'.switch.lock').open('rb') as lock:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        root = dev.ROOT/'dev'/self.svc/'releases'
+        result = dict(version=1, action=action, project='PowerX', instance='dev', component=self.svc,
+                      generation=self.generation, references=self.refs)
+        faults = self.failures.get(action, [])
+        fault = faults.pop(0) if faults else None
+        if fault == 'denied':
+            return subprocess.CompletedProcess(args, 125, b'never-log', b'never-log')
+        if action == 'status':
+            result['root'] = str(root)
+            for key in ('job_id', 'release'):
+                if key in req:
+                    result['artifacts'] = [v for v in self.rows.values() if v[key] == req[key]]
+        elif req['request_id'] in self.events:
+            previous, ack = self.events[req['request_id']]
+            self.case.assertEqual(req, previous)
+            result = dict(ack, replayed=True)
+        else:
+            if fault == 'conflict':
+                self.generation += 1
+            if req['generation'] != self.generation:
+                return subprocess.CompletedProcess(args, 125, b'', 'xdocker-resource: 登记已变化，请查询后重新核对\n'.encode())
+            if action == 'sync':
+                self.refs, slots = dev.snapshot(self.svc)
+                for v in (slots.get('current'), slots.get('previous')):
+                    if v and v.get('job_id') and v['name'] not in self.rows and fault != 'unlinked':
+                        self.register(v)
+                result.update(references=self.refs, evidence=dict(linked=[]))
+            else:
+                self.case.assertIn(action, ('removed', 'core-reconcile'))
+                if action == 'core-reconcile':
+                    self.case.assertEqual(req['update'], req['cleanup'])
+                    tx = dev.read(dev.ARCHIVE/req['update']/'switch.json')
+                    self.case.assertIn(tx['result'], ('unchanged', 'restored'))
+                    self.case.assertEqual(tx['cleanup'], 'removed')
+                    self.case.assertEqual(tx['cleanup_target'], tx['candidate'])
+                    name = tx['candidate']['name']
+                else:
+                    name = req['release']
+                    self.case.assertTrue(self.rows[name]['transferred'])
+                row = self.rows[name]
+                for key in ('resource_id', 'revision', 'job_id', 'tool_id'):
+                    self.case.assertEqual(req[key], row[key])
+                self.case.assertFalse(os.path.lexists(root/name))
+                self.case.assertNotIn(name, [self.refs['current'], self.refs['previous'], *self.refs['protected']])
+                row.update(transferred=2, removed=3, release=name, path=str(root/name))
+                result.update(row)
+            self.generation += 1
+            result.update(generation=self.generation, request_id=req['request_id'], replayed=False, at=3)
+            self.events[req['request_id']] = req, result
+        if fault == 'timeout':
+            raise subprocess.TimeoutExpired(args, 12)
+        return subprocess.CompletedProcess(args, 0, dev.encoded(result), b'')
+
+
 class HomeSwitchTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name).resolve()
         for name, path in dict(ROOT=root, STATE=root/'versions.json', PENDING=root/'pending.json',
-                               BUILD=root/'build', ARCHIVE=root/'archive').items():
+                               BUILD=root/'build', ARCHIVE=root/'archive', CLIENT_DIR=root/'clients').items():
             self.enterContext(patch.object(dev, name, path))
         dev.BUILD.mkdir()
         dev.ARCHIVE.mkdir()
@@ -46,6 +141,7 @@ class HomeSwitchTest(unittest.TestCase):
 
         self.enterContext(patch.object(dev, 'run', side_effect=command))
         self.enterContext(redirect_stdout(io.StringIO()))
+        self.enterContext(patch.object(dev, 'RESOURCE_CLI', str(root/'mock-resource')))
         state = {}
         for svc in dev.COMPONENTS:
             src, target, version = dev.prepare(svc, *self.build(1, svc))
@@ -138,6 +234,9 @@ class HomeSwitchTest(unittest.TestCase):
         self.assertEqual(self.restarts(), ['backend'] * 4)
         self.assertEqual(len(list(dev.ARCHIVE.glob('*/switch.json'))), 4)
         self.assertFalse(dev.PENDING.exists())
+        self.assertFalse(list(dev.ROOT.glob('artifact-*')))
+        self.invoke('sync', 'backend')
+        self.assertFalse(list(dev.ROOT.glob('artifact-*')))
 
     def test_no_change_does_not_overwrite_rollback(self):
         self.update(2)
@@ -146,6 +245,191 @@ class HomeSwitchTest(unittest.TestCase):
         self.assertEqual(dev.STATE.read_bytes(), state)
         self.assertEqual(self.releases(), ['00000001', '00000002'])
         self.assertEqual(self.restarts(), ['backend'])
+
+    def test_sync_rollback_pins_and_no_status_side_effects(self):
+        cli = Registry(self, 'backend')
+        self.invoke('status')
+        self.assertFalse(cli.calls)
+        args = self.build(2)
+        version = dev.prepare('backend', *args)[2]
+        rid = digest(version['name'].encode())[:32]
+        self.invoke('update', 'backend', dev.file_sha(dev.STATE), *args, rid)
+        slots = dev.read(dev.STATE)['backend']
+        self.assertEqual(slots['current']['resource_id'], rid)
+        first, second = slots['previous']['name'], slots['current']['name']
+        self.assertEqual(cli.refs, dict(current=second, previous=first, protected=[]))
+        self.invoke('rollback', 'backend', dev.file_sha(dev.STATE))
+        self.assertEqual(cli.refs, dict(current=first, previous=second, protected=[]))
+        dev.save(dev.ROOT/'protected.json', dict(backend=[second]))
+        self.invoke('sync', 'backend')
+        self.assertEqual(cli.refs['protected'], [second])
+        self.update(3)
+        self.assertTrue((dev.ROOT/'dev/backend/releases'/second).is_dir())
+        self.assertEqual([r['action'] for r in cli.changes()], ['sync']*4)
+        self.assertEqual(self.restarts(), ['backend']*3)
+
+    def test_sync_multistep_restore_confirms_only_retired(self):
+        cli = Registry(self, 'web-admin')
+        args = self.rehearsal()
+        self.invoke(*args)
+        self.assertEqual([r['job_id'] for r in cli.changes() if r['action'] == 'removed'],
+                         [f'{i:032x}' for i in (3, 5, 4)])
+        self.assertEqual(dev.file_sha(dev.STATE), args[3])
+        self.assertEqual(cli.refs['current'][-8:], '00000002')
+        self.assertEqual(cli.refs['previous'][-8:], '00000001')
+
+    def test_ambiguous_job_kept_for_review(self):
+        cli = Registry(self, 'backend')
+        args = self.build(2, same_as=1)
+        v = dev.prepare('backend', *args)[2]
+        row = cli.register(v, linked=False)
+        cli.rows['another'] = dict(row, resource_id='f'*32)
+        with self.assertRaisesRegex(RuntimeError, 'Retry only'):
+            self.invoke('update', 'backend', dev.file_sha(dev.STATE), *args)
+        self.assertEqual([r['action'] for r in cli.changes()], ['sync'])
+        self.assertTrue(dev.release('backend', v['name']).is_dir())
+        self.assertEqual(dev.read(next(dev.ARCHIVE.glob('*/switch.json')))['cleanup'], 'retained-artifact-review')
+        self.assertEqual(self.restarts(), [])
+
+    def test_same_archive_candidate_replay(self):
+        cli = Registry(self, 'backend')
+        args = self.build(2, same_as=1)
+        v = dev.prepare('backend', *args)[2]
+        row = cli.register(v, linked=False)
+        cli.rows['another'] = dict(row, resource_id='f'*32, origin=row['origin']+'-unrelated')
+        cli.failures['core-reconcile'] = ['timeout']
+        with self.assertRaisesRegex(RuntimeError, 'Retry only'):
+            self.invoke('update', 'backend', dev.file_sha(dev.STATE), *args)
+        with patch.object(dev, 'retire', side_effect=AssertionError):
+            self.invoke('sync', 'backend')
+        first, replay = [r for r in cli.changes() if r['action'] == 'core-reconcile']
+        self.assertEqual(first, replay)
+        self.assertEqual(self.restarts(), [])
+
+    def test_sync_after_health_failure_preserves_error(self):
+        cli = Registry(self, 'web-admin')
+        args = self.build(2, 'web-admin')
+        cli.register(dev.prepare('web-admin', *args)[2], linked=False)
+        original = dev.run
+
+        def reject(*args, **kwargs):
+            if '--check' in args:
+                raise RuntimeError('invalid admin')
+            return original(*args, **kwargs)
+
+        with patch.object(dev, 'run', side_effect=reject):
+            with self.assertRaisesRegex(RuntimeError, 'invalid admin'):
+                self.invoke('update', 'web-admin', dev.file_sha(dev.STATE), *args)
+        self.assertEqual([r['action'] for r in cli.changes()], ['sync', 'core-reconcile'])
+        self.assertEqual(self.restarts(), [])
+
+    def test_retry_after_lost_removal_ack(self):
+        cli = Registry(self, 'backend')
+        self.update(2)
+        cli.failures['removed'] = ['timeout']
+        with self.assertRaisesRegex(RuntimeError, 'Retry only'):
+            self.update(3)
+        marker, = dev.reports('backend').iterdir()
+        log = dev.ARCHIVE/marker.name/'artifact.json'
+        request = dev.read(log)['request']
+        self.assertEqual(request['action'], 'removed')
+        self.assertFalse(dev.PENDING.exists())
+        self.assertEqual(self.restarts(), ['backend']*2)
+        calls = len(cli.calls)
+        with redirect_stdout(io.StringIO()) as out:
+            self.invoke('status', '--json')
+        self.assertEqual(json.loads(out.getvalue())['backend']['artifact_pending'], 1)
+        self.assertEqual(len(cli.calls), calls)
+        dev.save(dev.ROOT/'protected.json', dict(backend=[cli.refs['current']]))
+        with patch.object(dev, 'retire', side_effect=AssertionError), patch.object(dev, 'inspect_instance') as ins:
+            self.invoke('sync', 'backend')
+            ins.assert_not_called()
+        self.assertEqual([r for r in cli.changes() if r['action'] == 'removed'], [request, request])
+        self.assertEqual(dev.read(log)['result'], 'confirmed')
+        self.assertFalse(marker.exists())
+        self.assertEqual(cli.refs['protected'], [cli.refs['current']])
+        self.assertEqual(self.restarts(), ['backend']*2)
+
+    def test_missing_credentials_after_enrollment_do_not_drop_receipts(self):
+        cli = Registry(self, 'backend')
+        self.update(2)
+        key = dev.client_path('backend')
+        key.unlink()
+        with self.assertRaisesRegex(RuntimeError, 'Retry only'):
+            self.update(3)
+        self.assertEqual(self.releases(), ['00000001', '00000002', '00000003'])
+        dev.save(key, {})
+        key.chmod(0o644)
+        with self.assertRaisesRegex(RuntimeError, 'Retry only'):
+            self.invoke('sync', 'backend')
+        key.chmod(0o600)
+        self.invoke('sync', 'backend')
+        self.assertEqual([r['action'] for r in cli.changes()], ['sync', 'sync'])
+        self.assertEqual(self.releases(), ['00000001', '00000002', '00000003'])
+
+    def test_resource_mismatch_keeps_pending_without_restarting_again(self):
+        cli = Registry(self, 'web-admin')
+        args = self.build(2, 'web-admin')
+        with self.assertRaisesRegex(RuntimeError, 'Retry only'):
+            self.invoke('update', 'web-admin', dev.file_sha(dev.STATE), *args, 'a'*32)
+        marker, = dev.reports('web-admin').iterdir()
+        audit = dev.read(dev.ARCHIVE/marker.name/'artifact.json')
+        self.assertIn('resource mismatch', audit['error'])
+        self.assertEqual([r['action'] for r in cli.changes()], ['sync'])
+        self.assertEqual(self.restarts(), ['web-admin'])
+
+    def test_pending_switch_blocks_explicit_sync(self):
+        cli = Registry(self, 'backend')
+        dev.save(dev.PENDING, {})
+        with self.assertRaisesRegex(RuntimeError, 'Interrupted'):
+            self.invoke('sync', 'backend')
+        self.assertFalse(cli.calls)
+        self.assertFalse(list(dev.ARCHIVE.iterdir()))
+
+    def test_generation_conflict_rechecks_and_stops(self):
+        cli = Registry(self, 'backend')
+        cli.failures['sync'] = ['conflict']
+        self.update(2)
+        first, retry = cli.changes()
+        self.assertNotEqual(first['request_id'], retry['request_id'])
+        self.assertEqual(retry['generation'], first['generation']+1)
+        self.assertEqual([r['action'] for r in cli.calls[:4]], ['status', 'sync'] * 2)
+        cli.failures['sync'] = ['conflict']*2
+        with self.assertRaisesRegex(RuntimeError, 'Retry only'):
+            self.invoke('sync', 'backend')
+        self.assertEqual(len(cli.changes()), 4)
+        self.invoke('sync', 'backend')
+        self.assertEqual(self.restarts(), ['backend'])
+
+    def test_denial_redacted_unlinked_and_changed_evidence(self):
+        cli = Registry(self, 'backend')
+        cli.failures['status'] = ['denied']
+        with redirect_stderr(io.StringIO()) as err, self.assertRaisesRegex(RuntimeError, 'Retry only'):
+            self.update(2)
+        marker, = dev.reports('backend').iterdir()
+        log = dev.ARCHIVE/marker.name/'artifact.json'
+        self.assertNotIn('never-log', log.read_text()+err.getvalue())
+        cli.failures['sync'] = ['unlinked']
+        with self.assertRaisesRegex(RuntimeError, 'Retry only'):
+            self.invoke('sync', 'backend')
+        self.assertIn('Unlinked', dev.read(log)['error'])
+        (log.parent/'switch.json').write_text('{}')
+        with self.assertRaisesRegex(RuntimeError, 'Retry only'):
+            self.invoke('sync', 'backend')
+        self.assertIn('receipt changed', dev.read(log)['error'])
+        self.assertEqual(len(cli.changes()), 1)
+
+    def test_recover_final_receipt_without_repeating_cleanup(self):
+        cli = Registry(self, 'backend')
+        self.update(2)
+        with patch.object(dev, 'complete', side_effect=InterruptedError), self.assertRaises(InterruptedError):
+            self.update(3)
+        self.assertTrue(dev.PENDING.exists())
+        with patch.object(dev, 'retire', side_effect=AssertionError):
+            self.invoke('recover')
+            self.invoke('recover')
+        self.assertEqual([r['action'] for r in cli.changes()], ['sync', 'sync', 'removed'])
+        self.assertEqual(self.restarts(), ['backend']*2)
 
     def test_admin_only(self):
         self.update(2, 'web-admin')
@@ -468,6 +752,7 @@ class LauncherTest(unittest.TestCase):
         self.stub('powerx-build', """
 echo "$@" >> "$HOME/calls"
 echo 'XDocker task {"project": "PowerX", "job_id": "0123456789abcdef0123456789abcdef"}'
+if [ -n "$RESOURCE" ]; then echo "$RESOURCE" >&2; fi
 echo 'Home artifacts: /data/runtime/home-build-1000/artifacts-0123abcd'
 echo "$SUM  SHA256SUMS"
 if [ -n "$DUP" ]; then echo 'Home artifacts: /data/runtime/home-build-1000/artifacts-aaaaaaaa'; fi
@@ -504,6 +789,17 @@ exit "$RESULT"
         self.assertFalse(self.launch('status', '--json;bad', code=2))
         self.env['TOOL_SHA'] = '0'*64
         self.assertFalse(self.launch('status', code=1))
+
+    def test_artifact_sync_and_optional_resource(self):
+        calls = self.launch('sync', 'web-admin')
+        self.assertEqual(calls.splitlines(), ['-IB /data/runtime/powerx-home/home_dev.py sync web-admin'])
+        self.assertFalse(self.launch('sync', 'backend;bad', code=2))
+        key = 'XDocker artifact resource: ' + 'a'*32
+        self.env['RESOURCE'] = key
+        self.assertIn('0123456789abcdef0123456789abcdef ' + 'a'*32, self.launch('update', 'backend'))
+        for invalid in (key + '\n' + key, key + ';bad', key[:-1]):
+            self.env['RESOURCE'] = invalid
+            self.assertNotIn('--unit=', self.launch('update', 'backend', code=1))
 
     def test_restore_arguments_never_start_a_build_or_pass_shell_text(self):
         tx = '20261220-120000-dev-' + 'a'*32
