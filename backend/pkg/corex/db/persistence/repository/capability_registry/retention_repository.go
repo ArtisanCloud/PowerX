@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -226,12 +228,21 @@ func (r *RetentionRepository) BatchWindow(ctx context.Context, c RetentionCutoff
 				}
 			}
 		}
-		// 先删过期终态审计；关联通知尚未到期、来源不明或仍待核实时保护链路。
+		// 无订阅者的成功技术通知需与审计成对核验，其余仍按原通知期限保护。
+		verified, err := verifiedUnrouted(tx, traceKeys, c, apply, &progress)
+		if err != nil {
+			return err
+		}
 		var traces []m.InvocationTrace
 		tq := registered(tx.Model(&m.InvocationTrace{}).Table(m.InvocationTrace{}.TableName()+" AS tr"), "tr").Select("tr.id,tr.uuid,tr.tenant_uuid,tr.event_publication_id,tr.completed_at,tr.status").Where("tr.id IN ?", traceKeys).Where("tr.record_class = ? AND tr.completed_at IS NOT NULL", m.InvocationAuditClass).
 			Where("((tr.status IN ? AND tr.completed_at < ?) OR (tr.status IN ? AND tr.completed_at < ?))", []string{"completed", "success", "succeeded"}, c.Success, []string{"failed", "error", "denied"}, c.Failure)
 		eligiblePublication := eventExpired(tx.Unscoped().Model(&m.CapabilityEventPublication{}).Table(m.CapabilityEventPublication{}.TableName()+" AS valid_pub").Select("1").Where("valid_pub.uuid=tr.event_publication_id AND valid_pub.tenant_uuid=tr.tenant_uuid"), "valid_pub", c)
-		tq = tq.Where("tr.event_publication_id IS NULL OR EXISTS (?)", eligiblePublication)
+		tq = tq.Where("tr.id <= ?", progress.Next.Traces)
+		if len(verified) > 0 {
+			tq = tq.Where("tr.event_publication_id IS NULL OR EXISTS (?) OR tr.id IN ?", eligiblePublication, slices.Collect(maps.Keys(verified)))
+		} else {
+			tq = tq.Where("tr.event_publication_id IS NULL OR EXISTS (?)", eligiblePublication)
+		}
 		if apply {
 			tq = tq.Clauses(lock)
 		}
@@ -243,7 +254,7 @@ func (r *RetentionRepository) BatchWindow(ctx context.Context, c RetentionCutoff
 		}
 		linkedIDs := make([]uuid.UUID, 0, len(traces))
 		for _, tr := range traces {
-			if tr.EventPublicationID != nil {
+			if _, paired := verified[int64(tr.ID)]; !paired && tr.EventPublicationID != nil {
 				linkedIDs = append(linkedIDs, *tr.EventPublicationID)
 			}
 		}
@@ -262,7 +273,12 @@ func (r *RetentionRepository) BatchWindow(ctx context.Context, c RetentionCutoff
 			eligibleIDs[e.TenantUUID+e.UUID.String()] = int64(e.ID)
 		}
 		var previewTraceIDs []int64
+		var pairs []unroutedResult
 		for _, tr := range traces {
+			if pair, ok := verified[int64(tr.ID)]; ok {
+				pairs = append(pairs, pair)
+				continue
+			}
 			if tr.EventPublicationID != nil {
 				id, ok := eligibleIDs[tr.TenantUUID+tr.EventPublicationID.String()]
 				if !ok {
@@ -283,6 +299,19 @@ func (r *RetentionRepository) BatchWindow(ctx context.Context, c RetentionCutoff
 				}
 			}
 		}
+		if apply && len(pairs) > 0 {
+			if err := deleteUnrouted(tx, pairs); err != nil {
+				return err
+			}
+		}
+		out.Traces += int64(len(pairs))
+		out.Events += int64(len(pairs))
+		remaining := c.Limit - len(pairs)
+		if remaining == 0 {
+			// 本批通知额度已用完，不能跳过还未核验的独立通知。
+			progress.Next.Events = window.Before.Events
+			return nil
+		}
 		var events []m.CapabilityEventPublication
 		eq := registered(tx.Model(&m.CapabilityEventPublication{}).Table(m.CapabilityEventPublication{}.TableName()+" AS ep"), "ep")
 		eq = eventExpired(eq.Where("ep.id IN ?", eventKeys), "ep", c)
@@ -294,10 +323,10 @@ func (r *RetentionRepository) BatchWindow(ctx context.Context, c RetentionCutoff
 		if apply {
 			eq = eq.Clauses(lock)
 		}
-		if err := eq.Select("ep.id,ep.uuid,ep.tenant_uuid").Order("ep.id").Limit(c.Limit).Find(&events).Error; err != nil {
+		if err := eq.Select("ep.id,ep.uuid,ep.tenant_uuid").Order("ep.id").Limit(remaining).Find(&events).Error; err != nil {
 			return err
 		}
-		if len(events) == c.Limit && int64(events[len(events)-1].ID) < progress.Next.Events {
+		if len(events) == remaining && int64(events[len(events)-1].ID) < progress.Next.Events {
 			progress.Next.Events = max(window.Before.Events, int64(events[len(events)-1].ID))
 		}
 		for _, e := range events {

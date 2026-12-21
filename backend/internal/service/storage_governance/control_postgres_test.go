@@ -3,6 +3,7 @@ package storagegov
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -28,8 +29,9 @@ import (
 // 仅连接 Agent 自有临时实例；Redis 使用内存仿真，不连接日常服务。
 func ownedControlPostgres(t *testing.T) (*gorm.DB, *taskqueue.StreamDriver) {
 	t.Helper()
+	// 连接仍由 storagepg 验证。保留测试 DSN，使保留策略能绑定数据源。
 	pool := storagepg.Open(t)
-	db, err := gorm.Open(postgres.New(postgres.Config{Conn: pool}), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := gorm.Open(postgres.New(postgres.Config{Conn: pool, DSN: os.Getenv("POWERX_STORAGE_CONTROL_TEST_DSN")}), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
 	pool.SetMaxOpenConns(16)
 	old := coremodel.PowerXSchema
