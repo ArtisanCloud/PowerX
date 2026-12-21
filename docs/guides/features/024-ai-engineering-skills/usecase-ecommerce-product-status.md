@@ -132,6 +132,15 @@ flowchart LR
 
 普通用户做到这里即可，记录测试租户、智能体 Key、测试编码、两次时间和状态。若角色本来无权访问测试商品，只记录拒绝提示，不能要求他人把商品内容贴出来。
 
+**没有拿到商品状态时**，先读对话中的提示。打开原会话和复制回复应得到相同的说明，刷新不会再查询商品。遇到下面的情况，无需反复点发送。
+
+| 回复的大意 | 下一步 |
+| --- | --- |
+| 需要完整的 SPU 编码 | 从 SPU 列表的“编码”列复制完整编码，再提问 |
+| 没查到可以显示的记录 | 核对编码、当前租户和查看权限。仅凭这条提示无法判断某件商品是否存在 |
+| 暂时拿不到信息 | 请管理员检查智能体是否启用、是否已开通相应权限。“已连接”只表示聊天通道已连接 |
+| 暂不支持这类请求 | 电商 0.4.15 的首个技能只查单件商品状态。要看总数和最近更新的商品，可按第 10 节在后台查看 |
+
 <a id="trace-check"></a>
 
 ### 7.5 Root 核对调用证据
@@ -208,6 +217,7 @@ powerx-home test -- -count=1 -race -vet=all -v \
 
 | 环节 | 可核对的位置 |
 | --- | --- |
+| 对话提示与历史回读 | [回复选择](../../../../web-admin/app/utils/agent/businessReply.ts)、[消息显示与复制](../../../../web-admin/app/components/agent/MessageItem.vue)、[单元测试](../../../../web-admin/tests/unit/agent/business-reply.spec.ts)、[浏览器验收](../../../../web-admin/tests/e2e/agent-sessions/session-scope.spec.ts) |
 | 选择智能体、核对插件能力 | [智能体管理](../../../../web-admin/app/pages/settings/ai/agents.vue)、[插件能力](../../../../web-admin/app/pages/settings/ai/capability-registry.vue)、[查询客户端](../../../../web-admin/app/composables/api/services/capabilityRegistryService.ts) |
 | 管理端只读接口 | [路由](../../../../backend/internal/transport/http/admin/capability_registry/api.go)、[处理器](../../../../backend/internal/transport/http/admin/capability_registry/catalog_handler.go)、[返回字段](../../../../backend/internal/transport/http/admin/capability_registry/dto/dto.go) |
 | 商品查询 | 电商插件 0.4.14 的 `plugin.merged.yaml` 菜单、`web-admin/app/pages/product/spus/index.vue`、`backend/internal/contracts/commerce/product_configuration.go` |
@@ -216,6 +226,8 @@ powerx-home test -- -count=1 -race -vet=all -v \
 | 追踪与拒绝 | [追踪入口](../../../../web-admin/app/components/agent/MessageItem.vue)、[运行列表](../../../../web-admin/app/pages/agent/traces/index.vue)、[运行节点](../../../../backend/internal/server/agent/runtime/business_routing.go)、[同步与后台拒绝测试](../../../../backend/internal/server/agent/runtime/business_routing_test.go) |
 
 ## 10. 常见问题与排障
+
+- **想查商品总数和最新 10 件。** 有查看权限时打开 **电商中台 → 商品中心 → SPU 管理**，点 **重置**。如有类目标签，再点 **清除类目筛选**。选择 **10 / 页**，查看第一页和列表底部的“共 N 条记录”。默认按更新时间从新到旧排列。确认列表已加载成功后，再读取当前范围的总数。旧回复里的“已核验完成 0 项”仅统计任务完成数。
 
 - **升级安装包时报 413。** 把发生时间、目标版本和任务编号交给 Core 维护者，不要转发浏览器凭据。维护者先恢复原租户，核对原任务和 Home 上的交付包，再按[安装和失败恢复](../../develop/ecommerce-spu-status-core.md#install)操作。
 
@@ -229,6 +241,8 @@ powerx-home test -- -count=1 -race -vet=all -v \
 前置检查只读，关闭页面即可。接入后的对话会产生会话和执行记录。若发生越权、意外写入或错误路由，停止测试并保留运行记录。由获准的维护者暂停本次测试绑定，核对上一修订及原授权后按[接入指南](../../develop/agent-business-routing.md#routing-rebind)恢复。无需重装电商插件、修改真实商品或回退共享数据库。
 
 ## 12. 变更记录
+
+2026-12-21，Core 024。补充智能会话的查询提示、历史回读检查和商品列表查看步骤。
 
 2026-12-21，Core 024。补充站点上传超限的处理方式、两次真实对话与电商回执结果，说明验收后智能体状态和下一次开通步骤。
 

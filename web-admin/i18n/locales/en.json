@@ -5030,6 +5030,13 @@
       "selectModel": "Select model"
     },
     "chat": {
+      "businessReply": {
+        "noAnswer": "I couldn’t get a reliable result this time, so I can’t give you a definite answer yet.",
+        "unavailable": "I can’t access that information right now. Please ask an administrator to check that this agent is enabled and has the necessary permissions.",
+        "unsupported": "I can’t handle that request yet. Try rephrasing it or asking another agent.",
+        "noVisibleRecord": "I couldn’t find any records I can show you. Check your search criteria or viewing permissions.",
+        "spuCodeRequired": "Please send the full SPU code so I can check the product’s status."
+      },
       "legacySessions": "Legacy chats",
       "legacyReadOnlyTitle": "Legacy chats (read-only)",
       "legacyReadOnlyDescription": "These older chats could not be identified as individual chats or team tasks. Close this window to return to your conversation.",

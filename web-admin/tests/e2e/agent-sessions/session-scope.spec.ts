@@ -1,5 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { test, expect } from "@playwright/test";
+import { businessMeta } from "../../support/agentBusinessReply";
 
 for (const viewport of [
   { width: 1440, height: 1000 },
@@ -54,6 +55,15 @@ for (const viewport of [
         console.error("BROWSER_ERROR", message.text());
       }
     });
+    const question = "请列出最近更新的十件商品";
+    const unavailable = businessMeta();
+    const noVisibleRecord = businessMeta("blocked", "routing.object_denied");
+    const latestAt = new Date().toISOString();
+    const blockedTurn = [
+      { id: 215, role: "user", content: question, meta: {} },
+      { id: 216, role: "assistant", content: "目标 1 · 当前无法执行此操作", meta: unavailable },
+    ].map(message => ({ ...message, sessionId: 101, agentId: 8, createdAt: new Date().toISOString() }));
+    let submitted = 0;
     const sessions = [
       {
         id: 101,
@@ -202,6 +212,7 @@ for (const viewport of [
           const session = {
             id: 200 + sessions.length,
             title: "未命名会话",
+            latestAt,
             agentId: 8,
             sessionType: body.sessionType,
             teamId: body.teamId,
@@ -215,7 +226,7 @@ for (const viewport of [
               s.sessionType === url.searchParams.get("session_type") &&
               (s.sessionType !== "team" ||
                 String(s.teamId) === url.searchParams.get("team_id")),
-          ),
+          ).map(session => ({ ...session, latestAt })),
         });
       }
       const messages = path.match(/\/agents\/sessions\/(\d+)\/messages$/);
@@ -241,7 +252,30 @@ for (const viewport of [
               createdAt: new Date().toISOString(),
               meta: {},
             },
+            ...(session.id === 101 ? [
+              { id: 213, sessionId: 101, agentId: 8, role: "user", content: "查询示例商品的状态", createdAt: latestAt, meta: {} },
+              { id: 214, sessionId: 101, agentId: 8, role: "assistant", content: "目标 1 · 当前无法执行此操作", createdAt: latestAt, meta: noVisibleRecord },
+            ] : []),
+            ...(session.id === 101 && submitted ? blockedTurn : []),
           ],
+        });
+      }
+      if (path.endsWith("/agents/stream/sse") && url.searchParams.get("q") === question) {
+        submitted++;
+        const frame = (event: string, data: unknown) =>
+          `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+        return route.fulfill({
+          headers, contentType: "text/event-stream",
+          body: [
+            frame("meta", { session_id: "101", user_message_id: "215", assistant_message_id: 216 }),
+            frame("agent_run.task_failed", { payload: unavailable.run_state.tasks[1] }),
+            frame("final", {
+              success: false, metadata: unavailable,
+              data: { content: blockedTurn[1]!.content, response_envelope: unavailable.response_envelope },
+            }),
+            frame("agent_run.ended", { payload: { success: false } }),
+            frame("end", { success: false }),
+          ].join(""),
         });
       }
       if (path.endsWith("/agents/stream/sse"))
@@ -265,7 +299,8 @@ for (const viewport of [
       await expect(
         workspace.getByText("独立会话记录", { exact: true }),
       ).toBeVisible({ timeout: 20000 });
-      if (viewport.width < 768) {
+      const dismissMobileNav = async () => {
+        if (viewport.width >= 768) return;
         await expect(page.getByText("启动中…", { exact: true })).toHaveCount(0);
         const bounds = await collapse.boundingBox();
         if (bounds && bounds.x >= 0) await collapse.click();
@@ -275,7 +310,8 @@ for (const viewport of [
             return b ? b.x + b.width : 0;
           })
           .toBeLessThanOrEqual(2);
-      }
+      };
+      await dismissMobileNav();
       await expect(
         workspace.getByText("团队甲会话记录", { exact: true }),
       ).toHaveCount(0);
@@ -374,17 +410,7 @@ for (const viewport of [
       await expect(
         workspace.getByText("团队乙会话记录", { exact: true }),
       ).toBeVisible();
-      if (viewport.width < 768) {
-        await expect(page.getByText("启动中…", { exact: true })).toHaveCount(0);
-        const bounds = await collapse.boundingBox();
-        if (bounds && bounds.x >= 0) await collapse.click();
-        await expect
-          .poll(async () => {
-            const b = await page.getByRole("complementary").boundingBox();
-            return b ? b.x + b.width : 0;
-          })
-          .toBeLessThanOrEqual(2);
-      }
+      await dismissMobileNav();
       await expect(
         workspace.getByText("团队甲会话记录", { exact: true }),
       ).toHaveCount(0);
@@ -416,6 +442,41 @@ for (const viewport of [
         path: info.outputPath(`workspace-${viewport.width}.png`),
         fullPage: true,
       });
+
+      // The same decision has success=false in the stream and isError=false in history.
+      await page.goto("/agent/sessions");
+      const personal = workspace.getByText("独立会话记录", { exact: true });
+      const openPersonal = async () => {
+        await expect(personal).toBeVisible({ timeout: 20000 });
+        await dismissMobileNav();
+        await personal.click();
+        await expect(workspace.getByText("独立会话记录的回答")).toBeVisible();
+        await expect(workspace.getByText(/^我没查到可以显示的记录。/)).toBeVisible();
+        if (viewport.width < 768)
+          await workspace.getByRole("button", { name: "收缩面板", exact: true }).click();
+      };
+      await openPersonal();
+      await draft.fill(question);
+      await draft.press("Control+Enter");
+      const answer = workspace.getByText(/^我现在还没法获取这些信息。.*权限/);
+      for (const phase of ["live", "history"]) {
+        if (phase === "history") {
+          await page.reload();
+          await openPersonal();
+        }
+        await expect(answer).toBeVisible();
+        await expect(answer).toHaveCount(1);
+        await expect(workspace.getByText(/执行过程|已完成分析|已核验完成|原文报告值|复制追踪信息|目标 1 ·/)).toHaveCount(0);
+        await expect(draft).toBeEnabled();
+        expect(submitted).toBe(1);
+        // Opening an older turn can leave the last reply below the scroll area.
+        const jump = workspace.getByRole("button", { name: /回到底部|条新消息/ });
+        if (await jump.isVisible()) await jump.click();
+        await expect(answer).toBeInViewport({ ratio: 0.99 });
+        const rect = await answer.boundingBox();
+        expect(rect!.x + rect!.width).toBeLessThanOrEqual(viewport.width + 2);
+        await page.screenshot({ path: info.outputPath(`business-${phase}-${viewport.width}.png`) });
+      }
       expect(errors).toEqual([]);
       expect(consoleErrors).toEqual([]);
     } finally {

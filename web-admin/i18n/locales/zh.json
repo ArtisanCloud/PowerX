@@ -5295,6 +5295,13 @@
       "update": "更新"
     },
     "chat": {
+      "businessReply": {
+        "noAnswer": "我这次没能拿到可靠的结果，暂时还不能给你准确的答复。",
+        "unavailable": "我现在还没法获取这些信息。请让管理员确认一下，智能体是否已启用、相关权限是否已开通。",
+        "unsupported": "我暂时还处理不了这类请求。你可以换个说法，或者试试其他智能体。",
+        "noVisibleRecord": "我没查到可以显示的记录。请核对查询条件，或确认你有查看权限。",
+        "spuCodeRequired": "请告诉我完整的 SPU 编码，我再帮你查商品状态。"
+      },
       "legacySessions": "旧版记录",
       "legacyReadOnlyTitle": "旧版记录（只读）",
       "legacyReadOnlyDescription": "这些记录来自旧版本，无法判断属于单聊还是团队任务。只能查看，关闭窗口即可回到原对话。",

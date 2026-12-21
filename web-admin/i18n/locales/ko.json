@@ -2489,6 +2489,13 @@
       "delete": "삭제"
     },
     "chat": {
+      "businessReply": {
+        "noAnswer": "이번에는 신뢰할 수 있는 결과를 얻지 못해 정확히 답변하기 어려워요.",
+        "unavailable": "지금은 해당 정보를 가져올 수 없어요. 관리자에게 에이전트가 활성화되어 있고 필요한 권한이 있는지 확인해 달라고 요청해 주세요.",
+        "unsupported": "아직 이 요청을 처리할 수 없어요. 질문을 바꿔 보거나 다른 에이전트에게 물어보세요.",
+        "noVisibleRecord": "표시할 수 있는 기록을 찾지 못했어요. 검색 조건이나 조회 권한을 확인해 주세요.",
+        "spuCodeRequired": "상품 상태를 확인할 수 있도록 전체 SPU 코드를 알려 주세요."
+      },
       "legacySessions": "이전 버전 기록",
       "legacyReadOnlyTitle": "이전 버전 기록(읽기 전용)",
       "legacyReadOnlyDescription": "개인 대화인지 팀 작업인지 구분할 수 없는 이전 버전의 기록입니다. 창을 닫으면 원래 대화로 돌아갑니다.",

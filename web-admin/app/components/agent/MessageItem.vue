@@ -12,6 +12,7 @@ import AgentMarkdown from "~/components/agent/AgentMarkdown.vue";
 import AgentTraceReportModal from "~/components/agent/trace/AgentTraceReportModal.vue";
 import type { AgentTraceQuery } from "~/composables/api/types/agentTrace";
 import { MESSAGE_TYPES } from "~/types/message";
+import { awaitingBusinessReply, businessReplyKey } from "~/utils/agent/businessReply";
 import { isAgentResponseEnvelope, renderAgentResponseEnvelope } from "~/utils/agent/responseEnvelope";
 
 declare global {
@@ -50,15 +51,29 @@ const canRegenerateFromThisUserMessage = computed(() => {
   return false;
 });
 
+const messageMeta = computed(() =>
+  (props.message as any).meta ?? props.message.metadata ?? {},
+);
+const businessReply = computed(() => {
+  if (props.message.role !== "assistant") return;
+  const key = businessReplyKey(messageMeta.value);
+  return key ? t(key) : undefined;
+});
+const showErrorActions = computed(() => props.message.isError && !businessReply.value);
+
 // 原始完整文本
 const normalizedRawContent = computed(() => {
-	const meta = (props.message as any)?.meta ?? (props.message as any)?.metadata ?? {};
-	if (meta.responseEvidenceState === 'unavailable' || meta.response_evidence_state === 'unavailable') return t('agent.response.evidenceUnavailable');
-	if (meta.failureStage || meta.failure_stage) return t('agent.response.executionFailed');
-	const envelope = (props.message as any)?.meta?.responseEnvelope ?? (props.message as any)?.metadata?.response_envelope;
-	if (isAgentResponseEnvelope(envelope)) return renderAgentResponseEnvelope(envelope, t, {labels: meta.responseLabels ?? meta.response_labels, locale: locale.value});
-	if (envelope) return t('agent.response.contractUpgradeRequired');
-	const c = (props.message as any)?.content;
+  if (businessReply.value) return businessReply.value;
+  const meta = messageMeta.value;
+  if (meta.responseEvidenceState === "unavailable" || meta.response_evidence_state === "unavailable")
+    return t("agent.response.evidenceUnavailable");
+  if (meta.failureStage || meta.failure_stage) return t("agent.response.executionFailed");
+  const envelope = meta.responseEnvelope ?? meta.response_envelope;
+  if (isAgentResponseEnvelope(envelope)) return renderAgentResponseEnvelope(envelope, t, {
+    labels: meta.responseLabels ?? meta.response_labels, locale: locale.value,
+  });
+  if (envelope) return t("agent.response.contractUpgradeRequired");
+  const c = (props.message as any)?.content;
   if (typeof c === "string") return c;
   // ✅ 单对象（MessageContent）
   if (c && typeof c === "object" && !Array.isArray(c)) {
@@ -402,6 +417,12 @@ const processNodes = computed<any[]>(() => {
 const runStateTasks = computed<any[]>(() => {
   const tasks = runStateMeta.value?.tasks;
   return Array.isArray(tasks) ? tasks : [];
+});
+const showRunProgress = computed(() => {
+  if (props.message.role !== "assistant" || businessReply.value || !runStateTasks.value.length)
+    return false;
+  const streaming = props.isStreaming || props.message.isStreaming;
+  return !streaming || showErrorActions.value || !awaitingBusinessReply(runStateTasks.value);
 });
 const runStateSummary = computed(() => buildRunStateSummary(runStateMeta.value, runStateTasks.value));
 const runStateStatus = computed(() => resolveRunStateStatus(runStateSummary.value));
@@ -832,10 +853,7 @@ const downloadFile = (url: string, downloadUrl?: string) => {
 
         <!-- 执行过程：只消费 Agent Run State Protocol -->
         <div
-          v-if="
-            message.role === 'assistant' &&
-            runStateTasks.length > 0
-          "
+          v-if="showRunProgress"
           class="mb-3"
         >
           <details
@@ -1355,8 +1373,8 @@ const downloadFile = (url: string, downloadUrl?: string) => {
 
         <!-- 操作区 -->
         <div
-          class="flex items-center space-x-2 mt-3 transition-opacity"
-          :class="(message as any).isError || traceQuery ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'"
+          class="mt-3 flex flex-wrap items-center gap-2 transition-opacity"
+          :class="showErrorActions || traceQuery ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'"
         >
           <UButton
             v-if="!readOnly && canRegenerateFromThisUserMessage"
@@ -1367,7 +1385,7 @@ const downloadFile = (url: string, downloadUrl?: string) => {
             >重新编辑</UButton
           >
           <UButton
-            v-if="!readOnly && message.role === 'assistant'"
+            v-if="!readOnly && message.role === 'assistant' && !businessReply"
             size="xs"
             variant="ghost"
             icon="i-heroicons-arrow-path"
@@ -1377,14 +1395,14 @@ const downloadFile = (url: string, downloadUrl?: string) => {
           <UButton
             v-if="message.role === 'assistant' && traceQuery"
             size="xs"
-            :variant="(message as any).isError ? 'soft' : 'ghost'"
+            :variant="showErrorActions ? 'soft' : 'ghost'"
             icon="i-heroicons-bug-ant"
             @click="openTraceReport"
           >
             {{ t("agent.chat.traceThisRun") }}
           </UButton>
           <UButton
-            v-if="(message as any).isError"
+            v-if="showErrorActions"
             size="xs"
             variant="ghost"
             icon="i-heroicons-clipboard-document"
@@ -1397,9 +1415,9 @@ const downloadFile = (url: string, downloadUrl?: string) => {
             icon="i-heroicons-clipboard"
             @click="
               copyToClipboard(
-                typeof message.content === 'string'
+                businessReply ?? (typeof message.content === 'string'
                   ? message.content
-                  : JSON.stringify(message.content)
+                  : JSON.stringify(message.content))
               )
             "
             >复制</UButton
