@@ -270,6 +270,7 @@ go -C backend test ./internal/server/agent ./internal/server/agent/runtime
 
 | 日期 | 变更 / 证据 |
 | --- | --- |
+| 2026-12-21 | Home 管理端 `dev-c41801307716-467c8e05` 将旧版记录移至只读窗口。桌面和窄屏均验证了搜索、关闭返回、焦点和草稿保留。登录态另核对了 PowerXECommerce 的空记录。见[本次验收](#session-history-home-check)。 |
 | 2026-10-15 | 建立单 Agent V5 页面指南，区分团队任务、原始/替换材料、业务缺口、Trace 和刷新；依据 [T205 真实验收记录](../../../../specs/024-ai-engineering-skills/evidence-acceptance.md)及当前页面/DTO编写 |
 
 每次实际验收填写，不预填通过：
@@ -277,3 +278,14 @@ go -C backend test ./internal/server/agent ./internal/server/agent/runtime
 | 日期 / 执行人 | 环境 / 租户 | 模型 | Agent UUID | session_id | run_id / trace_id | 场景 | 实际结果 / 结论 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 待填写 | 待填写 | 待填写 | 待填写 | 待填写 | 待填写 | 创建 / A / B / C / 历史 / Trace | 待填写 |
+
+<a id="session-history-home-check"></a>
+
+### 2026-12-21 会话入口验收
+
+PowerX Core 在 `home-pc-ubuntu` 仅更新管理端。保留 Home 原有的 766 个文件作为比较基线，叠加 `ea9efde6`、`12151848` 的 12 个前端文件差异。开发快照 SHA-256 为 `c418013077164c98d2dcc5305986b0295aa3af3cc5ff472bdbe94de8ca296d0e`，产物清单 SHA-256 为 `d531b41b0639816dcb88ebce117ec1b31102b2da47f2f0e0b76479046a5b20c2`。仅测试脚本另补 `a8b363bc`，隔离浏览器中的模拟 WebSocket 请求。
+
+- 部署前后用 Chromium 在 1440 × 1000、390 × 844 下运行模拟会话。另在已登录的 Chrome 中核对[智能会话](https://powerx.home.test/agent/sessions)的实际入口和空记录。后端与插件进程未变，未调用商品查询或修改授权。
+- 31 个测试文件通过，缺少 T205 原始导出，跳过 1 项。原版模型表单测试未安装翻译插件，原版和候选版均复现。只在临时测试应用中加载插件后，相关 6 项通过。
+- 受限验收记录保存在 `/data/backups/migrations/PowerX/20261221-071155-session-history-ui/`，其中 `SHA256SUMS` 的 SHA-256 为 `c112d34dd02503468b58fd28045f1360ba42ebb034b9c8b88f8d8cc951a85a02`。切换回执在 `/data/backups/migrations/PowerX/20261221-072555-dev-aef890c6528640d28587df4ed49f6513/switch.json`。
+- 若需回退，先用 `powerx-home dev status` 确认当前仍是本版，上一版仍为 `dev-0befb8449764-4a39c743`，再用 `powerx-home dev rollback web-admin`。更早的 `dev-389bbed0826d-65b63401` 因缺少原始回收凭据由切换器保留，复查责任与期限见归档内 `execution.json`。
