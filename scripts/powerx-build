@@ -1,0 +1,244 @@
+#!/bin/bash
+# PowerX Core launcher. Only XDocker transfers sources and admits foreground jobs.
+set -euo pipefail
+runner="$HOME/.local/bin/xdocker-build"
+usage() {
+  cat <<'USAGE'
+powerx-build doctor [--json] | jobs [--limit N] [--json] | node list
+powerx-build [--list] TASK [--ref COMMIT] [--wait SECONDS] [--source NAME] [-- ARGS...]
+powerx-build run --task TASK [same options]
+  test [Go test arguments]       pg-test [Go test arguments]       web-test [spec]
+  build [COMMIT]                 web-build [COMMIT]
+  package COMMIT RELEASE_ID      web-package COMMIT RELEASE_ID
+  dev-build                      dev-web-build
+powerx-build dev status | dev update backend|web-admin | dev rollback backend|web-admin
+--list previews files only. pg-test creates a disposable database and needs separate approval.
+USAGE
+}
+fail() { printf 'powerx-build: %s\n' "$1" >&2; exit 2; }
+case "${1:-}" in
+  -h|--help|help) usage; exit 0 ;;
+  "") usage >&2; exit 2 ;;
+esac
+[[ -x "$runner" ]] || fail "xdocker-build 1.1.0+ is required"
+case "$1" in
+  --version) printf 'powerx-build 1.0.0 / '; exec "$runner" --version ;;
+  doctor|node) exec "$runner" "$@" ;;
+  jobs) shift; exec "$runner" jobs --project PowerX "$@" ;;
+esac
+cd "$(git rev-parse --show-toplevel)"
+grep -qx 'module github.com/ArtisanCloud/PowerX' backend/go.mod || fail 'Run inside PowerX Core'
+# The project controls instance status and switching. Its build callbacks use the old alias.
+if [[ "$1" == dev ]]; then
+    shift
+    exec bash scripts/dev/home.sh "$@"
+fi
+preview=0
+if [[ "$1" == --list ]]; then preview=1; shift; fi
+if [[ "${1:-}" == run ]]; then
+    [[ "${2:-}" == --task ]] || fail 'Use run --task TASK'
+    shift 2
+fi
+(( $# )) || fail 'Missing PowerX task'
+task=$1
+shift
+source_name=${XDOCKER_BUILD_SOURCE:-powerx-build}
+wait_seconds=1800
+ref=
+params=()
+while (( $# )); do
+    case "$1" in
+      --list) preview=1; shift ;;
+      --ref) [[ -z "$ref" && -n "${2:-}" ]] || fail 'Supply one --ref COMMIT'; ref=$2; shift 2 ;;
+      --wait) [[ "${2:-}" =~ ^[0-9]+$ ]] || fail 'Supply --wait SECONDS'; wait_seconds=$2; shift 2 ;;
+      --source) [[ -n "${2:-}" ]] || fail 'Supply --source NAME'; source_name=$2; shift 2 ;;
+      --) shift; break ;;
+      *) params+=("$1"); shift ;;
+    esac
+done
+set -- ${params[@]+"${params[@]}"} "$@"
+kind=build
+layout=standard
+case "$task" in
+  test)
+    kind=test
+    # A whole-tree Go test also compiles the application.
+    for item in "$@"; do
+      case "$item" in *...*|all|std|cmd|-race|-coverpkg=*) kind=build ;; esac
+    done ;;
+  web-test|pg-test) kind=build ;;
+  dev-build|dev-web-build)
+    [[ -z "$ref" && $# == 0 ]] || fail 'Development updates require the working tree'
+    layout=short ;;
+  build|web-build)
+    if (( $# )); then
+        [[ -z "$ref" && $# == 1 && -n "$1" ]] || fail 'Expected one commit'
+        ref=$1; shift
+    fi ;;
+  package|web-package)
+    if [[ -z "$ref" ]]; then
+        [[ $# == 2 && -n "$1" ]] || fail 'Expected COMMIT RELEASE_ID'
+        ref=$1; shift
+    fi
+    [[ $# == 1 && "$1" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || fail 'Invalid release ID'
+    kind=pack ;;
+  *) fail "Unknown task $task. See powerx-build --help" ;;
+esac
+submit_powerx_job() {
+    local scope=$1
+    shift
+    local opts=(run --project PowerX --kind "$kind" --source "$source_name" --dir "$scope"
+                --wait "$wait_seconds" --artifact-layout "$layout")
+    if [[ -n "$ref" ]]; then opts+=(--ref "$ref"); fi
+    if (( preview )); then opts+=(--list); fi
+    printf 'powerx-build: task=%s kind=%s scope=%s layout=%s\n' "$task" "$kind" "$scope" "$layout" >&2
+    exec "$runner" "${opts[@]}" -- bash --noprofile --norc -euc "$(cat <<'NODE_GUARD'
+set -o pipefail
+[[ ${XDOCKER_JOB_ID:-} =~ ^[0-9a-f]{32}$ ]] || exit 78
+grep -Fq "/xdockerwork.slice/xdjob-$XDOCKER_JOB_ID.scope" /proc/self/cgroup || exit 78
+job=${TMPDIR%/tmp}
+root=${job%/*}
+[[ "$TMPDIR" == "$root"/job.*/tmp && "$PWD" == "$job"/src/* && "$XDOCKER_BUILD_OUT" == "$job/output" ]] || exit 78
+[[ -O "$root" && ! -L "$root" && "$(stat -c %a "$root")" == 700 ]] || exit 78
+check_space() {
+    local available
+    available=$(df -B1 --output=avail "$1" | tail -1)
+    if (( available < $2 * 1024 * 1024 * 1024 )); then
+        echo "PowerX build blocked: less than $2 GiB free on $1" >&2
+        exit 75
+    fi
+}
+check_space "$root" 30
+check_space / 15
+if [[ "$PWD" == "$job/src/backend" ]]; then
+    cache_root="$root/powerx-core"
+    mkdir -m 700 -p "$cache_root"
+    [[ -O "$cache_root" && ! -L "$cache_root" && "$(stat -c %a "$cache_root")" == 700 ]] || exit 78
+    export GOCACHE="$cache_root/go-cache"
+    [[ ! -L "$cache_root/build.lock" && ! -L "$GOCACHE" ]] || exit 78
+    exec 9>"$cache_root/build.lock"
+    # Share the cache during builds. Only the last user may evict it.
+    trim_idle_cache() {
+        local used
+        if [[ -d "$GOCACHE" ]]; then
+            [[ -O "$GOCACHE" && ! -L "$GOCACHE" ]] || return 78
+            used=$(du -sxB1 "$GOCACHE" | cut -f1) || return 1
+            if (( used > 12 * 1024 * 1024 * 1024 )); then
+                echo "PowerX Core cache over 12 GiB ($used bytes), clearing idle cache" >&2
+                go clean -cache || return 1
+            fi
+        fi
+    }
+    if flock -xn 9; then trim_idle_cache; fi
+    flock -s 9
+    [[ ! -L "$GOCACHE" ]] || exit 78
+    trap 'if flock -xn 9; then trim_idle_cache; fi' EXIT
+    echo "PowerX Core GOCACHE=$GOCACHE" >&2
+fi
+"$@"
+NODE_GUARD
+)" powerx-build "$@"
+}
+case "$task" in
+  test)
+    if (( $# == 0 )); then set -- ./internal/infra/storage_budget; fi
+    submit_powerx_job backend go test -mod=readonly -count=1 "$@"
+    ;;
+  pg-test)
+    if (( $# == 0 )); then set -- -run '^TestControlNativePostgresCASIdempotencyAndRollback$' ./internal/service/storage_governance; fi
+    submit_powerx_job backend bash --noprofile --norc -euc "$(cat <<'REMOTE'
+set -o pipefail
+socket=$(mktemp -d "$TMPDIR/powerx-pg.XXXXXXXX")
+cid=
+cleanup() {
+  if [[ -n "$cid" ]]; then docker rm -fv "$cid" >/dev/null || return 1; fi
+  rm -rf -- "$socket"
+}
+trap cleanup EXIT
+trap 'exit 130' INT HUP TERM
+cid=$(docker run --pull=never -d --network none --user "$(id -u):$(id -g)" \
+  --label home-build=powerx-pg-test --label "xdocker.job=$XDOCKER_JOB_ID" --mount "type=bind,source=$socket,target=$socket" \
+  --mount "type=bind,source=$socket,target=/var/run/postgresql" -e POSTGRES_USER=storage_control_test -e POSTGRES_DB=postgres -e POSTGRES_HOST_AUTH_METHOD=trust \
+  -e PGDATA="$socket/data" pgvector/pgvector:pg16 -c listen_addresses=)
+echo "PowerX test PostgreSQL 16 container=$cid socket=$socket TCP=off"
+for i in {1..60}; do
+  if [[ $(docker inspect --format '{{.State.Running}}' "$cid") != true ]]; then
+    docker logs --tail 15 "$cid" >&2
+    exit 1
+  fi
+  if docker exec "$cid" bash -c 'test "$(cat /proc/1/comm)" = postgres && pg_isready -q -h /var/run/postgresql -U storage_control_test -d postgres'; then break; fi
+  sleep 1
+done
+docker exec "$cid" pg_isready -h /var/run/postgresql -U storage_control_test -d postgres
+export POWERX_STORAGE_CONTROL_TEST_DSN="host=$socket dbname=postgres user=storage_control_test sslmode=disable"
+go test -v -mod=readonly -count=1 "$@" | tee "$TMPDIR/results"
+grep -q -- '--- PASS:' "$TMPDIR/results" || { echo 'No tests passed' >&2; exit 1; }
+REMOTE
+)" pg-test "$@"
+    ;;
+  web-test)
+    if (( $# == 0 )); then set -- tests/unit/storage/database-maintenance.spec.ts; fi
+    submit_powerx_job web-admin bash --noprofile --norc -euc 'npm ci --prefer-offline --ignore-scripts --no-audit --no-fund; node_modules/.bin/nuxt prepare; node_modules/.bin/vitest run "$@"' web-test "$@"
+    ;;
+  web-build|web-package|dev-web-build)
+    submit_powerx_job web-admin bash --noprofile --norc -euc "$(cat <<'REMOTE'
+set -o pipefail
+if [[ "$1" == dev-web-build ]]; then
+  job=${TMPDIR%/tmp}
+  set -- "$1" "dev-${XDOCKER_BUILD_SHA256:0:12}-${job##*.}"
+fi
+export CI=1 NUXT_TELEMETRY_DISABLED=1 POWERX_VERSION="$2" POWERX_SOURCE_SHA="$XDOCKER_BUILD_REV" POWERX_BUILD_TIME="$(date -u +%FT%TZ)"
+export NODE_OPTIONS=--max-old-space-size=6144
+npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
+node_modules/.bin/nuxt prepare
+npm run build >"$TMPDIR/web.log" 2>&1 || { tail -35 "$TMPDIR/web.log"; exit 1; }
+node scripts/check-deployment-fingerprint-output.mjs .output
+if [[ "$1" == dev-web-build ]]; then
+  mv .output public "$XDOCKER_BUILD_OUT/"
+  cd "$XDOCKER_BUILD_OUT"
+  printf '%s\n' "$XDOCKER_BUILD_SHA256" "$XDOCKER_BUILD_REV" "$2" > source.txt
+  find .output public source.txt -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS
+  sha256sum SHA256SUMS
+elif [[ "$1" == web-package ]]; then
+  [[ "$XDOCKER_BUILD_REV" =~ ^[a-f0-9]{40}$ ]]
+  tar -czf "$XDOCKER_BUILD_OUT/web-admin.tar.gz" .output
+  cd "$XDOCKER_BUILD_OUT"
+  sha256sum web-admin.tar.gz | tee SHA256SUMS
+fi
+REMOTE
+)" powerx "$task" "${1:-check}"
+    ;;
+  build|package|dev-build)
+    submit_powerx_job backend bash --noprofile --norc -euc "$(cat <<'REMOTE'
+set -o pipefail
+out="$TMPDIR/backend"
+if [[ "$1" == dev-build ]]; then
+  job=${TMPDIR%/tmp}
+  set -- "$1" "dev-${XDOCKER_BUILD_SHA256:0:12}-${job##*.}"
+fi
+mkdir "$out"
+built=$(date -u +%FT%TZ)
+pkg=github.com/ArtisanCloud/PowerX/internal/productinfo
+export CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOWORK=off
+go build -mod=readonly -trimpath -buildvcs=false -ldflags "-s -w -X $pkg.ReleaseID=$2 -X $pkg.SourceCommit=$XDOCKER_BUILD_REV -X $pkg.BuiltAt=$built" -o "$out/powerx" ./cmd/app
+go run -mod=readonly ./cmd/build_fingerprint -binary "$out/powerx" -release "$2" -commit "$XDOCKER_BUILD_REV" -built-at "$built" -os linux -arch amd64
+cd "$out"
+file powerx
+sha256sum powerx powerx.build.json > SHA256SUMS
+sha256sum -c SHA256SUMS
+if [[ "$1" == dev-build ]]; then
+  printf '%s\n' "$XDOCKER_BUILD_SHA256" "$XDOCKER_BUILD_REV" "$2" > source.txt
+  sha256sum source.txt >> SHA256SUMS
+  mv powerx powerx.build.json source.txt SHA256SUMS "$XDOCKER_BUILD_OUT/"
+  sha256sum "$XDOCKER_BUILD_OUT/SHA256SUMS"
+elif [[ "$1" == package ]]; then
+  [[ "$XDOCKER_BUILD_REV" =~ ^[a-f0-9]{40}$ ]]
+  cd "$TMPDIR"
+  tar -czf "$XDOCKER_BUILD_OUT/backend.tar.gz" backend
+  cd "$XDOCKER_BUILD_OUT"
+  sha256sum backend.tar.gz | tee SHA256SUMS
+fi
+REMOTE
+)" powerx "$task" "${1:-check}"
+    ;;
+esac

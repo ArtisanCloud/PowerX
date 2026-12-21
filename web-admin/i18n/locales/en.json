@@ -3238,6 +3238,10 @@
       "roleConfig": "Role Permission Config",
       "configDesc": "Select permissions for the current role and save.",
       "add": "Add role",
+      "builtinRole": "Built-in",
+      "directMembers": "Direct members",
+      "directMemberCount": "Direct members: {count}",
+      "notApplicable": "N/A",
       "systemRole": "System",
       "userCount": "Users",
       "toast": {

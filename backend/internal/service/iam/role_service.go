@@ -26,6 +26,20 @@ type RoleContext struct {
 	TenantUUID string
 }
 
+// RoleView 仅用于管理接口。租户角色返回直接分配人数，系统角色返回 null。
+type RoleView struct {
+	dbm.Role
+	MemberCount *int64 `json:"member_count"`
+}
+
+func roleView(role dbm.Role, count int64) RoleView {
+	view := RoleView{Role: role}
+	if role.Scope == string(iam.RoleScopeTenant) && role.TenantUUID != "" {
+		view.MemberCount = &count
+	}
+	return view
+}
+
 func roleContextToActor(scope RoleContext) ActorContext {
 	return ActorContext{
 		IsRoot:     scope.IsRoot,
@@ -108,7 +122,7 @@ func (s *RoleService) CreateWithPerms(
 	scope RoleContext,
 	in *dbm.Role,
 	permIDs []uint64,
-) (*dbm.Role, *SetIDsResult, error) {
+) (*RoleView, *SetIDsResult, error) {
 	if err := authorizeRoleManagement(ctx, s.db, roleContextToActor(scope), "write"); err != nil {
 		return nil, nil, err
 	}
@@ -134,7 +148,8 @@ func (s *RoleService) CreateWithPerms(
 		if err != nil {
 			return nil, nil, err
 		}
-		return out, result, nil
+		view := roleView(*out, 0)
+		return &view, result, nil
 	}
 	// No initial permission set.
 	out, err := s.Create(ctx, scope, in)
@@ -142,7 +157,8 @@ func (s *RoleService) CreateWithPerms(
 		return nil, nil, err
 	}
 
-	return out, nil, nil
+	view := roleView(*out, 0)
+	return &view, nil, nil
 }
 
 // Update：root 直接放行；非 root 必须匹配本租户（仅改 name/description）
@@ -233,40 +249,39 @@ func (s *RoleService) Delete(ctx context.Context, scope RoleContext, id uint64) 
 }
 
 // Get：root 可看任意；非 root 只能看自己租户（system 不可见）
-func (s *RoleService) Get(ctx context.Context, scope RoleContext, id uint64) (*dbm.Role, error) {
+func (s *RoleService) Get(ctx context.Context, scope RoleContext, id uint64) (*RoleView, error) {
 	if err := authorizeRoleManagement(ctx, s.db, roleContextToActor(scope), "read"); err != nil {
 		return nil, err
 	}
 	m, err := s.repo.GetFirst(ctx, map[string]any{"id": id})
 	if err != nil || m == nil {
-		return m, err
+		return nil, err
 	}
 
-	if scope.IsRoot {
-		return m, nil
-	}
-
-	if strings.ToLower(m.Scope) == "tenant" {
+	if !scope.IsRoot {
 		ctxTenant := strings.TrimSpace(scope.TenantUUID)
-		if ctxTenant == "" || strings.TrimSpace(m.TenantUUID) == "" || strings.TrimSpace(m.TenantUUID) != ctxTenant {
+		if !strings.EqualFold(m.Scope, "tenant") || ctxTenant == "" || strings.TrimSpace(m.TenantUUID) != ctxTenant {
 			return nil, gorm.ErrRecordNotFound
 		}
-		return m, nil
 	}
-	// 非 root 看不到 system
-	return nil, gorm.ErrRecordNotFound
+	counts, err := s.repo.DirectMemberCounts(ctx, []dbm.Role{*m})
+	if err != nil {
+		return nil, err
+	}
+	view := roleView(*m, counts[m.UUID.String()])
+	return &view, nil
 }
 
 // List：root 可全局筛选；非 root 强制 scope=tenant 且 tenant_uuid=ctxTenant
-func (s *RoleService) List(ctx context.Context, scope RoleContext, opt ListOpt) (model.Page[dbm.Role], error) {
+func (s *RoleService) List(ctx context.Context, scope RoleContext, opt ListOpt) (model.Page[RoleView], error) {
 	if err := authorizeRoleManagement(ctx, s.db, roleContextToActor(scope), "read"); err != nil {
-		return model.Page[dbm.Role]{}, err
+		return model.Page[RoleView]{}, err
 	}
 	ctxTenant := strings.TrimSpace(scope.TenantUUID)
 
 	if !scope.IsRoot {
 		if ctxTenant == "" {
-			return model.Page[dbm.Role]{}, errors.New("tenant context required")
+			return model.Page[RoleView]{}, errors.New("tenant context required")
 		}
 		// 非 root：强制限定到当前租户 + tenant 作用域
 		opt.Scope = "tenant"
@@ -283,7 +298,15 @@ func (s *RoleService) List(ctx context.Context, scope RoleContext, opt ListOpt) 
 		Sort:       opt.Sort,
 	})
 	if err != nil {
-		return model.Page[dbm.Role]{}, err
+		return model.Page[RoleView]{}, err
 	}
-	return model.Page[dbm.Role]{List: items, Total: total, PageIndex: opt.Page, PageSize: opt.Size}, nil
+	counts, err := s.repo.DirectMemberCounts(ctx, items)
+	if err != nil {
+		return model.Page[RoleView]{}, err
+	}
+	views := make([]RoleView, 0, len(items))
+	for _, item := range items {
+		views = append(views, roleView(item, counts[item.UUID.String()]))
+	}
+	return model.Page[RoleView]{List: views, Total: total, PageIndex: opt.Page, PageSize: opt.Size}, nil
 }

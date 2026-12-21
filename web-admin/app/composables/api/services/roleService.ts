@@ -14,6 +14,7 @@ export interface Role {
   name: string;
   description?: string;
   builtin: boolean;
+  readonly member_count?: number | null;
 }
 
 // 角色列表查询参数
@@ -112,7 +113,7 @@ export const useRoleService = () => {
      * 创建角色
      */
     createRole: (data: RoleCreateParams) => {
-      return apiClient.post<ApiResponse<Role>>(baseUrl, data);
+      return apiClient.post<ApiResponse<CreateRoleWithPermsResponse | Role>>(baseUrl, data);
     },
 
     /**
