@@ -122,7 +122,7 @@ func PluginInstallationUpload(deps *shared.Deps) gin.HandlerFunc {
 			dto.ResponseError(c, 400, "PLUGIN_INSTALL_UPLOAD_INVALID", nil)
 			return
 		}
-		source, cleanup, e := prepareInstallationUpload(run, c.Request.MultipartForm)
+		source, cleanup, e := prepareTaskUpload(run, svc, state.TaskID, c.Request.MultipartForm)
 		if cleanup != nil {
 			defer cleanup()
 		}

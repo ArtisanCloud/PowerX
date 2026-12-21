@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	budget "github.com/ArtisanCloud/PowerX/internal/infra/storage_budget"
@@ -28,7 +29,55 @@ func uploadPath(root, name string) (string, error) {
 	}
 	return filepath.Join(root, clean), nil
 }
+
+type packageOpener interface {
+	OpenStagedPackage(context.Context, string, install.StagedPackage) (io.ReadCloser, error)
+}
+
+// 预置包与普通上传互斥。仅允许两个单值确认字段，不能同时提交路径、文件或 URL。
+func prepareTaskUpload(ctx context.Context, svc packageOpener, id string, form *multipart.Form) (string, func(), error) {
+	if form == nil {
+		return "", nil, uploadInvalid()
+	}
+	hashes, hasHash := form.Value["staged_package_sha256"]
+	sizes, hasSize := form.Value["staged_package_bytes"]
+	if !hasHash && !hasSize {
+		return prepareInstallationUpload(ctx, form)
+	}
+	if len(form.File) != 0 || len(form.Value) != 2 || len(hashes) != 1 || len(sizes) != 1 {
+		return "", nil, uploadInvalid()
+	}
+	size, err := strconv.ParseInt(sizes[0], 10, 64)
+	if err != nil || strconv.FormatInt(size, 10) != sizes[0] || size <= 0 || size > install.MaxSourceBytes {
+		return "", nil, uploadInvalid()
+	}
+	in, err := svc.OpenStagedPackage(ctx, id, install.StagedPackage{SHA256: hashes[0], Bytes: size})
+	if err != nil {
+		return "", nil, err
+	}
+	defer in.Close()
+	return prepareInstallationSource(ctx, nil, in)
+}
+
 func prepareInstallationUpload(ctx context.Context, form *multipart.Form) (string, func(), error) {
+	if form == nil {
+		return "", nil, uploadInvalid()
+	}
+	if files := form.File["file"]; len(files) == 1 && len(form.File["files"]) == 0 {
+		if !isSupportedPackageFile(files[0].Filename) {
+			return "", nil, uploadInvalid()
+		}
+		in, err := files[0].Open()
+		if err != nil {
+			return "", nil, err
+		}
+		defer in.Close()
+		return prepareInstallationSource(ctx, nil, in)
+	}
+	return prepareInstallationSource(ctx, form, nil)
+}
+
+func prepareInstallationSource(ctx context.Context, form *multipart.Form, archive io.Reader) (string, func(), error) {
 	root, e := os.MkdirTemp("", "px-plugin-task-upload-*")
 	if e != nil {
 		return "", nil, e
@@ -72,19 +121,8 @@ func prepareInstallationUpload(ctx context.Context, form *multipart.Form) (strin
 		paths = append(paths, name)
 		return nil
 	}
-	if form == nil {
-		return "", cleanup, uploadInvalid()
-	}
-	if files := form.File["file"]; len(files) == 1 && len(form.File["files"]) == 0 {
-		if !isSupportedPackageFile(files[0].Filename) {
-			return "", cleanup, uploadInvalid()
-		}
-		in, e := files[0].Open()
-		if e != nil {
-			return "", cleanup, e
-		}
-		defer in.Close()
-		gz, e := gzip.NewReader(in)
+	if archive != nil {
+		gz, e := gzip.NewReader(archive)
 		if e != nil {
 			return "", cleanup, uploadInvalid()
 		}
@@ -124,6 +162,9 @@ func prepareInstallationUpload(ctx context.Context, form *multipart.Form) (strin
 			}
 		}
 	} else {
+		if form == nil {
+			return "", cleanup, uploadInvalid()
+		}
 		files := form.File["files"]
 		if len(files) == 0 || len(files) > 10000 {
 			return "", cleanup, uploadInvalid()

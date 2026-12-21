@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 
 	"github.com/ArtisanCloud/PowerX/config"
@@ -23,7 +24,8 @@ func configurePluginInstallations(ctx context.Context, deps *shared.Deps, cfg *c
 		return
 	}
 	svc, e := install.NewService(deps.DB, install.Options{
-		Disabled: config.BackgroundWorkersDisabled(cfg), RequireWorker: true,
+		PackageInbox: os.Getenv("POWERX_PLUGIN_INSTALL_INBOX"),
+		Disabled:     config.BackgroundWorkersDisabled(cfg), RequireWorker: true,
 		Root: filepath.Join(filepath.Dir(abs(cfg.Plugin.InstalledDir)), "install-tasks"), InstanceID: cfg.EnvironmentID, Secret: []byte(cfg.Server.SecretKey), Queue: deps.EventFabric.StreamTasks, Manager: mgr,
 		Authorize: func(run context.Context, tenantUUID string, actor uint64) error {
 			var user iam.User
