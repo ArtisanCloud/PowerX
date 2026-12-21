@@ -320,9 +320,21 @@ func TestDatabaseRetentionNativeAPIAndAdmission(t *testing.T) {
 	w = request(t, root, "POST", path+"/runs", body, svc)
 	require.Equal(t, 200, w.Code, w.Body.String())
 	require.Contains(t, w.Body.String(), `"traces":28`)
-	result := w.Body.String()
+	// 响应封装的 timestamp 按请求时间生成，幂等性应比较完整的批次回执。
+	receipt := func(raw []byte) json.RawMessage {
+		var envelope struct {
+			Code int             `json:"code"`
+			Data json.RawMessage `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &envelope))
+		require.Equal(t, 200, envelope.Code)
+		require.NotEmpty(t, envelope.Data)
+		return envelope.Data
+	}
+	result := receipt(w.Body.Bytes())
 	w = request(t, root, "POST", path+"/runs", body, svc)
-	require.Equal(t, result, w.Body.String(), "same request ID must not replay deletion")
+	require.Equal(t, 200, w.Code, w.Body.String())
+	require.JSONEq(t, string(result), string(receipt(w.Body.Bytes())), "same request ID must return the original receipt")
 	require.Equal(t, [2]int64{2, 2}, counts(), "recent unconfirmed audit chains remain intact")
 	after := read()
 	require.NotNil(t, after.RelationBytes)
@@ -350,7 +362,7 @@ func TestDatabaseRetentionNativeAPIAndAdmission(t *testing.T) {
 	require.Equal(t, 3, business.calls)
 	require.Equal(t, [2]int64{3, 3}, counts())
 
-	// 真实 worker 启动周期按 2 行批次推进 5 行，包含最后一次空批；不调用手动 runs。
+	// 真实 worker 主扫描与到期复查交替，按 2 行上限处理 5 行。以周期结束与游标为准，不要求额外空批。
 	for i := 0; i < 5; i++ {
 		require.NoError(t, db.Create(&m.InvocationTrace{TenantUUID: tenantID, TraceID: uuid.NewString(), CapabilityID: capability, PluginID: "corex.platform", Status: "completed", RecordClass: m.InvocationAuditClass, CompletedAt: &old}).Error)
 	}
@@ -364,11 +376,16 @@ func TestDatabaseRetentionNativeAPIAndAdmission(t *testing.T) {
 	svc.StartRuntime(workerCtx, func(err error) { workerErrors <- err })
 	deadline := time.NewTimer(10 * time.Second)
 	defer deadline.Stop()
-	for completed := 0; completed < 4; {
+	completed := 0
+cycle:
+	for {
 		select {
 		case event := <-changes:
-			if event.Reason == "database_retention_completed" {
+			switch event.Reason {
+			case "database_retention_completed":
 				completed++
+			case "cleanup_health_changed":
+				break cycle
 			}
 		case err := <-workerErrors:
 			t.Fatalf("native worker failed: %v", err)
@@ -377,16 +394,29 @@ func TestDatabaseRetentionNativeAPIAndAdmission(t *testing.T) {
 		}
 	}
 	stopWorker()
+	select {
+	case err := <-workerErrors:
+		t.Fatalf("native worker failed: %v", err)
+	default:
+	}
+	require.Equal(t, 3, completed)
 	automatic := read()
+	require.NotNil(t, automatic.Scan)
+	require.True(t, automatic.Scan.Complete)
+	require.Equal(t, automatic.Scan.Window.Highwater, automatic.Scan.Next)
+	var batches []int64
 	var scheduledDeletes int64
 	for _, run := range automatic.Runs {
 		if run.Revision == p.Revision {
 			require.Equal(t, "completed", run.State)
 			require.Zero(t, run.Actor, "automatic batches do not pretend to be manual Root requests")
 			require.LessOrEqual(t, run.Counts.Traces, int64(2))
+			require.Equal(t, "scheduled", run.Trigger)
+			batches = append(batches, run.Counts.Traces)
 			scheduledDeletes += run.Counts.Traces
 		}
 	}
+	require.ElementsMatch(t, []int64{2, 2, 1}, batches)
 	require.EqualValues(t, 5, scheduledDeletes)
 	require.Equal(t, [2]int64{3, 3}, counts())
 	p.Enabled = false
