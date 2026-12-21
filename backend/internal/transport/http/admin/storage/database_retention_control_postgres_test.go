@@ -20,6 +20,7 @@ import (
 	budget "github.com/ArtisanCloud/PowerX/internal/infra/storage_budget"
 	taskqueue "github.com/ArtisanCloud/PowerX/internal/service/event_fabric/task_queue"
 	gov "github.com/ArtisanCloud/PowerX/internal/service/storage_governance"
+	"github.com/ArtisanCloud/PowerX/internal/testutil/storagepg"
 	"github.com/ArtisanCloud/PowerX/pkg/auth"
 	authmw "github.com/ArtisanCloud/PowerX/pkg/auth/middleware"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/db/database"
@@ -32,7 +33,6 @@ import (
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 	"gorm.io/datatypes"
@@ -43,17 +43,8 @@ import (
 
 // 实际 HTTP、JWT、PostgreSQL、私有文件及 TaskBus 阻塞消费者；Redis 传输为 miniredis。
 func TestDatabaseRetentionControlNativeHTTPAndSSE(t *testing.T) {
-	dsn := os.Getenv("POWERX_STORAGE_CONTROL_TEST_DSN")
-	if dsn == "" {
-		t.Skip("owned temporary PostgreSQL only")
-	}
-	cfg, e := pgx.ParseConfig(dsn)
-	require.NoError(t, e)
-	require.True(t, strings.HasPrefix(cfg.Host, "/tmp/powerx-control-owned-"))
-	require.Equal(t, "storage_control_test", cfg.User)
-	db, e := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	require.NoError(t, e)
-	pool, e := db.DB()
+	pool := storagepg.Open(t)
+	db, e := gorm.Open(postgres.New(postgres.Config{Conn: pool, DSN: os.Getenv("POWERX_STORAGE_CONTROL_TEST_DSN")}), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, e)
 	previous := model.PowerXSchema
 	schema := "budget_http_" + strings.ReplaceAll(uuid.NewString(), "-", "")
@@ -62,7 +53,6 @@ func TestDatabaseRetentionControlNativeHTTPAndSSE(t *testing.T) {
 	t.Cleanup(func() {
 		require.NoError(t, db.Exec("DROP SCHEMA "+schema+" CASCADE").Error)
 		model.PowerXSchema = previous
-		require.NoError(t, pool.Close())
 	})
 	require.NoError(t, database.MigrateStorageGovernanceModels(db))
 	require.NoError(t, db.AutoMigrate(&mevent.TaskHistory{}, &capm.InvocationTrace{}, &capm.CapabilityEventPublication{}, &tenants.Tenant{}))

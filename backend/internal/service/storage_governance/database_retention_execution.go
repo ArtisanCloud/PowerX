@@ -20,9 +20,20 @@ func (s *Service) retentionLedger() *repo.RetentionRunRepository {
 func (s *Service) retentionCutoffs(p DatabaseRetentionPolicy, now time.Time) caprepo.RetentionCutoffs {
 	return caprepo.RetentionCutoffs{Success: now.AddDate(0, 0, -p.SuccessDays), Failure: now.AddDate(0, 0, -p.FailureDays), Pending: now.Add(-time.Duration(p.PendingHours) * time.Hour), Quarantine: now.AddDate(0, 0, -p.QuarantineDays), Limit: p.BatchLimit, AdoptLegacy: p.AdoptLegacy}
 }
+
+// v1 预览没有包含无订阅者的成功技术通知，升级后不能据此扩大可删除范围。
+// 完成回执继续使用 v1，旧请求重放不重新执行。
+const retentionPreviewVersion = 2
+
 func decodeRetentionRun(row *m.CleanupRun) (DatabaseRetentionRun, error) {
 	var r DatabaseRetentionRun
-	if row == nil || json.Unmarshal(row.Document, &r) != nil || row.Version != 1 || r.ID != row.RunID || r.Actor != row.ActorID || r.PolicySnapshot == nil || !validDatabasePolicy(*r.PolicySnapshot) || r.Revision < 1 || r.PolicySnapshot.Revision != r.Revision || r.Cutoffs == nil || r.Cutoffs.Limit != r.PolicySnapshot.BatchLimit || r.Counts.Traces < 0 || r.Counts.Events < 0 || r.Counts.Quarantined < 0 || r.Counts.Classified < 0 || r.State != "preview" && r.State != "completed" || r.Scan != nil && !r.Scan.Valid() {
+	if row == nil || json.Unmarshal(row.Document, &r) != nil {
+		return r, ErrStateUnavailable
+	}
+	if row.Version != 1 && !(row.Version == retentionPreviewVersion && r.State == "preview") {
+		return r, ErrStateUnavailable
+	}
+	if r.ID != row.RunID || r.Actor != row.ActorID || r.PolicySnapshot == nil || !validDatabasePolicy(*r.PolicySnapshot) || r.Revision < 1 || r.PolicySnapshot.Revision != r.Revision || r.Cutoffs == nil || r.Cutoffs.Limit != r.PolicySnapshot.BatchLimit || r.Counts.Traces < 0 || r.Counts.Events < 0 || r.Counts.Quarantined < 0 || r.Counts.Classified < 0 || r.State != "preview" && r.State != "completed" || r.Scan != nil && !r.Scan.Valid() {
 		return r, ErrStateUnavailable
 	}
 	return r, nil
@@ -157,14 +168,14 @@ func (s *Service) databaseBatchConfirmed(ctx context.Context, revision int64, ke
 			var confirmed *DatabaseRetentionRun
 			if apply && !scheduled {
 				previous, e := ledger.Get(run, tx, preview)
-				if e != nil {
+				if e != nil || previous.State != "preview" || previous.Version != retentionPreviewVersion {
 					return controlError(409, "DATABASE_RETENTION_PREVIEW_EXPIRED")
 				}
 				r, e := decodeRetentionRun(previous)
 				if e != nil {
 					return e
 				}
-				if previous.State != "preview" || r.Scan == nil || r.Actor != out.Actor || r.Revision != revision || r.ExpiresAt == nil || out.At.After(*r.ExpiresAt) || out.At.Before(r.At) {
+				if r.State != "preview" || r.Scan == nil || r.Actor != out.Actor || r.Revision != revision || r.ExpiresAt == nil || out.At.After(*r.ExpiresAt) || out.At.Before(r.At) {
 					return controlError(409, "DATABASE_RETENTION_PREVIEW_EXPIRED")
 				}
 				confirmed = &r
@@ -232,7 +243,11 @@ func (s *Service) databaseBatchConfirmed(ctx context.Context, revision int64, ke
 			if out.ExpiresAt != nil {
 				expiry = *out.ExpiresAt
 			}
-			return ledger.Create(run, tx, &m.CleanupRun{RunID: out.ID, Version: 1, State: out.State, ActorID: out.Actor, ExpiresAt: expiry, Document: datatypes.JSON(raw)})
+			version := int64(1)
+			if out.State == "preview" {
+				version = retentionPreviewVersion
+			}
+			return ledger.Create(run, tx, &m.CleanupRun{RunID: out.ID, Version: version, State: out.State, ActorID: out.Actor, ExpiresAt: expiry, Document: datatypes.JSON(raw)})
 		})
 	})
 	if e != nil {
