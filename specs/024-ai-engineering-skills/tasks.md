@@ -529,4 +529,6 @@ Task: "默认版本解析集成测试（T034）"
 
 **阶段边界**　T210～T219 实现及隔离验收、Home 共享库增量和开发版更新已完成。该阶段未改授权、未绑定电商路由。
 
-**2026-12-20 电商第 7.5 节**　已完成 [Core 接入实现与 Home 隔离联调](ecommerce-spu-status-acceptance.md)。下一项是按[接入清单](../../docs/guides/develop/ecommerce-spu-status-core.md)验收电商完整包及运行文件摘要。取得升级、配置与最小授权范围后，复用 `PowerXECommerce` 发布首个 Skill，在真实会话核对商品状态、文本与动作回执、重放零新增读取和撤权拒绝。当前尚未验收该运行链路。
+**2026-12-21 电商第 7.5 节**　[Home 执行与验收记录](ecommerce-spu-status-acceptance.md#home-result)。Core 已补入数据库绑定复用修复。原 Root 确认 Home 预置包后，电商升级到 `0.4.15`。一个 `PowerXECommerce` 托管智能体绑定首个 V5 Skill 和第 1 版路由。两次真实浏览器提问得到两张独立回执，刷新未增加读取。缺编码要求补充，撤销商品授权后新问被拒绝。临时授权已撤销，智能体已停用，保留原记录。
+
+**下一项**　原请求重放和受信任动作仅有隔离验证。先核对 Home 是否支持恢复原受理记录，再按[真实会话验收表](../../docs/guides/features/024-ai-engineering-skills/usecase-ecommerce-product-status.md#engineer-check)验证同一消息和幂等键恢复原操作与回执，新增业务读取为零。受信任动作接入后另验同一商品的独立回执。真实复验需重新核准成员及商品范围，复用现有智能体。

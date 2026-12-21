@@ -1,6 +1,8 @@
 # PowerXECommerce 第 7.5 节接入与实机验收
 
-**2026-12-20 的下一步由电商发布负责人完成。** 先交可复现的 `0.4.15` 完整包和两份校验值。Home 在用版本为 `0.4.14`，业务人员暂时不用配置、授权或重启。需要转交任务时直接复制[交接单开头两段](ecommerce-spu-status-handoff.md)。
+**2026-12-21，Home 的两次真实文本查询通过。** 电商 `0.4.15` 已安装。Root 确认了 Home 已验包的摘要，预置副本已清理。验收后已移除商品审批、撤销临时授权并停用 `PowerXECommerce`。保留同一个智能体、Skill 和第 1 版路由。参见[实机记录和验收边界](../../../specs/024-ai-engineering-skills/ecommerce-spu-status-acceptance.md#home-result)。
+
+**再次联调从第 3.3 节开始。** 先确认当前安装修订和程序摘要仍匹配，按[授权与复用步骤](#reuse)处理。无需重新提交安装任务。若版本、文件或租户变化，先重新预检。
 
 - [电商如何出包](#package) · [Core 如何验包](#check) · [管理员登记及授权](#admit) · [双方委托合同](#delegation) · [真实用户如何验收](#browser)
 - [已完成的隔离联调与测试证据](../../../specs/024-ai-engineering-skills/ecommerce-spu-status-acceptance.md) · [浏览器逐步操作](../features/024-ai-engineering-skills/usecase-ecommerce-product-status.md)
@@ -37,7 +39,34 @@ python3 -IB scripts/dev/check-ecommerce-spu.py "$ARCHIVE" \
 
 [验包工具](../../../scripts/dev/check-ecommerce-spu.py)只读归档，不落地解包、不运行插件。退出码 0 时记录输出的 `implementation_sha256`。检查包括两个摘要、目录结构、程序头及执行位、必需的清单字段、两份完整索引和已审的 15 个能力与 Skill 文件。工具无法证明来源可信、完整管理端可用或程序可启动。摘要或清单不同先交双方审查，禁止手工补包、替换版本号或绕过校验。
 
-**进入运行环境前**，按 项目 `AGENTS.md` 和本机 `docs/ops/home-development-and-release.md` 的 Home 开发与发布规则确认开发后端已包含本次变更，确认插件升级、可能的迁移、配置挂载、租户和最小授权均在批准范围内。在 Home 的 `/data/backups/migrations/PowerX/<时间>-<任务>/` 保留所需回退资料，核对当前可用版本和其他租户影响。使用 Core 现有安装型插件升级入口。升级后先核对三款插件的 API、管理端和健康状态，再核对该租户的成功安装 UUID、修订、运行版本和进程摘要。不得为验收新建租户、数据库或第二套服务。
+**进入运行环境前**，按项目 `AGENTS.md` 和本机 `docs/ops/home-development-and-release.md` 的 Home 开发与发布规则确认开发后端已包含本次变更，确认插件升级、可能的迁移、配置挂载、租户和最小授权均在批准范围内。在 Home 的 `/data/backups/migrations/PowerX/<时间>-<任务>/` 保留所需回退资料，核对当前可用版本和其他租户影响。使用 Core 现有安装型插件升级入口。升级后先核对三款插件的 API、管理端和健康状态，再核对该租户的成功安装 UUID、修订、运行版本和进程摘要。不得为验收新建租户、数据库或第二套服务。
+
+<a id="install"></a>
+
+### 2.1 安装和失败恢复
+
+1. **先核对站点。** 在 Mac Chrome 登录 [Home](https://powerx.home.test/settings/ai/agents)，由 Root 确认当前成员和租户。用 `powerx-home dev status` 对照站点的 `GET /api/v1/system/product` 返回的 `data.build_info.build_id`。确认交付包为 54,475,742 字节。站点拒绝完整上传时，可在已获准并已启用的环境按[Root 确认预置包](../../contracts/plugin-install-request-recovery.md#staged-package)操作。完成核对前保留原租户服务。
+2. **核对旧版本和恢复点。** 下列管理接口共用 `/api/v1/admin` 前缀。读取 `GET /plugins/tenant-instances` 和 `GET /plugins/installations`，核对启用租户、成功修订和当前运行版本。确认旧包可以被安装器读取，校验受限归档中的数据库导出、登记记录及私有配置。查看 `GET /plugins/{plugin_id}/drain/blockers` 的 `kind=event_task` 和 `kind=scheduler_job` 两种结果。区分定时计划和在途工作。不要为了升级取消任务或卸载插件。另查实际构建来源是否包含 Core 的 `1ed0fb80` 或等效修复。运行 `TestSingleInstallReplacesSourceAndVersionPreservingConfig`，用新、旧两份包各演练一次替换。替换时任何重新生成数据库凭据的调用都应使演练失败，同时核对主机配置中的数据库身份、连接配置和落盘文件。只记录是否相同。
+3. **优先查原任务。** 已创建任务时先读 `GET /plugins/installations/{task_id}`，再核对插件、版本、原安装修订和提交人。仅在 `awaiting_upload` 且原审批仍有效时上传完整包或确认预置包。任务已排队或执行中时，订阅同路径的 `/events`，核对 `status` 事件和修订号。重新连接后以服务端快照为准。已有成功任务直接回读，遇到 `needs_attention` 先核对已提交步骤。
+4. **只在没有可用任务时新建。** 使用插件安装页的本地包流程，或由已登录的 Root 通过 `POST /plugins/installations` 提交下列字段。每个新任务生成一个 `request_id`。请求超时先按原编号核对，避免重复升级。
+
+```json
+{
+  "request_id": "<本次请求 UUID>",
+  "source_kind": "local",
+  "plugin_id": "com.powerx.plugins.ecommerce",
+  "version": "0.4.15",
+  "enable": true,
+  "force": true,
+  "expected_revision": "<当前成功安装修订>"
+}
+```
+
+5. **按已批准的窗口替换。** 本次仅有一个启用租户，经 `POST /plugins/tenant-instances/{plugin_id}/disable` 暂停该实例并回读。提交 `PUT /plugins/installations/{task_id}/package`，使用[预置包确认](../../contracts/plugin-install-request-recovery.md#staged-package)时，运维须在暂停前将验过的副本放入 Core 只读目录，文件名为 `{task_id}.tar.gz`。由原 Root 核对交付回执，通过管理接口发送两个 multipart 文本字段。`staged_package_sha256` 填上表中的整包 SHA-256，`staged_package_bytes` 填 `54475742`。管理页目前没有单独的确认按钮。普通上传才使用 `file` 字段，两种方式不能混用。安装器仍检查当前修订、来源及在用租户。需额外停用其他租户、改变发布者或扩大变更范围时停止。
+6. **区分上传失败和安装失败。** 收到 413 时先查任务、原版本、租户启用状态和迁移记录。若仍为 `awaiting_upload`，原修订及旧程序未变，经 `POST /plugins/tenant-instances/{plugin_id}/enable` 恢复本次暂停的租户，确认沿用原凭据。若任务已进入安装阶段，先查实际版本和迁移结果，按恢复点处理。不得盲目重提、强制降级或覆盖共享数据。如果最后阶段为 `migrating`，还要检查安装器的迁移结果与插件启动日志。全局插件已停用时，在恢复原绑定并核实唯一旧版的前提下，Root 向 `POST /plugins/{plugin_id}/enable` 传 `expected_version` 和 `expected_revision`，随后回读原租户。已失败的任务留作审计。完成修复并复核恢复点后才用新请求编号提交。
+7. **安装通过后再开权限。** 核对 `succeeded`、安装修订、运行文件摘要、租户状态和六个插件入口。核对表结构、原商品、角色权限和 API Key 范围，确认只有预期变化。按 Home 登记流程复核新版本，重新执行 `powerx-home dev status`。任何一项不符均先处理恢复，暂停后续授权。任务终态且确认安装器不再引用预置副本后，按任务号和摘要移除该副本、空目录及临时启动配置。保留原交付包和回退资料。
+
+安装时 `PermissionService.SyncPermissions` 和 `rootrole.Ensure` 在同一事务内维护系统内置 Root 权限目录。区分该目录、租户成员角色与 Agent 授权。核对旧角色关联、内置 Root 的新增项和绑定数、普通角色、默认授权以及 API Key 声明。出现审批之外的绑定或权限变更时停止，勿手工改写目录。
 
 <a id="admit"></a>
 
@@ -80,24 +109,29 @@ python3 -IB scripts/dev/check-ecommerce-spu.py "$ARCHIVE" \
 
 此入口只处理这一个已经审核的 Skill。缺少一部分注册、已有冲突、升级或停用需要单独复核。定义与合同在同一数据库事务内提交。按内容寻址的 `SKILL.md` 可能在数据库回滚后保留，重试只复用内容相同的对象。不要手工清除共享存储。接口合同见 [OpenAPI](../../../specs/024-ai-engineering-skills/contracts/http-openapi.yaml)。
 
+<a id="reuse"></a>
+
 ### 3.3 复用通用智能体并分别核权
 
+**重开已经验收过的智能体**　先核对原安装修订、当前租户与 `0.4.15` 程序摘要。一条停用记录是本次验收收尾后的预期状态。此时登记预览会停在 `agent_binding`，暂不返回路由代次。按第 1 步确认归属，跳过创建，按第 3～5 步复核获准的成员、三项 Agent 权限、三项成员权限和目标商品。启用后重新 GET，第 1 版路由应当回到 `active`。若状态或摘要不一致，先查安装修订和变更记录，勿重复发布。
+
 1. `GET /admin/agents?env=dev&owner_plugin_id=com.powerx.plugins.ecommerce` 查全部状态，按 `powerx-ecommerce` 精确查找。已有同一托管记录就保留 UUID。需要补绑时使用 `PATCH /admin/agents/{uuid}?env=dev`，指定 `expectedOwnerPluginId`，`skillIds` 传**当前全部要保留的 Skill 加本项**。列表会整体替换，先记录原绑定和授权，重同步后复核差异。Key 冲突或归属不符时停下。
-2. 确认没有记录且获准创建时才用 `POST /admin/agents`，正文原样使用 `locales/zh-CN/agent-draft.json`。核对 `env=dev`、`name=PowerXECommerce`、`status=draft`、`managedByPlugin=true` 和 `ownerPluginId=com.powerx.plugins.ecommerce`。若创建返回绑定失败，先查是否已经留下草稿，保留原 UUID。检查租户模型和 Agent 设置可用。
-3. `GET /admin/agents/{uuid}/grants?env=dev` 核对。首次绑定本 Skill 仅带来目标 `.read` 的 Agent 授权。`.prepare` 和 `.inspect` 需要按审批分别补齐。每个 `capability_uuid` 取最新预览 `data.capabilities[完整能力 ID]`，使用 `PATCH /admin/agents/{uuid}/grants?env=dev` 仅发送缺少的项。示例如下。
+2. 确认没有记录且获准创建时才用 `POST /admin/agents`，正文原样使用 `locales/zh-CN/agent-draft.json`。按 `env=dev` 过滤并对照预览中的环境。核对 `name=PowerXECommerce`、`status=draft`、`managedByPlugin=true` 和 `ownerPluginId=com.powerx.plugins.ecommerce`。若创建返回绑定失败，先查是否已经留下草稿，保留原 UUID。检查租户模型和 Agent 设置可用。
+3. `GET /admin/agents/{uuid}/grants?env=dev` 核对。首次绑定本 Skill 仅带来目标 `.read` 的 Agent 授权。`.prepare` 和 `.inspect` 需要按审批分别补齐。若上次验收已撤销全部权限，按获准范围恢复三项，包括 `.read`。已有的停用记录也要核对 ID 和权限码。每个 `capability_uuid` 取最新预览 `data.capabilities[完整能力 ID]`，使用 `PATCH /admin/agents/{uuid}/grants?env=dev` 只提交获准且尚未启用的项。以下示例适用于本次收尾后，三项均为停用的情况。首次绑定时若 `.read` 已启用，应去掉第三项。
 
 ```json
 {
   "grants": [
     {"capability_uuid":"<prepare UUID>","permission_code":"com.powerx.plugins.ecommerce.commerce.spu_status_preparation:read","enabled":true},
-    {"capability_uuid":"<inspect UUID>","permission_code":"com.powerx.plugins.ecommerce.commerce.spu_status_inspection:read","enabled":true}
+    {"capability_uuid":"<inspect UUID>","permission_code":"com.powerx.plugins.ecommerce.commerce.spu_status_inspection:read","enabled":true},
+    {"capability_uuid":"<read UUID>","permission_code":"com.powerx.plugins.ecommerce.commerce.spu_status:read","enabled":true}
   ]
 }
 ```
 
 4. `GET /admin/agents/{uuid}/access-grants?env=dev` 核对可使用 Agent 的成员或角色。需要单独授予获准测试成员时，对同路径 PATCH，正文为 `{"grants":[{"subject_type":"member","subject_uuid":"<成员 UUID>","enabled":true}]}`。成员 UUID 与用户 UUID 分开核对。
 5. 通过现有租户 IAM 流程核对用户具有第 4 节列出的三条本地权限，来源为 `plugin:com.powerx.plugins.ecommerce`。不扩大默认角色，不增加 API Key 范围。核准第 4 节的商品范围。经批准后 `POST /admin/agents/{uuid}/enable?env=dev`，回读两组授权，使用对应用户核对 `GET /admin/agents/{uuid}/my-effective-permissions?env=dev`。实际商品查询时 Root 也需要有效的成员、访问、能力和对象授权。
-6. 回到 3.2，核对 `routing` 并发布。以后新增库存、订单等功能沿用同一 Agent，另审新的 Skill、能力和路由。本次入口只发布当前商品状态路由。
+6. 回到 3.2，首次登记在 `routing` 阶段核对并发布。复用时如果已是 `active`，只核对已登记的代次、修订和摘要。以后新增库存、订单等功能沿用同一 Agent，另审新的 Skill、能力和路由。本次入口只发布当前商品状态路由。
 
 <a id="delegation"></a>
 
@@ -111,7 +145,7 @@ python3 -IB scripts/dev/check-ecommerce-spu.py "$ARCHIVE" \
 | `inspect` | `core://plugin-routing/v1/inspect` | `commerce.spu_status_inspection:read` |
 | `read` | `core://plugin-routing/v1/target` | `commerce.spu_status:read` |
 
-**对象范围需要另行批准。** 电商要求 `granted_spu_code` 来自可信授权。当前实现使用 Core 进程环境变量 `POWERX_SPU_STATUS_GRANTS_FILE` 指向包外的私有、只读常规文件，建议文件权限 `0400`，使用绝对路径。现有环境尚未接入。若需首次增加配置或挂载，先核准变更范围与回退方式。下面是格式示例，尖括号内全部取审批与回读值。示例商品不代表真实授权。
+**对象范围需要另行批准。** 电商要求 `granted_spu_code` 来自可信授权。当前实现使用 Core 进程环境变量 `POWERX_SPU_STATUS_GRANTS_FILE` 指向包外的私有、只读常规文件，建议文件权限 `0400`，使用绝对路径。本次 Home 开发后端启动时已指定审批文件路径，复用原来的只读挂载。指定路径不会产生授权。本次只写入一条限时审批，已在撤权测试前移除。临时启动配置也已移除。再次使用前核验实际运行进程和只读路径，勿在旧路径放置审批文件来试探进程。若需首次增加配置或挂载，先核准变更范围与回退方式。下面是格式示例，尖括号内全部取审批与回读值。示例商品不代表真实授权。
 
 ```json
 {
@@ -143,8 +177,10 @@ python3 -IB scripts/dev/check-ecommerce-spu.py "$ARCHIVE" \
 
 1. **业务验收人**　在同一测试租户进入“电商中台 → 商品中心 → SPU 管理”，精确核对获准编码、状态与时间。不要新建或编辑商品。到[智能体管理](https://powerx.home.test/settings/ai/agents)筛选“插件托管”和“启用”，找到 **PowerXECommerce**。点卡片上的双气泡“智能会话”，核对选中的 Agent，再新建会话。
 2. 把下面的占位符替换为刚才的完整编码，先问“请查询电商 SPU 编码为 <编码> 的商品当前是什么状态。”再用新问题问“商城中 <编码> 这件 SPU 现在是什么状态？”不要在问题里写正确答案。两次均应和后台一致，答复不得披露价格、SKU、权限或内部标识。
-3. **Core 验收人**　核对每次新问题的运行号、操作号、插件回执、目标读取次数和租户归属。以同一运行号重放或刷新，新增 `read` 应为 0。再次提问使用新操作号并各读取一次。`prepare` 和 `inspect` 允许重复。另由受信任的内部入口通过 `runtime.ContextWithBusinessAction` 注入 `{"action":"com.powerx.plugins.ecommerce.product.spu.status.show","inputs":{"spu_code":"<编码>"}}`。动作与文字应命中同一路由和对象。不要在会话框粘贴动作 JSON。
+3. **Core 验收人**　核对每次新问题的运行号、操作号、插件回执、目标读取次数和租户归属。分别检查刷新历史和原请求重放，各自新增 `read` 应为 0。若原运行没有可恢复的受理记录，标为未验证，不用“重试”重发问题。再次提问使用新操作号并各读取一次。`prepare` 和 `inspect` 允许重复。另由受信任的内部入口通过 `runtime.ContextWithBusinessAction` 注入 `{"action":"com.powerx.plugins.ecommerce.product.spu.status.show","inputs":{"spu_code":"<编码>"}}`。动作与文字应命中同一路由和对象。不要在会话框粘贴动作 JSON。
 4. **双方一起**　验证缺编码需要补充，前缀、错编码、另一租户或无权用户不得得到状态。使用获准的拒绝样本，不能为了测试任意改授权。已审的撤权演练要同时核对新问、重放及业务路由历史回读，禁止回退到模糊搜索。对照[浏览器验收表](../features/024-ai-engineering-skills/usecase-ecommerce-product-status.md)留存脱敏记录。只拿到一段正确的文字仍算待核实。
+
+**收尾顺序**　先移除本次对象审批并核验容器内外均已失效。在仍可访问智能体的原账号下用同一编码新建会话，应得到拒绝且不增加电商回执。再撤销本次的成员访问和 Agent 能力，恢复智能体验收前的启停状态。本次新建的智能体保留记录并停用。仅为本次建立的临时角色，先解绑，再撤销所授三项权限并删除角色。核对有效权限、原角色关联、商品和 API Key。原账号已保存的会话正文会保留，业务路由重新读取结果时的核权与聊天记录的留存是两项检查。
 
 ## 6. 停在哪里，谁来处理
 
@@ -152,6 +188,8 @@ python3 -IB scripts/dev/check-ecommerce-spu.py "$ARCHIVE" \
 | --- | --- |
 | 验包失败或缺可用旧版 | 电商补齐完整包、清单、哈希和回退资料。保留原服务 |
 | 接入接口 400 或 404 | Core 核对部署版本、Skill ID、摘要格式、请求体字段和请求方法 |
+| 上传包出现 413 | 按[第 2.1 节](#install)恢复租户。原任务仍在等待上传、服务器上已有可信归档且运维已开放预置目录时，原 Root 可以确认同一任务的包。无需更改网关或重打包 |
+| 迁移后启用报 `SQLSTATE 28P01` | 停止重试。核对是否重新创建了托管数据库登录，检查运维备份中的旧绑定和当前注册表。仅在有回退授权、数据库角色和租户归属完全一致时恢复原登录，复核原有权限及表归属。不要把连接串或密码放进工单 |
 | 401 或 403 | 管理员核对当前身份、租户成员和 Agent 访问权。同步用的服务密钥不能发布路由 |
 | 409，前置条件缺失 | 按安装记录、运行进程固定、能力声明、注册清单、Skill 文件和合同逐项核对 |
 | 409，审核内容变化 | 重新 GET 核对版本、权限和修订。禁止覆盖其他人的发布、停用或升级结果 |

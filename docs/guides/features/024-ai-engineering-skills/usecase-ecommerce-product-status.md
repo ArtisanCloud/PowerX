@@ -1,10 +1,12 @@
 # 在 Home 验证 PowerXECommerce 查询商品状态
 
-**现在请先做[第 7.1 步](#check-now)。** 2026-12-20 16:42（北京时间），Core 和电商已用测试数据查对三种状态。Home 在用电商仍为 `0.4.14`，还没有可用的 `PowerXECommerce` 查询路由。搜不到该智能体时请停在这里。[完整包和接入手续](../../develop/ecommerce-spu-status-core.md)由电商和 Core 负责人处理。请勿手工新建同名智能体或调整授权。
+**2026-12-21，Home 已验证真实文本查询。** 电商 `0.4.15` 已安装。两种问法均与 SPU 列表一致，各有一张读取回执。缺编码时要求补充，撤销商品授权后新查询被拒绝。参见[验收记录](../../../../specs/024-ai-engineering-skills/ecommerce-spu-status-acceptance.md#home-result)。
+
+**现在能直接用吗？** 临时授权已收回，智能体已停用。管理员可以按[第 7.1 步](#check-now)查看。再次查询需先由获准管理员[复用现有智能体并核权](../../develop/ecommerce-spu-status-core.md#reuse)，不需要安装插件或新建智能体。
 
 **接入后选哪个智能体？** 选择通用的 **PowerXECommerce**，Key 为 `powerx-ecommerce`。“电商商品状态查询”是它的第一项技能。无需另找商品专用智能体。
 
-**接入完成后，从 [第 7.2 步](#check-product) 开始。** 浏览器用户做到 7.4 即可。Root 管理员看 [7.5](#trace-check)，接入人员看 [第 6 节](#ready)和 [7.6～7.7](#engineer-check)。
+**管理员确认已开通后，从 [第 7.2 步](#check-product) 开始。** 浏览器用户做到 7.4 即可。Root 管理员看 [7.5](#trace-check)，接入人员看 [第 6 节](#ready)和 [7.6～7.7](#engineer-check)。
 
 ## 1. 功能背景与目标
 
@@ -75,9 +77,9 @@ flowchart LR
 
 **验收人开始聊天前，需要拿到三样东西**，即测试租户名、已启用的电商智能体名称或 Key、允许查询的测试 SPU 编码。SPU 是商品主档，同一商品的某个规格叫 SKU。两者的编码不能混用。请接入人员确认已支持按 SPU 编码查询，并能核对每次调用的回执。
 
-**0.4.14 现场记录**　Home 的电商插件 0.4.14 发布了 `com.powerx.plugins.ecommerce.product.configuration.read`，只登记了 `rest` 通道。Core 的业务分发还要求 `policy.business_routing` 和受支持的 `core_internal` 定型调用。该能力缺少这两项。Home 当时也没有对应的插件托管智能体、有效 Agent 能力授权或路由绑定。页面没有一键注册业务路由的开关。
+**升级前的 0.4.14 记录**　Home 的电商插件 0.4.14 发布了 `com.powerx.plugins.ecommerce.product.configuration.read`，只登记了 `rest` 通道。Core 的业务分发还要求 `policy.business_routing` 和受支持的 `core_internal` 定型调用。该能力缺少这两项。Home 当时也没有对应的插件托管智能体、有效 Agent 能力授权或路由绑定。页面没有一键注册业务路由的开关。
 
-把[电商开发交接单](../../develop/ecommerce-spu-status-handoff.md)交给电商后端。第 7 节附精确查询、权限检查和读取回执的实现步骤，第 8 节列出双方应交回的证据。
+电商团队可查阅[开发交接单](../../develop/ecommerce-spu-status-handoff.md)。第 7 节附精确查询、权限检查和读取回执的实现步骤，第 8 节列出双方应交回的证据。
 
 **接入人员要先完成的工作**
 
@@ -93,8 +95,8 @@ flowchart LR
 
 1. 连接能访问 Home 的网络，打开[登录页](https://powerx.home.test/users/login)。使用自己的开发账号，确认当前租户是约定的测试租户。无权进入管理页时，跳过该页，请有权限的管理员核对，勿借用他人账号。
 2. 打开[智能体管理](https://powerx.home.test/settings/ai/agents)，点 **全部分类**。把 **全部来源** 改成 **插件托管**，**全部状态** 改成 **启用**。在“搜索智能体名称、Key 或插件”中粘贴 `com.powerx.plugins.ecommerce`。结果会随输入变化。
-3. 查看数量和卡片。接入后应看到 **PowerXECommerce**（`powerx-ecommerce`）。本次复核仍为 **0 个**，提示“当前分类下没有符合筛选条件的智能体”。可再将状态改回 **全部状态**，排除只存在草稿或停用记录的情况。加载失败、权限不足与零条结果要分别记录。
-4. **仅 Root 可选**　打开[插件能力](https://powerx.home.test/settings/ai/capability-registry)，点 **重置**。在“搜索能力 ID、标题或意图”输入 `com.powerx.plugins.ecommerce.product.spu.status.read`，插件 ID 填 `com.powerx.plugins.ecommerce`，保留“全部协议”和“插件能力”，点 **应用筛选**。核对“插件”列中的版本及 `published`，再看“接入通道”。本次是 0.4.14 和 `rest`。已发布只说明插件提供了查询服务。
+3. 查看数量和卡片。验收结束后按 **启用** 筛选应为 0 个。改为 **全部状态**，应能看到一条已停用的 **PowerXECommerce**（`powerx-ecommerce`）。重新开通并完成核权后，按 **启用** 筛选应为 1 个。加载失败、权限不足与零条结果要分别记录。
+4. **仅 Root 可选**　打开[插件能力](https://powerx.home.test/settings/ai/capability-registry)，点 **重置**。在“搜索能力 ID、标题或意图”输入 `com.powerx.plugins.ecommerce.product.spu.status.read`，插件 ID 填 `com.powerx.plugins.ecommerce`，保留“全部协议”和“插件能力”，点 **应用筛选**。核对“插件”列中的版本及 `published`，再看“接入通道”。本次登记版本为 `0.4.15`，通道为 `core_internal`。已发布的能力仍需独立授权。
 5. **接入后核对三项能力**　再用相同前缀搜索 `.prepare` 和 `.inspect`。三项都应属于同一电商在用版本，具备 `core_internal` 通道。仅能看到旧的 `product.configuration.read` 或只有 `rest` 时，联系接入负责人核对。
 
 **没有匹配的已启用智能体，或接入人员还没确认路由，就停在这里。** 不点“新建智能体”，不在“配置权限”里勾选或保存。即使已有普通智能体能回答商品问题，也无法据此确认它调用了电商插件。
@@ -125,6 +127,8 @@ flowchart LR
 ### 7.4 刷新后检查原答复
 
 刷新浏览器，在左侧重新选中同一个智能体和 **当前会话**，按标题、时间点回第一轮。旧消息的商品状态应保持一致。不要重新发送或点“重试”。这一步检查历史回读。是否复用了原回执还要看服务端记录。
+
+本次刷新后打开第一轮答复，电商读取回执仍为两张。撤销对象授权后，原账号仍能看到先前保存的会话正文。要检查撤权效果，请在批准范围内**新建会话**再问，核实没有新状态和新回执。
 
 普通用户做到这里即可，记录测试租户、智能体 Key、测试编码、两次时间和状态。若角色本来无权访问测试商品，只记录拒绝提示，不能要求他人把商品内容贴出来。
 
@@ -168,21 +172,22 @@ flowchart LR
 )
 ```
 
-在用 0.4.14 时本查询无匹配项，`jq -e` 会以非零状态退出。若收到 401 或 403，先核对登录身份及租户。完成 0.4.15 接入后再与下列预期比对。
+旧版 0.4.14 没有匹配项，`jq -e` 会以非零状态退出。若收到 401 或 403，先核对登录身份及租户。已接入 0.4.15 的环境与下列预期比对。
 
 ```json
 {"plugin_version":"0.4.15","status":"published","channels":["core_internal"]}
 ```
 
-**复验已实现的 Core 功能**　从 Mac 的 Core 仓库根目录核对分支和本次快照后，调用项目入口在 Home 启动以下四个隔离用例。无需另开 Core、插件或数据库。核对每个用例的 `PASS`，不要把 `no tests to run` 当成通过。
+**复验已实现的 Core 功能**　从 Mac 的 Core 仓库根目录核对分支和本次快照后，调用项目入口在 Home 启动以下专项隔离用例。无需另开 Core、插件或数据库。核对每个用例的 `PASS`，不要把 `no tests to run` 当成通过。
 
 ```bash
-powerx-home test -count=1 -race -v \
-  -run '^(TestBusinessRoutingPublishedCapabilityRead|TestResolverRevalidatesAfterSelection|TestConditionsConfirmationUnknownAndReplay|TestBusinessRuntimeSyncAndWorkerDenials)$' \
-  ./internal/server/agent/bootstrap ./internal/service/agent_routing ./internal/server/agent/runtime
+powerx-home test -- -count=1 -race -vet=all -v \
+  -run '^Test(SPUStatus(TenantSkillAndRevocation|DelegationBindsOnlyFinalBytes|ScopeAndRevocation|NoForwardedDecisionOrMalformedResponse|ReplyAsksForCode)|StaticActionAndTextReadSameBusinessRow|ConditionsConfirmationUnknownAndReplay|ConcurrentPlanningAndExecutionDoNotReplay|BusinessRuntime(ApprovalResumeAndRedactedHistory|WorkerHistory|TraceFollowsHistoryWithoutRawInput))$' \
+  ./internal/service/agent_routing ./internal/service/agent_routing/spustatus \
+  ./internal/server/agent/bootstrap ./internal/server/agent/runtime
 ```
 
-用例覆盖样品查询、选择后复核、条件与重放、同步及后台执行拒绝。若失败，保留调度号、源码摘要、包名和失败用例。它们使用测试数据。真实电商调用仍应以 7.2～7.6 的记录验收。
+这组用例覆盖同一对象的动作与文本查询、并发与重放、委托、撤权、澄清和业务历史。Home 本次通过 4 个包、11 个顶层用例。若失败，保留调度号、源码摘要、包名和失败用例。真实电商调用仍应以 7.2～7.6 的记录验收。
 
 ## 8. 预期结果与验收标准
 
@@ -212,7 +217,9 @@ powerx-home test -count=1 -race -v \
 
 ## 10. 常见问题与排障
 
-- **能搜到插件，搜不到智能体。** 先确认测试租户、全部分类和全部状态。插件发布能力与托管智能体是两项登记。本次复核确认缺少后者。
+- **升级安装包时报 413。** 把发生时间、目标版本和任务编号交给 Core 维护者，不要转发浏览器凭据。维护者先恢复原租户，核对原任务和 Home 上的交付包，再按[安装和失败恢复](../../develop/ecommerce-spu-status-core.md#install)操作。
+
+- **能搜到插件，搜不到智能体。** 先确认测试租户，改为“全部分类”和“全部状态”，查看是否已停用。本次验收后保留一条停用记录。如果仍无结果，请管理员确认当前账号的可见范围和插件归属。
 - **发送按钮是灰色。** 核对左上角智能体、当前会话、非空输入，确认上一轮已结束。“待确认历史”只读。不能选中目标时请管理员核对可见范围。
 - **答案正确却没有追踪按钮。** 普通用户不会看到此按钮。Root 也需要原消息有可用的运行信息。按 7.5 查找原运行，找不到证据时保留“待核实”。
 - **结果与后台不符或一直等待。** 记下测试编码、时间和原运行号，先查是否选错对象、状态变化或回执不确定。不要循环重发。
@@ -222,6 +229,8 @@ powerx-home test -count=1 -race -v \
 前置检查只读，关闭页面即可。接入后的对话会产生会话和执行记录。若发生越权、意外写入或错误路由，停止测试并保留运行记录。由获准的维护者暂停本次测试绑定，核对上一修订及原授权后按[接入指南](../../develop/agent-business-routing.md#routing-rebind)恢复。无需重装电商插件、修改真实商品或回退共享数据库。
 
 ## 12. 变更记录
+
+2026-12-21，Core 024。补充站点上传超限的处理方式、两次真实对话与电商回执结果，说明验收后智能体状态和下一次开通步骤。
 
 2026-12-19，统一通用电商智能体的名称与 Key。测试前需核对首个 Skill 可运行、路由已生效及用户已获准查询。
 

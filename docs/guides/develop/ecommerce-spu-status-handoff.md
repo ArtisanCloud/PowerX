@@ -1,20 +1,20 @@
 # PowerXECommerce 开发交接单 · 首个 Skill 查询 SPU 状态
 
-**2026-12-20 交接进度**　电商已交第 7.1～7.4 节代码，Core 已用电商实际路由和合成数据完成第 7.5 节的隔离联调。Home 在用电商仍为 `0.4.14`，真实会话待验。下面这段可直接转给电商发布负责人。
+**2026-12-21 交接结果**　Home 电商已升级至 `0.4.15`，交付提交 `aa371fdba593b265e3413ba99858bfafd69f01ed`。两种真实问法均命中同一个获准商品，各有一张独立的电商读取回执。缺编码时要求补充，撤销商品范围后拒绝新请求。详见 [Home 验收记录](../../../specs/024-ai-engineering-skills/ecommerce-spu-status-acceptance.md#home-result)。
 
-> 请基于完整、可复现的电商基线合入 `462bd1d` 的 37 个文件变更，在 `plugin.yaml` 的 `runtime` 下设置 `pin_executable: true`，同时核对合并清单。请交一份经过核准、可安装的 `0.4.15` 完整包 `dist/0.4.15/package.tar.gz`，包含 Linux amd64 的 `backend/bin/plugin`、迁移入口、管理端、三项能力与输入输出 Schema、RBAC、Skill 源文件及同步、路由和 Agent 草稿。继续使用通用 `PowerXECommerce`（`powerx-ecommerce`），无需再开发一个智能体。
+> 电商团队无需重新打包。Root 使用 [Home 预置包确认](../../contracts/plugin-install-request-recovery.md#staged-package) 完成安装，临时副本已移除。站点网关配置保持原样。
 >
-> 请附完整提交号、依赖锁定结果、整包及解包后 `backend/bin/plugin` 各自的 SHA-256、升级副作用、回退步骤和包内文件清单。确认 `integration_idempotency_records` 可用，核对委托凭据最长 10 秒，并给出可读、不可读的专用测试对象和预期状态。请勿发送密钥、账号或客户资料，也不要自行升级共享实例。见[包验收清单和联调步骤](ecommerce-spu-status-core.md)。
+> 验收后已收回临时授权。再次获准查询时，Core 维护者按[复用步骤](ecommerce-spu-status-core.md#reuse)重新核对同一个 `PowerXECommerce`（`powerx-ecommerce`）、成员、三项能力、路由和对象审批。电商团队仅需协助确认获准商品的准确编码、当时状态和独立读取回执。后续库存、订单等技能继续复用该智能体，分别审核能力及权限。
 
 [电商分步实现](#plugin-work) · [五份样例](#files) · [Core 接手条件](#core-work) · [验收表](#acceptance) · [浏览器操作](../features/024-ai-engineering-skills/usecase-ecommerce-product-status.md#check-product)
 
 ## 1. 功能背景与目标
 
-按[插件领域智能体规范](agent-skill-tool-boundaries.md#domain-agent)，本期计划只启用商品状态查询。库存、订单、售后和经营分析可以随后按实际需求增加 Skill、能力和路由，默认沿用同一智能体。插件归属本身不授予能力。绑定已发布的 Skill 时，Core 会按依赖重新计算自动授权。需要面向独立人群或隔离数据与审批时再评估拆分。
+按[插件领域智能体规范](agent-skill-tool-boundaries.md#domain-agent)，本次仅验收商品状态查询。库存、订单、售后和经营分析可以随后按实际需求增加 Skill、能力和路由，默认沿用同一智能体。插件归属本身不授予能力。绑定已发布的 Skill 时，Core 会按依赖重新计算自动授权。需要面向独立人群或隔离数据与审批时再评估拆分。
 
 用户只提供一个 SPU（商品主档）编码。最终答复只展示允许公开的状态，例如“草稿”。SKU 是商品规格，不能用 SKU 编码替代 SPU 编码。
 
-Home 电商 0.4.14 的 `product.configuration.read` 支持按 UUID 或关键字查询。关键字会匹配名称和编码的子串，结果还可能包含购买选项和价格。候选实现把参数准备、对象核验和状态读取拆成 `prepare`、`inspect`、`read` 三项独立能力，原查询、原权限和既有调用方维持现状。
+升级前，电商 0.4.14 的 `product.configuration.read` 支持按 UUID 或关键字查询。关键字会匹配名称和编码的子串，结果还可能包含购买选项和价格。0.4.15 把参数准备、对象核验和状态读取拆成 `prepare`、`inspect`、`read` 三项独立能力，原查询、原权限和既有调用方维持现状。
 
 ## 2. 角色与适用范围
 
@@ -126,11 +126,11 @@ go test -count=1 -v -run '^(TestSPUStatus.*|TestTenantIsolationAndExistingProduc
 
 ### 7.5 Core 接手后完成真实调用
 
-1. **验包并核对版本**　按[第 7.5 节操作单](ecommerce-spu-status-core.md)核对完整包、安装修订、可执行文件摘要与三项能力。当前交接提交依赖未入库的电商基线，原始清单缺 `runtime.pin_executable: true`。接入前须由电商补交完整包。
+1. **验包并核对版本**　按[第 7.5 节操作单](ecommerce-spu-status-core.md)核对完整包、安装修订、可执行文件摘要与三项能力。`0.4.15` 完整交付已包含 `runtime.pin_executable: true`。单独使用早期增量提交 `462bd1d` 仍然缺少基线。
 2. **按批准范围接入**　确认升级与授权范围后，同步 `skill-sync.json`。Core Root 逐步预检并登记三个定型调用、发布只绑定 `.read` 的 V5 Skill。检查 `powerx-ecommerce` 是否已存在，复用同一托管 UUID。分别确认用户、Agent、成员访问权和具体商品范围。
 3. **启用与验收**　由具备该 Agent 访问权的 Root 核对后首次发布路由，回读代次与修订。再按[浏览器操作](../features/024-ai-engineering-skills/usecase-ecommerce-product-status.md)和内部受信任动作各查一次，核对回执、重放及拒绝路径。
 
-[隔离联调记录](../../../specs/024-ai-engineering-skills/ecommerce-spu-status-acceptance.md)保留了实际调用与限制。真实安装、授权和登录用户的浏览器结果要另外记录。
+[验收记录](../../../specs/024-ai-engineering-skills/ecommerce-spu-status-acceptance.md)分别列出合成数据验证与 [Home 实机验证](../../../specs/024-ai-engineering-skills/ecommerce-spu-status-acceptance.md#home-result)。真实浏览器完成了文本查询、刷新、缺编码澄清和撤销对象授权后的拒绝。受信任动作和原请求重放仅有隔离验证。
 
 <a id="acceptance"></a>
 
@@ -186,4 +186,4 @@ go test -count=1 -v -run '^(TestSPUStatus.*|TestTenantIsolationAndExistingProduc
 
 - 三种状态逐一通过文本与受信任动作，共 6 次成功读取。重放新增读取 0 次。执行前改变权限或版本时阻断，错误操作号和未声明状态没有产生可展示的答案。
 - Skill 请求通过字段与声明校验。省略路径 ID 或与正文不一致时，处理器均返回 400。智能体草稿通过字段解码。未调用实际同步、创建或授权接口。
-- 以上为前期样例验证。2026-12-20 新增电商实际处理代码的隔离联调记录见[第 7.5 节](#core-work)。实际运行环境尚未完成业务验收。
+- 以上为前期样例验证。2026-12-20 的电商真实处理代码隔离联调与 2026-12-21 的 Home 浏览器实测结果见[第 7.5 节](#core-work)。
