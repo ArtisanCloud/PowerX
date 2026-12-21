@@ -13,13 +13,13 @@ on_home() {
     fi
 }
 usage() {
-    echo 'powerx-build dev status [--json] | update backend|web-admin | rollback backend|web-admin' >&2
+    echo 'powerx-build dev status [--json] | update|rollback|sync backend|web-admin' >&2
     echo 'powerx-build dev restore backend|web-admin BASELINE_SHA256 UPDATE_ARCHIVE [UPDATE_ARCHIVE ...]' >&2
     exit 2
 }
 case ${1:-} in
     status) [[ $# == 1 || ( $# == 2 && $2 == --json ) ]] || usage ;;
-    update|rollback) [[ $# == 2 && ( $2 == backend || $2 == web-admin ) ]] || usage ;;
+    update|rollback|sync) [[ $# == 2 && ( $2 == backend || $2 == web-admin ) ]] || usage ;;
     restore)
         [[ $# -ge 4 && ( $2 == backend || $2 == web-admin ) && $3 =~ ^[0-9a-f]{64}$ ]] || usage
         for name in "${@:4}"; do
@@ -38,7 +38,7 @@ check_switcher() {
     }
 }
 check_switcher
-if [[ $1 == status ]]; then
+if [[ $1 == status || $1 == sync ]]; then
     on_home python3 -IB "$tool" "$@"
     exit
 fi
@@ -66,6 +66,14 @@ if [[ $1 == update ]]; then
         exit 1
     fi
     args+=("$path" "$sum" "$job")
+    resource=$(sed -n '/^XDocker artifact resource:/p' "$log")
+    if [[ -n $resource ]]; then
+        if [[ ! $resource =~ ^XDocker\ artifact\ resource:\ ([a-f0-9]{32})$ ]]; then
+            echo 'Invalid or ambiguous artifact resource. No switch was started.' >&2
+            exit 1
+        fi
+        args+=("${BASH_REMATCH[1]}")
+    fi
     check_switcher
 fi
 

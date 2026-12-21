@@ -15,6 +15,7 @@ powerx-build dev status --json
 | 字段 | 用途 |
 |---|---|
 | `job_id`、`tool_id` | 在 XDocker 任务队列查执行记录，并核对当次构建目录 |
+| `resource_id` | 构建工具输出的制品编号。旧记录可缺省，登记时仍须核对唯一的任务、工具、目录和上传摘要 |
 | `revision`、`branch` | Git 基线和分支。`working@` 表示开发快照，不能作为正式包依据 |
 | `upload_sha256`、`source_sha256` | XDocker 传输的快照和 Core 实际构建输入。历史筛选构建可能不同，显示 `legacy-distinct-input`。没有旧回执时显示 `legacy-no-receipt` |
 | `digest`、`receipt_sha256` | 版本目录内 `SHA256SUMS` 和 `.xdocker-receipt.json` 各自的摘要 |
@@ -64,6 +65,22 @@ powerx-build dev update web-admin
 5. 工具在切换锁内从当前状态倒查同一组件的更新，核对原始整份状态的摘要和两个原制品。顺序断开、其他组件版本变化、原制品丢失或校验失败时停止。成功后按常规引用和保护检查回收本次被替换的验收制品。中断恢复沿用同一套事务记录。
 6. 用 `powerx-build dev status --json` 确认恢复后的 `state_sha256` 与演练前完全相同，复查实际域名、登录页、前端资源及其他服务的进程。后端每次重启后还须逐个复核托管插件的版本、API、管理端和授权。核对恢复记录的 `cleanup` 和适用时的 `cleanup_previous`，记录仍被引用的制品，仅撤销本次添加的保护。归档没有保存整份制品，不能用它找回已删除的版本。
 
+## 同步 XDocker 制品登记
+
+接入按组件进行。由 XDocker 节点维护者核对已部署的 `/data/workspace/X/XDocker/scripts/xdocker-resource` 支持按版本查询与同归档补录，使用 `--observe core` 将 `PowerX/dev/<组件>` 绑定到 `/data/runtime/powerx-home/dev/<组件>/releases`。凭据位于 Home 执行用户的 `~/.config/xdocker/artifact-PowerX-dev-<组件>.json`，目录权限 0700，文件权限 0600。只向 CLI 传递路径，禁止将文件内容放入仓库、构建或验收记录。
+
+未接入的组件沿用原有切换流程。首次接入、修改 `protected.json` 或处理登记失败后，在与 Home 工具摘要一致的仓库里执行对应命令。
+
+```sh
+powerx-build dev sync backend
+powerx-build dev sync web-admin
+```
+
+1. 更新、回退、恢复和中断恢复完成后，Core 释放切换锁，再由 XDocker 的 `sync` 在共享锁下核实当前、上一和受保护版本。旧镜像等缺少回执的版本按名称保留。Core 按版本回查有来源证明的制品，核对资源编号、原始调度任务、工具号、目录和上传 SHA-256。工作站字段 `revision` 对应 `upload_sha256`。
+2. 接入后，原有回收流程会先只读核对登记。匹配不唯一或凭据异常时保留目录。只有 `switch.json` 的 `cleanup` 或 `cleanup_previous` 明确记录 `removed` 且目录已消失、已解除引用，才确认回收。已经移交的版本使用 `removed`。未进入两个版本槽且已回收的更新候选，限 `unchanged` 或 `restored` 且候选与回收目标完全一致，按原任务核对后用同一归档提交 `core-reconcile`。缺失目录本身不能证明回收成功。
+3. 登记失败时命令会报错。先查 `powerx-build dev status --json` 和原 `switch.json` 确定服务结果。组件的 `artifact_pending` 表示待复核数量。运行根 `artifact-<组件>/` 保存待处理记录，迁移归档同目录的 `artifact.json` 记录请求、确认和错误。单独同步会生成独立归档。接入后凭据失效仍会保留记录。不要删除记录或反复更新服务。
+4. 按需核对权限、锁、回执和实际占用，解决问题后只重试 `dev sync`。未知结果沿用原请求号和内容。代次冲突会重读实际状态，再用新请求号重试一次。同步不构建、不重启、不删除制品，也不扫描历史归档补录。确认引用和资源号正确、待处理记录已消除后，再由项目负责人复核保留的制品。具体保留原因以原切换记录为准。
+
 ## 在 Home 验证工具
 
 ```sh
@@ -71,4 +88,4 @@ xdocker-build run --project PowerX --kind test --dir scripts/dev --list
 xdocker-build run --project PowerX --kind test --dir scripts/dev -- bash --noprofile --norc -euc 'bash -n home.sh; python3 -B -m unittest -v test_home_dev'
 ```
 
-测试使用独立任务目录和模拟的 Docker、SSH、systemd。不会调用实际更新、回退或建库命令。
+测试使用独立任务目录和模拟的 Docker、SSH、systemd 及 XDocker 制品接口。不会调用实际更新、回退或建库命令。
