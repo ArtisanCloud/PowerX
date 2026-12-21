@@ -22,8 +22,12 @@ BASE = 'http://127.0.0.1:18084'
 STATE = ROOT / 'versions.json'
 PENDING = ROOT / 'pending.json'
 ARCHIVE = Path('/data/backups/migrations/PowerX')
+CLIENT_DIR = Path.home()/'.config/xdocker'
+RESOURCE_CLI = '/data/workspace/X/XDocker/scripts/xdocker-resource'
 RECEIPT = '.xdocker-receipt.json'
 SHA = r'[a-f0-9]{64}'
+KEY = r'[a-f0-9]{32}'
+RETIREMENTS = (('cleanup', 'cleanup_target'), ('cleanup_previous', 'retire_previous'))
 
 
 def check(ok, reason):
@@ -216,6 +220,9 @@ def verify(path, svc, version, *, job_id=None):
     result.update(job_id=data['job_id'], tool_id=data['tool_id'], branch=data['branch'],
                   receipt_sha256=receipt_hash, upload_sha256=data['sha256'],
                   provenance='matched' if data['sha256'] == sha else 'legacy-distinct-input')
+    if 'resource_id' in version:
+        check(re.fullmatch(KEY, version['resource_id']), 'Invalid artifact resource')
+        result['resource_id'] = version['resource_id']
     return result
 
 
@@ -289,6 +296,9 @@ def preflight(state):
                 report[svc][slot] = info
         healthy(svc, active['id'])
         report[svc]['healthy'] = True
+        pending = sum(1 for _ in report_dir(svc).glob('*-dev-*'))
+        if pending:
+            report[svc]['artifact_pending'] = pending
     run('docker', 'exec', containers['backend']['Id'], 'python3', '-B', '-c', """
 import yaml
 c=yaml.safe_load(open('/etc/powerx/config.yaml'))
@@ -313,6 +323,8 @@ def show(report, as_json=False):
                 continue
             print(svc, slot, version['name'], version['id'],
                   'job:', version.get('job_id', '-'), 'input:', version.get('provenance', 'image'))
+        if report[svc].get('artifact_pending'):
+            print(svc, 'pending artifact reports', report[svc]['artifact_pending'], 'retry powerx-build dev sync', svc)
     print('state_sha256', report['state_sha256'])
 
 
@@ -352,6 +364,264 @@ def record(tx, result, **extra):
     print(result, tx['component'], path/'switch.json', flush=True)
 
 
+def archive_name():
+    return time.strftime('%Y%m%d-%H%M%S-dev-') + uuid.uuid4().hex
+
+
+def client_path(svc):
+    check(svc in COMPONENTS, 'Invalid component')
+    return CLIENT_DIR/f'artifact-PowerX-dev-{svc}.json'
+
+
+def private_file(path):
+    check(path.resolve() == path and path.is_file() and path.stat().st_uid == os.getuid()
+          and path.stat().st_nlink == 1 and not path.stat().st_mode & 0o077, 'Unsafe artifact record')
+
+
+def report_dir(svc):
+    check(svc in COMPONENTS, 'Invalid component')
+    folder = ROOT/('artifact-' + svc)
+    check(folder.resolve() == folder, 'Unsafe artifact report path')
+    return folder
+
+
+def reports(svc):
+    """No enrollment means no reporting dependency. Keep pending receipts across credential rotation."""
+    folder = report_dir(svc)
+    if not os.path.lexists(folder) and not os.path.lexists(client_path(svc)):
+        return None
+    folder.mkdir(mode=0o700, exist_ok=True)
+    check(folder.stat().st_uid == os.getuid()
+          and not folder.stat().st_mode & 0o077, 'Unsafe artifact report directory')
+    return folder
+
+
+def track(tx):
+    folder = reports(tx['component'])
+    if folder:
+        receipt = archive_path(tx)/'switch.json'
+        save(folder/tx['archive'], {'sha256': file_sha(receipt)})
+
+
+class GenerationChanged(RuntimeError):
+    pass
+
+
+def artifact_cli(svc, request):
+    client = client_path(svc)
+    private_file(client)
+    check(client.stat().st_mode & 0o777 == 0o600, 'Check artifact credentials')
+    check(request['action'] in ('status', 'sync', 'removed', 'core-reconcile'), 'Unexpected artifact action')
+    proc = subprocess.run([RESOURCE_CLI, 'artifact', '--client', str(client)], input=encoded(request),
+                          capture_output=True, timeout=12)
+    if proc.returncode == 125 and proc.stderr.strip() == 'xdocker-resource: 登记已变化，请查询后重新核对'.encode():
+        raise GenerationChanged('Artifact generation conflict')
+    # Never include arbitrary CLI output or credentials in a switch log or receipt.
+    check(proc.returncode == 0, f'Artifact CLI exit {proc.returncode}')
+    reply = json.loads(proc.stdout)
+    check(type(reply['version']) is int and reply['version'] == 1 and reply['action'] == request['action']
+          and reply['project'] == 'PowerX' and reply['instance'] == 'dev' and reply['component'] == svc
+          and type(reply['generation']) is int and reply['generation'] >= 0, 'Unexpected artifact reply')
+    if request['action'] == 'status':
+        check(reply['root'] == str(ROOT/'dev'/svc/'releases'), 'Wrong artifact root')
+    else:
+        check(reply['request_id'] == request['request_id'] and reply['generation'] == request['generation']+1
+              and type(reply['replayed']) is bool and type(reply['at']) is int, 'Wrong artifact acknowledgement')
+        if request['action'] != 'sync':
+            check(all(reply[k] == request[k] for k in ('resource_id', 'job_id', 'tool_id', 'revision'))
+                  and reply['removed'] and reply['transferred'], 'Removal not confirmed')
+    return reply
+
+
+def lookup(svc, version, *, candidate=False):
+    name = version['name']
+    path = release(svc, name)
+    origin = str(BUILD/('artifacts-' + name[-8:]))
+    source = dict(job_id=version['job_id'], tool_id=version['tool_id'], revision=version['upload_sha256'])
+    check(version['provenance'] == 'matched' and source['revision'] == version['source_sha256']
+          and source['tool_id'] == 'job.' + name[-8:] and re.fullmatch(KEY, source['job_id'])
+          and re.fullmatch(SHA, source['revision']), 'Unverified source')
+    result = artifact_cli(svc, dict(action='status', release=name))
+    linked = bool(result['artifacts'])
+    if not linked and candidate:
+        result = artifact_cli(svc, dict(action='status', job_id=source['job_id']))
+    matches = [a for a in result['artifacts'] if all(a[k] == v for k, v in source.items())
+               and a['origin'] == origin and not a['derived_from'] and a['released']
+               and a['path'] == (str(path) if linked else origin)
+               and a['release'] == (name if linked else None) and bool(a['transferred']) == linked]
+    check(len(matches) == 1, 'Unlinked or ambiguous artifact')
+    row = matches[0]
+    rid = row['resource_id']
+    check(re.fullmatch(KEY, rid) and version.get('resource_id', rid) == rid, 'Artifact resource mismatch')
+    return result, row, dict(source, resource_id=rid)
+
+
+def snapshot(svc):
+    check(not os.path.lexists(PENDING), 'Interrupted switch')
+    slots = read(STATE)[svc]
+    current = slots['current']['name']
+    path = release(svc, current)
+    link = path.parent.parent/'current'
+    check(link.readlink() == Path('releases')/current and link.resolve(strict=True) == path,
+          'Unexpected current link')
+    pins = ROOT/'protected.json'
+    check(not pins.is_symlink(), 'Unsafe protection file')
+    extra = read(pins).get(svc, []) if pins.exists() else []
+    return dict(current=current, previous=(slots.get('previous') or {}).get('name'),
+                protected=sorted(set(slots.get('protected', []) + extra))), slots
+
+
+class ArtifactReport:
+    """Only submit evidence. No service operations, filesystem retirement or direct registry writes."""
+
+    def __init__(self, svc, marker):
+        self.svc = svc
+        self.marker = marker
+        self.path = archive_path({'archive': marker.name})/'artifact.json'
+        self.audit = dict(component=svc, acknowledgements=[])
+        if os.path.lexists(self.path):
+            private_file(self.path)
+            self.audit = read(self.path)
+            check(self.audit['component'] == svc, 'Wrong artifact receipt')
+
+    def send(self, request):
+        # Persist the exact request before sending. A timeout can mean the operation committed.
+        self.audit['request'] = request
+        save(self.path, self.audit)
+        try:
+            ack = artifact_cli(self.svc, request)
+        except GenerationChanged:
+            del self.audit['request']
+            self.audit['conflicts'] = self.audit.get('conflicts', 0) + 1
+            save(self.path, self.audit)
+            raise
+        self.audit['acknowledgements'].append(dict(request, replayed=ack['replayed'], at=ack['at']))
+        del self.audit['request']
+        save(self.path, self.audit)
+        return ack
+
+    def confirm(self, tx, version, retry=None):
+        name = version['name']
+        candidate = (tx['action'] == 'update' and tx['result'] in ('unchanged', 'restored')
+                     and tx['candidate'] == tx['cleanup_target'] == version and tx['cleanup'] == 'removed')
+        refs, _ = snapshot(self.svc)
+        check(name not in (refs['current'], refs['previous'], *refs['protected'])
+              and not os.path.lexists(release(self.svc, name))
+              and not os.path.lexists(BUILD/('artifacts-' + name[-8:])), 'Retirement needs review')
+        status, row, source = lookup(self.svc, version, candidate=candidate)
+        if retry:
+            check(all(retry[k] == v for k, v in source.items()) and (
+                (retry['action'] == 'removed' and row['transferred'] and retry['release'] == name)
+                or (retry['action'] == 'core-reconcile' and candidate
+                    and retry['update'] == retry['cleanup'] == tx['archive'])), 'Removal retry mismatch')
+            self.send(retry)
+            return
+        check(status['references'] == refs, 'References changed')
+        if row['removed']:
+            check(row['transferred'], 'Missing handoff')
+            return
+        if row['transferred']:
+            change = dict(action='removed', release=name)
+        else:
+            check(candidate and tx['source_directory'] == row['origin']
+                  and tx['job_id'] == source['job_id'], 'Missing handoff')
+            change = dict(action='core-reconcile', update=tx['archive'], cleanup=tx['archive'])
+        self.send(dict(change, **source, request_id=uuid.uuid4().hex, generation=status['generation']))
+
+    def sync(self, tx):
+        refs, slots = snapshot(self.svc)
+        status = artifact_cli(self.svc, dict(action='status'))
+        ack = self.send(dict(action='sync', request_id=uuid.uuid4().hex, generation=status['generation']))
+        check(ack['references'] == refs, 'Unexpected artifact references')
+        self.audit['references'] = refs
+        live = [slots.get('current'), slots.get('previous')]
+        versions = live.copy()
+        if (tx.get('action') == 'update' and tx['candidate'] not in live
+                and (tx['result'] == 'committed' or tx['cleanup'] != 'removed')):
+            versions.append(tx['candidate'])
+        for field, target in RETIREMENTS:
+            if tx.get(field) == 'retained-artifact-review' and tx[target] not in versions:
+                versions.append(tx[target])
+        for version in versions:
+            if version and version.get('provenance') == 'matched':
+                status, row, source = lookup(self.svc, version)
+                check(status['references'] == refs and (not row['removed'] or version not in live),
+                      'Live artifact mismatch')
+                self.audit.setdefault('resources', {})[version['name']] = source['resource_id']
+        for field, target in RETIREMENTS:
+            if tx.get(field) == 'removed':
+                self.confirm(tx, tx[target])
+
+    def replay(self, tx, request):
+        if request['action'] == 'sync':
+            self.send(request)
+            return
+        for field, target in RETIREMENTS:
+            if tx.get(field) == 'removed' and tx[target]['job_id'] == request['job_id']:
+                self.confirm(tx, tx[target], retry=request)
+                return
+        raise RuntimeError('Missing retirement evidence')
+
+    def run(self):
+        tx = {}
+        private_file(self.marker)
+        digest = read(self.marker)['sha256']
+        if digest:
+            receipt = self.path.parent/'switch.json'
+            private_file(receipt)
+            check(file_sha(receipt) == digest, 'Switch receipt changed')
+            tx = read(receipt)
+            check(tx['archive'] == self.marker.name and tx['component'] == self.svc
+                  and tx['result'] in ('committed', 'unchanged', 'restored'), 'Wrong switch receipt')
+        for attempt in range(2):
+            try:
+                if self.audit.get('request'):
+                    self.replay(tx, self.audit['request'])
+                self.sync(tx)
+                break
+            except GenerationChanged:
+                if attempt:
+                    raise
+        self.audit['result'] = 'confirmed'
+        save(self.path, self.audit)
+        self.marker.unlink()
+        sync_dir(self.marker.parent)
+        print('Artifact references confirmed', self.svc, self.path, flush=True)
+
+
+def sync_artifacts(svc, archive=None):
+    if archive and not (report_dir(svc)/archive).exists():
+        return
+    folder = reports(svc)
+    if not folder:
+        print('Standalone, no artifact client configured', svc)
+        return
+    fd = os.open(folder, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        markers = [folder/archive] if archive else sorted(folder.glob('*-dev-*'))
+        if not markers:
+            name = archive_name()
+            archive_path({'archive': name}).mkdir(mode=0o700)
+            sync_dir(ARCHIVE)
+            save(folder/name, {'sha256': None})
+            markers.append(folder/name)
+        failed = False
+        for marker in markers:
+            report = ArtifactReport(svc, marker)
+            try:
+                report.run()
+            except Exception as exc:
+                failed = True
+                reason = str(exc) if type(exc) in (RuntimeError, GenerationChanged) else type(exc).__name__
+                report.audit.update(result='pending', error=reason, failed=time.time())
+                save(report.path, report.audit)
+                print('Artifact review required', reason, report.path, file=sys.stderr, flush=True)
+        check(not failed, f'Check switch result separately. Retry only powerx-build dev sync {svc}')
+    finally:
+        os.close(fd)
+
+
 def unreferenced(path):
     """Fail closed if a process, bind mount or a user service still references this release."""
     opened = subprocess.run(['lsof', '-nP', '-t', '+D', str(path)], capture_output=True, timeout=20)
@@ -369,7 +639,7 @@ def unreferenced(path):
     return bool(refs) and str(path) not in refs
 
 
-def retire(svc, version):
+def retire(svc, version, *, candidate=False):
     if not version:
         return 'none'
     name = version['name']
@@ -392,6 +662,14 @@ def retire(svc, version):
     check((path.parent.parent/'current').resolve(strict=True) == release(svc, slots['current']['name']),
           'Unexpected link during cleanup')
     verify(path, svc, version)
+    if reports(svc):
+        # A read-only status can run under the switch lock. Never discard an
+        # unlinked release while its handoff is still in doubt.
+        try:
+            _, row, _ = lookup(svc, version, candidate=candidate)
+            check(not row['removed'], 'Unexpected retirement')
+        except (OSError, ValueError, KeyError, AttributeError, TypeError, RuntimeError, subprocess.SubprocessError):
+            return 'retained-artifact-review'
     if not unreferenced(path):
         return 'retained-reference-check'
     shutil.rmtree(path)
@@ -399,22 +677,33 @@ def retire(svc, version):
     return 'removed'
 
 
-def cleanup_result(svc, version):
+def cleanup_result(svc, version, *, candidate=False):
     try:
-        return retire(svc, version)
+        return retire(svc, version, candidate=candidate)
     except (OSError, ValueError, KeyError, AttributeError, TypeError, RuntimeError, subprocess.SubprocessError) as exc:
         return 'retained-' + type(exc).__name__
 
 
 def finish(tx, result, retire_version=None):
     # The switch is already committed or restored. A cleanup issue must not reverse it.
-    cleanup = cleanup_result(tx['component'], retire_version)
+    receipt = archive_path(tx)/'switch.json'
+    if receipt.exists() and read(receipt)['result'] in ('committed', 'unchanged', 'restored'):
+        # Recovery after persisting a final receipt must not replace "removed" with "absent".
+        complete(tx)
+        return
+    cleanup = cleanup_result(tx['component'], retire_version,
+                             candidate=tx['action'] == 'update' and result in ('unchanged', 'restored'))
     if cleanup == 'absent' and tx.get('source_directory') and Path(tx['source_directory']).exists():
         cleanup = 'review-unconsumed-artifact'
     extra = {}
     if result == 'committed' and tx.get('retire_previous'):
         extra['cleanup_previous'] = cleanup_result(tx['component'], tx['retire_previous'])
     record(tx, result, cleanup=cleanup, cleanup_target=retire_version, **extra)
+    complete(tx)
+
+
+def complete(tx):
+    track(tx)
     PENDING.unlink()
     sync_dir(ROOT)
 
@@ -491,25 +780,27 @@ def restore_slots(state, svc, baseline, *updates):
     return slots
 
 
-def apply(state, report, action, svc, expected_state, *args):
+def apply(state, report, action, svc, expected_state, *args, archive):
     is_restore = action == 'restore' and len(args) >= 2
     check(svc in COMPONENTS and (action in ('update', 'rollback') or is_restore), 'Invalid action')
     old = state[svc]['current']
     prev = state[svc].get('previous')
-    tx = dict(component=svc, action=action, before=old, started=time.time(),
-              archive=time.strftime('%Y%m%d-%H%M%S-dev-') + uuid.uuid4().hex)
+    tx = dict(component=svc, action=action, before=old, started=time.time(), archive=archive)
     archive_path(tx).mkdir(mode=0o700)
     sync_dir(ARCHIVE)
     try:
         if action == 'update':
-            check(len(args) == 3, 'Expected artifact path, checksum and job')
+            check(len(args) in (3, 4), 'Expected artifact path, checksum, job and optional resource')
             check(re.fullmatch('[a-f0-9]{32}', args[2]), 'Invalid job id')
             tx['job_id'] = args[2]
             if re.fullmatch(re.escape(str(BUILD)) + '/artifacts-[a-f0-9]{8}', args[0]):
                 tx['source_directory'] = args[0]
         check(expected_state == report['state_sha256'] == file_sha(STATE), 'Instance changed during build')
         if action == 'update':
-            src, target, new = prepare(svc, *args)
+            src, target, new = prepare(svc, *args[:3])
+            if len(args) == 4:
+                check(re.fullmatch(KEY, args[3]), 'Invalid artifact resource')
+                new['resource_id'] = args[3]
             tx['retire'] = prev
         elif is_restore:
             slots = restore_slots(state, svc, *args)
@@ -560,22 +851,43 @@ def main(args):
     global containers
     os.umask(0o077)
     check(socket.gethostname().split('.')[0] == 'home-pc-ubuntu' and ROOT.resolve() == ROOT, 'Wrong host')
+    if len(args) == 2 and args[0] == 'sync' and args[1] in COMPONENTS:
+        check(not os.path.lexists(PENDING), 'Interrupted switch')
+        sync_artifacts(args[1])
+        return
     status = args in (['status'], ['status', '--json'])
     check(status or args == ['recover'] or (len(args) >= 3 and args[0] in ('update', 'rollback', 'restore')),
           'Invalid arguments')
-    with (ROOT/'.switch.lock').open('rb') as lock:
-        fcntl.flock(lock, (fcntl.LOCK_SH if status else fcntl.LOCK_EX) | fcntl.LOCK_NB)
-        containers = inspect_instance()
-        if args == ['recover']:
-            recover()
-            return
-        check(not PENDING.exists(), 'Interrupted switch. Check powerx-dev-recover.service')
-        state = read(STATE)
-        report = preflight(state)
-        if status:
-            show(report, len(args) == 2)
-        else:
-            apply(state, report, *args)
+    svc = archive = None
+    try:
+        with (ROOT/'.switch.lock').open('rb') as lock:
+            fcntl.flock(lock, (fcntl.LOCK_SH if status else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+            containers = inspect_instance()
+            if args == ['recover']:
+                if PENDING.exists():
+                    tx = read(PENDING)
+                    archive_path(tx)
+                    svc, archive = tx['component'], tx['archive']
+                    recover()
+                return
+            check(not PENDING.exists(), 'Interrupted switch. Check powerx-dev-recover.service')
+            state = read(STATE)
+            report = preflight(state)
+            if status:
+                show(report, len(args) == 2)
+            else:
+                svc, archive = args[1], archive_name()
+                apply(state, report, *args, archive=archive)
+    finally:
+        # XDocker takes its own shared switch lock. Never wait for it inside the transaction.
+        if svc in COMPONENTS and not PENDING.exists():
+            switching_failed = sys.exc_info()[0] is not None
+            try:
+                sync_artifacts(svc, archive)
+            except Exception as exc:
+                if not switching_failed:
+                    raise
+                print('Artifact sync pending:', type(exc).__name__, file=sys.stderr, flush=True)
 
 
 if __name__ == '__main__':
