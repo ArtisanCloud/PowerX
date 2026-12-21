@@ -8,7 +8,7 @@ import zh from "../../../i18n/locales/zh.json";
 vi.mock("~/composables/agent/useChatSessions", () => ({ useChatSessions: vi.fn() }));
 vi.mock("~/components/agent/MessageItem.vue", () => ({
   default: {
-    props: ["message", "readOnly"],
+    props: { message: Object, readOnly: Boolean },
     template: '<article v-if="readOnly">{{ message.content }}</article>',
   },
 }));
@@ -97,7 +97,7 @@ describe("legacy chat viewer", () => {
     await flushPromises();
     expect(view.get("article").text()).toBe("第二条的内容");
     expect(view.text()).not.toContain("过期内容");
-    await view.get("section button[aria-current=true]").trigger("focus");
+    expect(view.get("section button[aria-current=true]").text()).toBe("旧对话乙");
     const back = view.findAll("button").find((b) => b.text() === "返回列表")!;
     await back.trigger("click");
     expect(input.element.value).toBe("旧对话");

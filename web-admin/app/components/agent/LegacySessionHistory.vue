@@ -33,6 +33,7 @@ const selected = ref<ChatSession | null>(null);
 const messages = ref<ChatMessage[]>([]);
 const loading = ref(false);
 const failed = ref(false);
+const trigger = ref<HTMLButtonElement>();
 const back = ref<HTMLButtonElement>();
 let previous: HTMLElement | null = null;
 let request = 0;
@@ -87,6 +88,10 @@ function returnToList() {
   loading.value = false;
   nextTick(() => previous?.focus());
 }
+
+function restoreFocus() {
+  if (!open.value) trigger.value?.focus({ preventScroll: true });
+}
 </script>
 
 <template>
@@ -95,20 +100,21 @@ function returnToList() {
     :title="t('agent.chat.legacyReadOnlyTitle')"
     :description="t('agent.chat.legacyReadOnlyDescription')"
     :close="{ 'aria-label': t('common.close') }"
+    @after:leave="restoreFocus"
     :ui="{
       content: 'w-[calc(100vw-1.5rem)] max-w-5xl max-h-[90dvh]',
       body: 'flex min-h-0 h-[65dvh] p-0 sm:p-0 overflow-hidden',
     }"
   >
-    <UButton
-      size="xs"
-      variant="ghost"
-      color="neutral"
-      icon="i-heroicons-clock"
-      class="min-h-8 text-muted hover:text-highlighted"
+    <button
+      ref="trigger"
+      type="button"
+      :title="t('agent.chat.legacyReadOnlyTitle')"
+      class="inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-xs text-muted hover:bg-elevated hover:text-highlighted focus-visible:ring-2 focus-visible:ring-primary"
     >
+      <UIcon name="i-heroicons-clock" class="size-3.5" aria-hidden="true" />
       {{ t("agent.chat.legacySessions") }}
-    </UButton>
+    </button>
     <template #body>
       <div
         v-if="!selected && loading"
@@ -156,7 +162,8 @@ function returnToList() {
             :key="session.id"
             type="button"
             :aria-current="selected?.id === session.id ? 'true' : undefined"
-            class="block w-full rounded-md px-3 py-2.5 text-start text-sm break-words hover:bg-elevated focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary aria-current:bg-primary/10 aria-current:text-primary"
+            class="block w-full rounded-md px-3 py-2.5 text-start text-sm break-words hover:bg-elevated focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
+            :class="selected?.id === session.id ? 'bg-primary/10 text-primary' : 'text-default'"
             @click="select(session, $event)"
           >
             {{ session.title || t("agent.chat.untitledSession") }}
