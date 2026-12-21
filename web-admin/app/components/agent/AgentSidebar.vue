@@ -25,7 +25,6 @@ interface Props {
   busy?: boolean;
 
   // 会话数据（外部单一事实来源）
-  readOnly?: boolean;
   sessionsByAgent?: Record<string, ChatSession[]>;
   sessionsLoadingByAgent?: Record<string, boolean>;
   hasMoreByAgent?: Record<string, boolean>;
@@ -146,7 +145,7 @@ const currentIcon = computed(() => {
 function createSession() {
   if (isBusy.value) return;
   if (!props.currentAgentId) return;
-  if (!props.readOnly) emit("new-session");
+  emit("new-session");
 }
 
 function clearSessions() {
@@ -349,7 +348,7 @@ function fmtTime(ts?: string | number | Date) {
   <div class="flex h-full flex-col bg-white border-r border-gray-200">
     <!-- 顶部：Agent 选择 + 新建 -->
     <div class="p-3 border-b border-gray-200 bg-white space-y-3">
-      <div class="flex items-center gap-1">
+      <div class="flex items-center gap-1 pr-7">
         <!-- ChatGPT风格：选择器在上方 -->
         <USelectMenu
           v-model="selectedAgentId"
@@ -358,7 +357,7 @@ function fmtTime(ts?: string | number | Date) {
           value-key="value"
           searchable
           :disabled="isBusy"
-          class="flex-1"
+          class="min-w-0 flex-1"
           :placeholder="
             selectorPlaceholder ||
             selectorLabel ||
@@ -398,14 +397,13 @@ function fmtTime(ts?: string | number | Date) {
         />
       </div>
 
-      <slot name="session-sections" />
       <!-- 新建会话 + 搜索（同行对齐） -->
       <div class="flex items-center gap-2">
         <UButton
           icon="i-heroicons-plus"
           size="sm"
           variant="solid"
-          :disabled="isBusy || !currentAgentId || readOnly"
+          :disabled="isBusy || !currentAgentId"
           @click="createSession"
           class="shrink-0 px-3"
         >
@@ -416,7 +414,7 @@ function fmtTime(ts?: string | number | Date) {
           icon="i-heroicons-trash"
           size="sm"
           variant="outline"
-          color="red"
+          color="neutral"
           :disabled="isBusy || !currentAgentId || !hasAnySessions"
           @click="clearSessions"
           class="shrink-0"
@@ -429,7 +427,7 @@ function fmtTime(ts?: string | number | Date) {
           size="sm"
           :disabled="isBusy"
           :placeholder="t('agent.selector.searchSessions') || '搜索会话…'"
-          class="flex-1"
+          class="min-w-0 flex-1"
         />
         <div v-else class="flex-1"></div>
       </div>
@@ -548,11 +546,12 @@ function fmtTime(ts?: string | number | Date) {
           </div>
 
           <!-- 最近 -->
-          <div class="px-2 pt-3">
-            <div
-              class="px-2 py-1 text-xs font-medium text-gray-500 uppercase tracking-wide"
-            >
-              {{ t("agent.selector.recents") || "最近" }}
+          <div class="px-2 pt-2">
+            <div class="flex flex-wrap items-center justify-between gap-x-2 pl-2">
+              <h3 class="py-1 text-xs font-medium text-muted">
+                {{ t("agent.selector.recents") }}
+              </h3>
+              <slot name="recent-actions" />
             </div>
 
             <div

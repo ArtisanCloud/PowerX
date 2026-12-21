@@ -80,7 +80,7 @@ for (const viewport of [
         id: 199,
         sessionType: "legacy",
         teamId: 0,
-        title: "待确认旧会话记录",
+        title: "旧版对话示例",
         agentId: 8,
       },
     ];
@@ -283,26 +283,58 @@ for (const viewport of [
       await expect(
         workspace.getByText("独立会话记录的回答", { exact: true }),
       ).toBeVisible();
-      await workspace
-        .getByRole("tab", { name: "待确认历史", exact: true })
-        .click();
-      await workspace.getByText("待确认旧会话记录", { exact: true }).click();
+      await expect(workspace.getByRole("tab", { name: /当前会话|待确认历史/ })).toHaveCount(0);
+      const openHistory = workspace.getByRole("button", { name: "旧版记录", exact: true });
+      const draft = workspace.locator("textarea");
+      await draft.fill("还没发出去的草稿");
+      const chatSearch = workspace.getByPlaceholder("搜索会话");
+      await chatSearch.fill("独立");
+      await expect(workspace.getByRole("button", { name: "新建会话" })).toBeEnabled();
+      expect(requests.filter((r) => r.params.session_type === "legacy")).toHaveLength(0);
+      await openHistory.focus();
+      await page.keyboard.press("Enter");
+      const dialog = page.getByRole("dialog", { name: "旧版记录（只读）" });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByText(/单聊还是团队任务/)).toBeVisible();
+      await expect(dialog.getByText("独立会话记录", { exact: true })).toHaveCount(0);
+      const historySearch = dialog.getByPlaceholder("搜索会话");
+      await historySearch.fill("不存在");
+      await expect(dialog.getByText("没有匹配的旧版记录")).toBeVisible();
+      await historySearch.fill("对话");
+      const older = dialog.getByRole("button", { name: "旧版对话示例", exact: true });
+      await older.click();
       await expect(
-        workspace.getByText("待确认旧会话记录的提问", { exact: true }),
+        dialog.getByText("旧版对话示例的提问", { exact: true }),
       ).toBeVisible();
+      await expect(dialog.getByText("旧版对话示例的回答", { exact: true })).toBeVisible();
+      await expect(dialog.locator("textarea")).toHaveCount(0);
       await expect(
-        workspace.getByText("这段历史的会话归属待确认", { exact: true }),
-      ).toBeVisible();
-      await expect(
-        workspace.getByRole("button", { name: "新建会话", exact: true }),
-      ).toBeDisabled();
-      await expect(workspace.locator("textarea")).toBeDisabled();
-      await workspace
-        .getByRole("tab", { name: "当前会话", exact: true })
-        .click();
+        dialog.getByRole("button", { name: /新建|清空|重试|重新编辑|删除|发送/ }),
+      ).toHaveCount(0);
+      const historyRequests = requests.filter((r) => r.params.session_type === "legacy");
+      expect(historyRequests.map((r) => r.method)).toEqual(["GET", "GET"]);
+      expect(historyRequests[0]?.params.agent_uuid).toBe(agentUUID);
+      expect(historyRequests[1]?.path).toMatch(/\/agents\/sessions\/199\/messages$/);
+      expect(historyRequests.every((r) => !r.params.team_id)).toBe(true);
+      expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await page.screenshot({ path: info.outputPath(`history-${viewport.width}.png`) });
+      if (viewport.width < 768) {
+        await dialog.getByRole("button", { name: "返回列表" }).click();
+        await expect(older).toBeFocused();
+      }
+      await expect(historySearch).toHaveValue("对话");
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await expect(openHistory).toBeFocused();
+      await expect(draft).toHaveValue("还没发出去的草稿");
+      await expect(chatSearch).toHaveValue("独立");
+      await expect(draft).toBeEnabled();
       await expect(
         workspace.getByText("独立会话记录的回答", { exact: true }),
       ).toBeVisible();
+      await draft.clear();
+      await chatSearch.clear();
+      await page.screenshot({ path: info.outputPath(`chat-${viewport.width}.png`) });
       await workspace
         .getByRole("link", { name: "团队任务", exact: true })
         .click();
@@ -316,6 +348,15 @@ for (const viewport of [
       await expect(
         workspace.getByText("团队甲会话记录的回答", { exact: true }),
       ).toBeVisible();
+      await openHistory.click();
+      await older.click();
+      await expect(dialog.getByText("旧版对话示例的回答", { exact: true })).toBeVisible();
+      await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+      await expect(dialog).toBeHidden();
+      await expect(workspace.getByText("团队甲会话记录的回答", { exact: true })).toBeVisible();
+      expect(requests.filter((r) => r.params.session_type === "legacy").every(
+        (r) => r.method === "GET" && !r.params.team_id,
+      )).toBe(true);
       await workspace
         .getByRole("button", { name: "新建任务", exact: true })
         .click();

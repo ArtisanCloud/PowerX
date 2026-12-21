@@ -1359,20 +1359,18 @@ const downloadFile = (url: string, downloadUrl?: string) => {
           :class="(message as any).isError || traceQuery ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'"
         >
           <UButton
-            v-if="canRegenerateFromThisUserMessage"
+            v-if="!readOnly && canRegenerateFromThisUserMessage"
             size="xs"
             variant="ghost"
             icon="i-heroicons-pencil-square"
-            :disabled="readOnly"
             @click="emit('regenerate', (message as any).id)"
             >重新编辑</UButton
           >
           <UButton
-            v-if="message.role === 'assistant'"
+            v-if="!readOnly && message.role === 'assistant'"
             size="xs"
             variant="ghost"
             icon="i-heroicons-arrow-path"
-            :disabled="readOnly"
             @click="emit('retry')"
             >{{ t("common.retry") }}</UButton
           >
@@ -1407,6 +1405,7 @@ const downloadFile = (url: string, downloadUrl?: string) => {
             >复制</UButton
           >
           <UButton
+            v-if="!readOnly"
             size="xs"
             variant="ghost"
             icon="i-heroicons-trash"

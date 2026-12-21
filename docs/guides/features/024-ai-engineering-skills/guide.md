@@ -102,7 +102,9 @@ flowchart LR
 
 ### 7.1 创建独立验收 Agent
 
-单聊与团队使用独立 Session；同一负责人下也不会共用会话列表。升级后证据不足的旧会话保留在“待确认历史”，可查看但不能续写或重试。本轮从“当前会话”新建，详见[会话归属与升级契约](../../../contracts/agent-chat-sessions.md)。
+选好智能体后，直接点 **新建会话**。要接着聊，在 **最近会话** 中点原来的标题。单聊和每个团队各有自己的会话列表，即使负责人相同也不会混在一起。
+
+如果要找升级前无法区分单聊和团队任务的记录，点 **最近会话** 右侧的 **旧版记录**。选择标题即可查看，窄屏点 **返回列表** 可以换一条。关闭窗口回到原对话，未发送的内容会保留。这些记录只供查阅，无需确认。详见[会话归属与升级契约](../../../contracts/agent-chat-sessions.md)。
 
 1. **动作**：打开“智能体管理” → “新建智能体”。**入口**：`/settings/ai/agents`。填写下表，点击“新建智能体”。
 
@@ -236,6 +238,7 @@ go -C backend test ./internal/server/agent ./internal/server/agent/runtime
 | --- | --- |
 | 新建 Agent / Skill 绑定字段 | [agents.vue](../../../../web-admin/app/pages/settings/ai/agents.vue)、[agent_handler.go](../../../../backend/internal/transport/http/admin/agent/agent_handler.go) |
 | 单 Agent 会话 / 模型配置 | [AgentWorkspace.vue](../../../../web-admin/app/components/agent/AgentWorkspace.vue)、[ConfigPanel.vue](../../../../web-admin/app/components/agent/ConfigPanel.vue) |
+| 最近会话 / 旧版记录 | [AgentSidebar.vue](../../../../web-admin/app/components/agent/AgentSidebar.vue)、[LegacySessionHistory.vue](../../../../web-admin/app/components/agent/LegacySessionHistory.vue)、[桌面和窄屏验收](../../../../web-admin/tests/e2e/agent-sessions/session-scope.spec.ts) |
 | 已发布示例和计算声明 | [seed_native_marketing_agents.go](../../../../backend/cmd/database/seed/seed_native_marketing_agents.go)、[marketing_calculation_policy.json](../../../../backend/cmd/database/seed/locales/marketing_calculation_policy.json) |
 | 可信原文传递 / Worker | [user_input.go](../../../../backend/internal/server/agent/user_input.go)、[manager_task_invoker.go](../../../../backend/internal/server/agent/runtime/manager_task_invoker.go) |
 | V5 执行、来源与工具回执 | [executor_evidence_v5.go](../../../../backend/internal/service/skills/executor_evidence_v5.go)、[tool_runtime.go](../../../../backend/pkg/corex/agent/evidence/tool_runtime.go) |
