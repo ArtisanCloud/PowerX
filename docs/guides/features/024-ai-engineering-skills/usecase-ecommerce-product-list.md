@@ -2,13 +2,13 @@
 
 ## 1. 功能背景与目标
 
-开通后，在[智能会话](https://powerx.home.test/agent/sessions)选 **PowerXECommerce**，新建会话，输入「目前我们最新的有多少个商品，给我前十个就行」。回复会先说你能查看多少件，再列出最近更新的商品。只想看数量可问「目前我们有多少个商品？」。
+在[智能会话](https://powerx.home.test/agent/sessions)选 **PowerXECommerce**，新建会话，输入「目前我们最新的有多少个商品，给我前十个就行」。回复会先说你能查看多少件，再列出最近更新的商品。只想看数量可问「目前我们有多少个商品？」。
 
 ## 2. 角色与适用范围
 
 运营人员使用获准的商品范围。Root 核对安装与成员权限，Core 维护者核对委托，电商维护者核对商品及查询回执。统计只覆盖你能查看的商品，不能据此推断全店商品数。
 
-**2026-12-22 Home 验收已结束。** 验收时只开放一件商品。临时授权已收回，PowerXECommerce 已恢复停用。再次查询前，管理员需按第 6 节核准使用人、能力和商品范围，启用原智能体。详见[实际问答与权限回收记录](../../../../specs/024-ai-engineering-skills/ecommerce-spu-list-acceptance.md)。
+**日常使用只需选智能体、发消息。** 首次启用时，管理员已经把获准成员和可查商品配置好。换会话、刷新页面或第二天再查都不需要重新开通。若管理员撤权或更换了插件安装版本，原设置会停止生效。上次的一小时限制只用于[临时验收](../../../../specs/024-ai-engineering-skills/ecommerce-spu-list-acceptance.md)。
 
 ## 3. 整体架构与模块关系
 
@@ -66,8 +66,9 @@ flowchart LR
 
 - 该租户已启用 `com.powerx.plugins.ecommerce` 0.4.16。完整包和运行程序分别核对。该版本保留 `runtime.pin_executable: true`，两个 Skill 使用同一份后端。0.4.15 只支持旧单件合同。
 - 已有的 `PowerXECommerce` 保留原 UUID。智能体处于启用状态，用户能使用它。用户和智能体分别具备本项 `prepare`、`inspect`、`read` 权限。单件使用 `product.spu.status`，列表使用 `product.spu.list`。前缀均为上述插件 ID。
-- Core 从 `POWERX_SPU_STATUS_GRANTS_FILE` 指向的私有只读文件读取审批，缺失时拒绝。新版 `powerx.ecommerce.spu-grants/v2` 保留单件 `approvals`，列表用 `list_approvals` 指定当前主体、安装、修订、程序摘要、过期时间、范围 UUID 和正整数版本。验收时 `user_all`、`agent_all` 均为 `false`，两个 UUID 数组只放同一个获准 SPU。不可传入会话或上传到仓库。
-- 每次委托最长 10 秒。按双方获准范围求交，最多 64 个去重后的 UUID。双方明确授权且交集为空时，结果为 0 件。缺少任一方的范围、重复有效审批、修订变更或超限均不能扩大范围。双方明确获准全量才允许租户目录查询。
+- 默认设置由 Core 在管理员启用时核对。私有只读文件使用 [`powerx.ecommerce.spu-defaults/v1`](../../../../specs/024-ai-engineering-skills/contracts/business-routing-contract.md#spu-defaults)，只允许明确列出的商品。成员原有的查看权、智能体的查询权及双方批准的商品范围必须同时有效。
+- 临时验收继续使用 `POWERX_SPU_STATUS_GRANTS_FILE` 指向的限时审批。`powerx.ecommerce.spu-grants/v2` 保留单件 `approvals`，列表用 `list_approvals` 指定当前主体、安装、修订、程序摘要、过期时间、范围 UUID 和正整数版本。验收时 `user_all`、`agent_all` 均为 `false`，两个 UUID 数组只放同一个获准 SPU。不可传入会话或上传到仓库。
+- 每次查询由 Core 自动签发最长 10 秒的委托，不影响下次提问。按双方获准范围求交，最多 64 个去重后的 UUID。双方明确授权且交集为空时，结果为 0 件。缺少任一方的范围、重复有效审批、修订变更或超限均不能扩大范围。日常预设始终限已列商品，只有旧版限时合同允许双方明确批准的全量目录。
 
 ## 7. 操作步骤
 
@@ -101,12 +102,21 @@ curl --fail --silent --show-error --get \
 5. 向 `PATCH /api/v1/admin/agents/{uuid}?env=dev` 提交 `expectedOwnerPluginId` 和包含两个 Skill 及其余旧绑定的完整 `skillIds`。回读原 UUID 和两个启用的绑定。成员还需要同租户角色授予相应的只读权限，Root 身份本身不能代替业务授权。最后核对用户与智能体各自获准的商品范围。
 6. 用列表预览核对 `routing` 阶段的原代次、智能体和待发布摘要，再向列表准入路径 PUT。重新 GET 两组准入，均应为 `active` 且指向同一个新路由修订。若冲突，保留旧绑定，重读当前配置并排查差异。登记完成不能代替实际查询。
 
-### 7.3 开发回归
+### 7.3 管理员首次启用商品查询
+
+已有两项技能和已发布路由时，从这里开始。用户在聊天时无需操作这些设置。
+
+1. 核对原成员在电商后台能查看商品。Core 维护者把[已批准的有限范围](../../../../specs/024-ai-engineering-skills/contracts/business-routing-contract.md#spu-defaults)放入该环境的私有只读配置。保留同一个 PowerXECommerce。勿把商品编号、成员信息或配置文件发给模型。
+2. 在「智能体管理」编辑原智能体，勾选启用并保存。也可以在已登录的 Root 管理会话调用 `POST /api/v1/admin/agents/{uuid}/enable?env=dev`。若此前已停用某项权限，需要管理员明确批准这次恢复，启用操作会尊重已有的撤权记录。
+3. Core 核对两项技能、路由和安装版本，为指定成员配置查询角色与访问权，补齐智能体缺少的只读权限。任何一步失败均回退本次保存。先按提示核对成员、商品范围或原授权，再重新启用。
+4. 用原成员按第 7.1 节新建会话。核对总数、列表、状态。再开一个会话直接查总数，确认没有重复配置。成功后保留获准的日常设置。
+
+### 7.4 开发回归
 
 从 Mac 的 Core 仓库启动 Home 定向测试，确认执行主机为 `home-pc-ubuntu`，无需另启数据库或常驻服务。
 
 ```sh
-powerx-home test -- -race -run 'TestSPU|TestBusinessReadClarification|TestBusinessLiteralOnly' ./internal/server/agent/bootstrap ./internal/service/agent_routing ./internal/service/agent_routing/spustatus
+powerx-home test -- -race -run 'TestSPU|TestBusinessReadClarification|TestBusinessLiteralOnly' ./internal/server/agent/bootstrap ./internal/service/agent_routing ./internal/service/agent_routing/spustatus ./internal/transport/http/admin/agent
 ```
 
 检查输出中的包名和结果。失败时按任务号查看隔离记录。真实准入在 Core 记录 `skill.routing_admission`，按 `trace_id`、Skill、阶段和成功标志核对。不要打印签名委托或私有审批。
@@ -136,11 +146,11 @@ powerx-home test -- -race -run 'TestSPU|TestBusinessReadClarification|TestBusine
 
 ## 10. 常见问题与排障
 
-会话页显示「已连接」只表示聊天连接正常。若没有商品列表，先看本次是否要求补编码、修改件数或更换排序。管理员再核对启停状态、两条路由、当前安装摘要和临时授权期限。不要把拒绝、超时或旧记录改写成查空。
+会话页显示「已连接」只表示聊天连接正常。若没有商品列表，先看本次是否要求补编码、修改件数或更换排序。管理员再核对启停状态、商品查看权、两条路由和当前安装。只有临时验收需要核对授权期限。不要把拒绝、超时或旧记录改写成查空。
 
 ## 11. 回滚与风险控制
 
-验收结束先收回商品审批，再撤销本次新增的能力、成员角色与访问权，恢复原启停状态，保留两项 Skill、原智能体、合并路由、会话和审计。遇版本或数据异常，暂停新查询，按原安装任务和恢复点恢复匹配的插件、路由及 Core 组件。不得覆盖新的业务记录。数据恢复另行评估。
+临时验收结束或明确要求撤销日常设置时，先移除对应商品范围并停用智能体，再撤回对应的授权与专用角色绑定。保留两项 Skill、原智能体、合并路由、会话和审计。遇版本或数据异常，暂停新查询，按原安装任务和恢复点恢复匹配的插件、路由及 Core 组件。不得覆盖新的业务记录。数据恢复另行评估。
 
 ## 12. 变更记录
 

@@ -135,30 +135,33 @@ func statusMember(ctx context.Context, db *gorm.DB, admin bool) (iam.Member, err
 }
 
 // 数字 ID 的常规鉴权之外，按当前角色有效期、UUID、插件归属及 allow 再核对三项权限。
-func liveStatusPermissions(ctx context.Context, db *gorm.DB, scope routing.Scope, member string, spec spu.Profile) bool {
+func liveStatusPermissions(ctx context.Context, db *gorm.DB, scope routing.Scope, member string, spec spu.Profile) []uuid.UUID {
 	tenant, id := scope.Tenant.String(), reqctx.GetMemberID(ctx)
 	roles, err := iamrepo.NewPluginIdentityRepository(db).RoleUUIDs(ctx, tenant, member, id, time.Now())
 	if err != nil {
-		return false
+		return nil
 	}
 	ok, err := agentrepo.NewAgentAccessGrantRepository(db).HasEnabledForSubjects(ctx, scope.Env, tenant, scope.Agent, map[string][]string{
 		agentmodel.AgentAccessGrantSubjectMember: {member}, agentmodel.AgentAccessGrantSubjectRole: roles,
 	})
 	if err != nil || !ok {
-		return false
+		return nil
 	}
+	var verified []uuid.UUID
 	permissions := iamrepo.NewPermissionRepository(db)
 	for _, op := range spec.Operations() {
-		if _, err := catalog.SPUPermission(ctx, db, op); err != nil {
-			return false
+		permission, err := catalog.SPUPermission(ctx, db, op)
+		if err != nil {
+			return nil
 		}
 		module, resource, action := op.IAM()
 		allowed, err := permissions.MemberHasLivePermissionFromSources(ctx, tenant, member, id, module, resource, action, []string{"plugin:" + spu.Plugin})
 		if err != nil || !allowed {
-			return false
+			return nil
 		}
+		verified = append(verified, permission)
 	}
-	return true
+	return verified
 }
 
 // No actor claims come from the model or the plugin. Even a Root performing
@@ -174,7 +177,11 @@ func (d *statusDispatcher) recheck(call catalog.RoutingInvocation) adapter.Reche
 		scope := routing.Scope{Tenant: call.Tenant, Agent: call.Agent, Env: reqctx.GetEnv(ctx)}
 		spec, known := spu.ForOperation(call.CapabilityID, call.Version)
 		member, err := statusMember(ctx, db, false)
-		if !known || err != nil || !liveStatusPermissions(ctx, db, scope, member.UUID.String(), spec) {
+		if !known || err != nil {
+			return fail()
+		}
+		verified := liveStatusPermissions(ctx, db, scope, member.UUID.String(), spec)
+		if len(verified) == 0 {
 			return fail()
 		}
 		var installed install.Installation
@@ -209,10 +216,13 @@ func (d *statusDispatcher) recheck(call catalog.RoutingInvocation) adapter.Reche
 		if err != nil {
 			return fail()
 		}
-		return adapter.Access{Principal: adapter.Principal{
+		p := adapter.Principal{
 			Tenant: scope.Tenant, Agent: scope.Agent, Env: scope.Env, User: uuid.MustParse(member.UserUUID), Member: member.UUID,
 			Installation: installed.UUID, Revision: installed.InstalledRevision, Implementation: res.ImplementationSHA256,
-		}, Proof: proof, Runtime: runtime}, nil
+		}
+		return adapter.Access{Principal: p, Proof: proof, Runtime: runtime, PresetReady: func(ref uuid.UUID) bool {
+			return presetReady(db, p, reqctx.GetMemberID(ctx), ref, verified)
+		}}, nil
 	}
 }
 

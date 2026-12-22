@@ -204,12 +204,10 @@ func listTurn(t *testing.T, ctx context.Context, router *routing.Router, run rou
 	return run, plan.ID, result
 }
 
-func TestSPUListUpgradeKeepsStatusAndBindsScope(t *testing.T) {
-	var scope uuid.UUID
-	var version string
-	id := uuid.New()
-	total := 1
-	request := func(in plugin_mgr.PinnedHTTPRequest) ([]byte, error) {
+func dualSPUResponse(t *testing.T, id uuid.UUID, list func() (uuid.UUID, string, int)) func(plugin_mgr.PinnedHTTPRequest) ([]byte, error) {
+	t.Helper()
+	return func(in plugin_mgr.PinnedHTTPRequest) ([]byte, error) {
+		scope, version, total := list()
 		var body map[string]any
 		require.NoError(t, json.Unmarshal(in.Body, &body))
 		target, object, stamp := spu.ListRead, scope, version
@@ -247,6 +245,14 @@ func TestSPUListUpgradeKeepsStatusAndBindsScope(t *testing.T) {
 		}
 		return nil, routing.ErrDependency
 	}
+}
+
+func TestSPUListUpgradeKeepsStatusAndBindsScope(t *testing.T) {
+	var scope uuid.UUID
+	var version string
+	id := uuid.New()
+	total := 1
+	request := dualSPUResponse(t, id, func() (uuid.UUID, string, int) { return scope, version, total })
 	db, ctx, run, router, runtime := statusFixture(t, tenantA, uuid.NewString(), "sha256:"+strings.Repeat("a", 64), request)
 	upgradeSPU(t, db, runtime)
 	_, _, denied := listTurn(t, ctx, router, run, runtime, "商品总数", "{}")

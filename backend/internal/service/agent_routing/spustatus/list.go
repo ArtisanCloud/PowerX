@@ -74,6 +74,13 @@ func (req Request) listResult(raw []byte, grant delegation) (map[string]any, err
 		if !page.Valid() {
 			return nil, spu.ErrUnavailable
 		}
+		if grant.preset {
+			for _, item := range page.Items {
+				if !grant.codes[item.Code] {
+					return nil, spu.ErrUnavailable
+				}
+			}
+		}
 		return map[string]any{"status": "completed", "tenant_uuid": req.Tenant, "operation_uuid": req.Operation,
 			"object_uuid": req.Object, "receipt_uuid": receipt.Receipt, "value": "spu_list", "products": page}, nil
 	}

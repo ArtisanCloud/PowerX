@@ -1,6 +1,7 @@
 package spustatus
 
 import (
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,7 +14,7 @@ import (
 )
 
 // The Core operator supplies a private, read-only allowlist outside the
-// plugin, Skill, prompts and tenant-editable settings. No default approvals.
+// plugin, Skill, prompts and tenant-editable settings. No implicit grants.
 // Replace atomically, or unmount/remove to deny all further requests.
 const ScopeFileEnv = "POWERX_SPU_STATUS_GRANTS_FILE"
 
@@ -33,12 +34,16 @@ type approval struct {
 	Reference uuid.UUID `json:"approval_uuid"`
 	Code      string    `json:"spu_code"`
 	Expires   time.Time `json:"expires_at"`
+	// 仅由安装预设解析器写入，旧合同不能指定或省略过期时间。
+	preset bool
+	object uuid.UUID
 }
 
 type policy struct {
 	Schema    string         `json:"schema"`
 	Approvals []approval     `json:"approvals"`
 	Lists     []listApproval `json:"list_approvals,omitempty"`
+	presets   []Preset
 }
 
 var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -50,9 +55,16 @@ func (p Principal) valid() bool {
 }
 
 func loadPolicy(p Principal) (policy, error) {
+	if !p.valid() {
+		return policy{}, spu.ErrUnavailable
+	}
+	return readPolicy()
+}
+
+func readPolicy() (policy, error) {
 	const max = 1 << 20
 	path := os.Getenv(ScopeFileEnv)
-	if !p.valid() || !filepath.IsAbs(path) {
+	if !filepath.IsAbs(path) {
 		return policy{}, spu.ErrUnavailable
 	}
 	info, err := os.Lstat(path)
@@ -69,9 +81,23 @@ func loadPolicy(p Principal) (policy, error) {
 		return policy{}, spu.ErrUnavailable
 	}
 	raw, err := io.ReadAll(io.LimitReader(file, max+1))
+	if err != nil || len(raw) > max {
+		return policy{}, spu.ErrUnavailable
+	}
+	var header struct {
+		Schema string `json:"schema"`
+	}
+	if err := json.Unmarshal(raw, &header); err != nil {
+		return policy{}, spu.ErrUnavailable
+	}
+	if header.Schema == PresetSchema {
+		if opened.Mode().Perm()&0077 != 0 {
+			return policy{}, spu.ErrUnavailable
+		}
+		return parsePresets(raw)
+	}
 	var doc policy
-	if err != nil || len(raw) > max || utils.DecodeStrictJSON(raw, &doc) != nil ||
-		!spu.Match(raw, doc) || doc.Approvals == nil ||
+	if utils.DecodeStrictJSON(raw, &doc) != nil || !spu.Match(raw, doc) || doc.Approvals == nil ||
 		!(doc.Schema == "powerx.ecommerce.spu-status-grants/v1" && doc.Lists == nil ||
 			doc.Schema == grantsV2 && len(doc.Lists) > 0) {
 		return policy{}, spu.ErrUnavailable
@@ -103,7 +129,7 @@ func lookupApproval(p Principal, code string, now time.Time) (approval, error) {
 	}
 	var grant approval
 	for _, row := range doc.Approvals {
-		if row.Principal == p && row.Code == code && row.Expires.After(now) {
+		if row.Principal == p && row.Code == code && (row.preset || row.Expires.After(now)) {
 			if grant.Reference != uuid.Nil {
 				return approval{}, spu.ErrUnavailable
 			}

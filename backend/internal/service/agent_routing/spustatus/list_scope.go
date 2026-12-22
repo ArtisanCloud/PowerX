@@ -25,6 +25,8 @@ type listApproval struct {
 	UserIDs        []uuid.UUID `json:"user_spu_uuids"`
 	AgentIDs       []uuid.UUID `json:"agent_spu_uuids"`
 	Expires        time.Time   `json:"expires_at"`
+	preset         bool
+	codes          map[string]bool
 }
 
 type delegation struct {
@@ -33,6 +35,7 @@ type delegation struct {
 	Kind           string
 	RevisionNumber int64
 	Version        string
+	codes          map[string]bool
 }
 
 func (a listApproval) intersection() (string, []string, error) {
@@ -79,7 +82,7 @@ func lookupList(p Principal, now time.Time) (delegation, error) {
 	}
 	var grant delegation
 	for _, row := range doc.Lists {
-		if row.Principal != p || !row.Expires.After(now) {
+		if row.Principal != p || (!row.preset && !row.Expires.After(now)) {
 			continue
 		}
 		if grant.Reference != uuid.Nil {
@@ -93,8 +96,8 @@ func lookupList(p Principal, now time.Time) (delegation, error) {
 		if err != nil {
 			return delegation{}, spu.ErrUnavailable
 		}
-		grant = delegation{approval: approval{Principal: p, Reference: row.Reference, Expires: row.Expires},
-			IDs: ids, Kind: kind, RevisionNumber: row.RevisionNumber, Version: spu.Digest(raw)}
+		grant = delegation{approval: approval{Principal: p, Reference: row.Reference, Expires: row.Expires, preset: row.preset},
+			IDs: ids, Kind: kind, RevisionNumber: row.RevisionNumber, Version: spu.Digest(raw), codes: row.codes}
 	}
 	if grant.Reference == uuid.Nil {
 		return delegation{}, spu.ErrUnavailable

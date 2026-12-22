@@ -30,6 +30,8 @@ type Access struct {
 	Principal
 	Proof   plugin_mgr.PinnedHTTPIdentity
 	Runtime plugin_mgr.PinnedHTTPRuntime
+	// Presets require an active installation grant and continuing product access.
+	PresetReady func(uuid.UUID) bool
 }
 
 type Recheck func(context.Context) (Access, error)
@@ -83,15 +85,20 @@ func (r Request) authorize(ctx context.Context, recheck Recheck) (Access, delega
 	if !ok {
 		return Access{}, delegation{}, spu.ErrUnavailable
 	}
+	var grant delegation
 	if profile.Read == spu.ListRead {
-		grant, err := lookupList(live.Principal, time.Now())
-		if err != nil || r.ID == spu.ListRead && (grant.Reference != r.Object || grant.Version != r.ObjectVersion) {
+		grant, err = lookupList(live.Principal, time.Now())
+		if r.ID == spu.ListRead && (grant.Reference != r.Object || grant.Version != r.ObjectVersion) {
 			return Access{}, delegation{}, spu.ErrUnavailable
 		}
-		return live, grant, nil
+	} else {
+		grant.approval, err = lookupApproval(live.Principal, r.Code, time.Now())
 	}
-	grant, err := lookupApproval(live.Principal, r.Code, time.Now())
-	return live, delegation{approval: grant}, err
+	if err != nil || grant.preset && (r.Version != spu.ListVersion ||
+		r.ID == spu.Read && grant.object != r.Object || live.PresetReady == nil || !live.PresetReady(grant.Reference)) {
+		return Access{}, delegation{}, spu.ErrUnavailable
+	}
+	return live, grant, nil
 }
 
 // CheckDisclosure performs no plugin call. Use it before replaying a stored
@@ -121,7 +128,7 @@ func (f *Forwarder) Invoke(ctx context.Context, r Request, recheck Recheck) (map
 	}
 	now := time.Now()
 	expiry := now.Add(10 * time.Second)
-	if grant.Expires.Before(expiry) {
+	if !grant.preset && grant.Expires.Before(expiry) {
 		expiry = grant.Expires
 	}
 	if end, ok := ctx.Deadline(); ok && end.Before(expiry) {
@@ -189,7 +196,11 @@ func (f *Forwarder) Invoke(ctx context.Context, r Request, recheck Recheck) (map
 	if grant.Kind != "" {
 		return r.listResult(raw, grant)
 	}
-	return r.result(raw)
+	result, err := r.result(raw)
+	if grant.preset && r.ID == spu.Inspect && result["object_uuid"] != grant.object.String() {
+		return nil, spu.ErrUnavailable
+	}
+	return result, err
 }
 
 func (r Request) result(raw []byte) (map[string]any, error) {

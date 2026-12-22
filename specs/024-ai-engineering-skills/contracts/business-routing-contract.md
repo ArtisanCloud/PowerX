@@ -183,3 +183,38 @@ routes:
 - Core 用当前个人、成员、租户、智能体、环境、安装修订和程序摘要查找唯一有效审批。列表的双方显式集合求交后排序去重，上限 64 个 SPU UUID，超限拒绝。单方全量时取另一方集合。只有双方都明确获准全量才使用租户目录。空集合与缺失审批含义不同。范围、修订和请求体纳入短期委托，不能由模型、插件或聊天参数指定。
 - `kind=productList` 必须有 `next=none` 和 `products`。后者只有 `total`、`count_only`、`items`。前者为授权范围内非负安全整数。只问总数或确实为零时明细必须是 `[]`。其余情况按更新时间降序输出 1 到 10 条，不能超过总数。每条仅含 `spu_code`、`name`、`status` 和 UTC 的 `updated_at`。状态限定为 `draft`、`reviewing` 和 `published`。前端把字段按纯文本展示，禁止交给 Markdown 解释。其它结果类别不得附带商品投影。
 - 列表件数或排序不合规分别返回 `productListLimit` 和 `productListUnsupported`。未取得有效范围或结果无法核验时，分别说明 `productListUnavailable`、`productListUnverified`，不得报零。历史、实时和复制使用同一核验结果。原 V4 证据计数仍表示目标数。参考[商品列表验收指南](../../../docs/guides/features/024-ai-engineering-skills/usecase-ecommerce-product-list.md)。
+
+<a id="spu-defaults"></a>
+## 电商只读查询的安装预设
+
+PowerXECommerce 0.4.16 的两个 Skill 共用一份经管理员批准的范围。使用 [Core 预设解析器](../../../backend/internal/service/agent_routing/spustatus/preset.go) 和[启用服务](../../../backend/internal/server/agent/bootstrap/spu_defaults.go)。仅在两项技能和合并路由已完成准入的安装中使用。[用户及管理员操作](../../../docs/guides/features/024-ai-engineering-skills/usecase-ecommerce-product-list.md#73-管理员首次启用商品查询)。
+
+维护者在首次启用前设置 `POWERX_SPU_STATUS_GRANTS_FILE`。使用绝对路径、私有目录和普通文件，仅属主可读，推荐 `0400`。原子替换。示例为合成值，实际身份和商品只保留在受限配置中。
+
+```json
+{
+  "schema": "powerx.ecommerce.spu-defaults/v1",
+  "bindings": [{
+    "env": "dev",
+    "tenant_uuid": "00000000-0000-4000-8000-000000000101",
+    "user_uuid": "00000000-0000-4000-8000-000000000102",
+    "member_uuid": "00000000-0000-4000-8000-000000000103",
+    "agent_uuid": "00000000-0000-4000-8000-000000000104",
+    "installation_uuid": "00000000-0000-4000-8000-000000000105",
+    "installed_revision": "example-revision",
+    "implementation_sha256": "sha256:5970aab28de6510f2a46490c0fdd529b7ee2540494e72e88382375852c2b6c39",
+    "scope_uuid": "00000000-0000-4000-8000-000000000106",
+    "scope_revision": 1,
+    "user_spu_uuids": ["00000000-0000-4000-8000-000000000107"],
+    "agent_products": [{
+      "spu_uuid": "00000000-0000-4000-8000-000000000107",
+      "spu_code": "PX-DEMO-001"
+    }]
+  }]
+}
+```
+
+- 每个环境、租户、智能体和成员只允许一条记录。使用同一安装和程序摘要。双方各自明确列出最多 64 件商品，按 UUID 求交。允许显式空集，缺失、空值、重复标识、未知字段和全量标志均拒绝。更改范围时递增正整数版本。状态查询还要核对编码与商品 UUID，列表核对返回编码。
+- 仅已登录且仍有效的 Root 可执行首次启用。普通成员需要原有的电商商品查看权，当前支持成员直接绑定的租户级无条件角色。系统 Root 也要有真实账号和系统角色的电商读取授权。预设不授予后台商品管理权限。成员和智能体仍要分别具备两组 `prepare`、`inspect`、`read`。不修改原角色、其他成员和 API Key。
+- 预设跟随安装，撤销时立即移除对应范围。更换安装、修订、程序或身份后，旧配置不能用于新查询。每次委托仍最多 10 秒，发送、恢复和回读都会重新检查。普通聊天、进程启动和插件同步均不能写入授权。此前的限时合同保留原过期时间，不自动转成日常设置。
+- 升级先核对新安装和授权，在管理员批准后重新配置。停用、手动撤权、删除角色或解绑成员后，自动配置不得重新授予。再次启用时发现冲突，事务回退并保留先前状态。
