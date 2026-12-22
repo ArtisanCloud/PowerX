@@ -32,23 +32,30 @@ func resumableRead(opt option) bool {
 }
 
 var shortIdentifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$`)
+var segmentedSPU = regexp.MustCompile(`^[A-Z]+([-_][A-Z]+)+$`)
 
-// Accept one literal, never parse a command, an approval, a JSON object or
-// arbitrary prose into arguments. Free text needs an explicit field name.
-func clarificationValue(text, name string, field Field, isSPU bool) (any, bool) {
+func clarificationLiteral(text, name string) (string, bool) {
 	value, named := strings.CutPrefix(text, name+"=")
 	if named {
 		value = strings.TrimSpace(value)
 	}
+	return value, named
+}
+
+// Accept one literal, never parse a command, an approval, a JSON object or
+// arbitrary prose into arguments. Free text needs an explicit field name.
+func clarificationValue(text, name string, field Field, isSPU bool) (any, bool) {
+	value, named := clarificationLiteral(text, name)
 	if value == "" || strings.ContainsAny(value, "\r\n\t") {
 		return nil, false
 	}
 	switch field.Type {
 	case "string":
 		if isSPU {
-			// Prefer a literal code with a digit. All-letter or non-ASCII
-			// codes can still be supplied explicitly as spu_code=...
-			return value, spu.ValidCode(value) && (named || shortIdentifier.MatchString(value) && strings.ContainsAny(value, "0123456789"))
+			// A segmented catalog code such as PX-BAG-NAVY needs no digit.
+			// A single word could be an acknowledgement, so require spu_code=.
+			literal := shortIdentifier.MatchString(value) && (strings.ContainsAny(value, "0123456789") || segmentedSPU.MatchString(value))
+			return value, spu.ValidCode(value) && (named || literal)
 		}
 		return value, named
 	case "uuid":

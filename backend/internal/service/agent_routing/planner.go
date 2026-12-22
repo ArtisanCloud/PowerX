@@ -186,7 +186,13 @@ func (o *Router) decide(ctx context.Context, run Run, req Request, choose Select
 			continue
 		}
 		g.Pin, g.Inputs, g.Activation = opt.binding.pin, p.Inputs, opt.activation
-		g.Decision = o.selectGoal(ctx, run, opt, g, &budget, req.Text)
+		text := req.Text
+		if continued && opt.def.Target.ID == spu.Read {
+			// Check the literal in the user's reply. The optional field prefix
+			// belongs to the clarification grammar, not to the product code.
+			text, _ = clarificationLiteral(strings.TrimSpace(text), "spu_code")
+		}
+		g.Decision = o.selectGoal(ctx, run, opt, g, &budget, text)
 		if continued && g.Decision.Outcome == "selected" && !simpleRead(g.Decision.Policy) {
 			g.Decision = stop("blocked", "policy_invalid")
 		}

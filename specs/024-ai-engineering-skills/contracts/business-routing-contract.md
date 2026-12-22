@@ -172,7 +172,7 @@ routes:
 
 ### 在下一轮补充一个字段
 
-[只读补参](../../../backend/internal/service/agent_routing/clarification.go)仅用于单目标、静态、无需确认或审批的只读路由。Core 在原私有计划内保存可选的路由引用。只读取同一租户、环境、会话、主体、智能体最近的上一份计划，校验原计划、任务摘要和期限，再核对当前版本、启用状态、字段与授权。仅接收一个格式正确的值，例如完整的数字混合 SPU 编码，或显式的 `spu_code=ABC`。命中后创建新查询，重新进行对象检查，绝不继承原授权或原回执。
+[只读补参](../../../backend/internal/service/agent_routing/clarification.go)仅用于单目标、静态、无需确认或审批的只读路由。Core 在原私有计划内保存可选的路由引用。只读取同一租户、环境、会话、主体、智能体最近的上一份计划，校验原计划、任务摘要和期限，再核对当前版本、启用状态、字段与授权。仅接收一个格式正确的值。SPU 可直接补含数字的编码，或用 `-`、`_` 分隔的大写字母编码，例如 `PX-BAG-NAVY`。单个纯字母词须显式写为 `spu_code=ABC`。只有上一轮等待补码时才拆出字段值，仍按原始大小写和完整编码核验。命中后创建新查询，重新进行对象检查，绝不继承原授权或原回执。
 
 旧计划缺少引用、跨会话、过期、有歧义或出现新意图时不能接续旧操作。按原有流程处理新请求，受保护检查失败则阻断。详见[插件接入规则](../../../docs/guides/develop/agent-business-routing.md#business-replies)和[页面验收](../../../docs/guides/features/024-ai-engineering-skills/usecase-business-replies.md)。
 

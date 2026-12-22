@@ -74,7 +74,7 @@ flowchart LR
 1. 打开「智能体 → 智能会话」，选择 **PowerXECommerce**。若看不到它，请管理员核对当前租户、启停状态和使用权，保留原智能体。
 2. 点「新建会话」，发送开头的原问句。若只授权一件商品，应该看到一件及对应的名称、编码、状态和更新时间。按更新时间核对，不能按上架时间、销量或价格推断。
 3. 再开一个会话只问总数。没有明细属于预期。刷新后从「最近会话」打开，应看到同一结果。若内容变化或多出回执，按运行追踪核对原操作。
-4. 新建会话，问「请查询电商插件里的 SPU 商品状态」。收到追问后，在**这个会话**下一条提供完整编码，例如测试数据 `PX-DEMO-001`。实际操作请用获准的真实编码。若要求重新提问，先核对会话和当前授权。
+4. 新建会话，问「请查询电商插件里的 SPU 商品状态」。收到追问后，在**这个会话**下一条提供完整编码，例如测试数据 `PX-DEMO-001`。也可以直接发送用连字符或下划线分段的大写编码，如 `PX-BAG-NAVY`。只有一个英文单词时可回复 `spu_code=CANVAS`。示例只用于解释格式，实际操作请用获准的真实编码。若已切换会话、插入其他问题或等待过久，请重新提问并带上完整编码。
 
 ### 7.2 管理员登记与回读
 
@@ -95,15 +95,16 @@ curl --fail --silent --show-error --get \
 ```
 
 3. 对照预览中的租户、安装、版本、权限及摘要。仅在 `capabilities`、`definition` 阶段按当次预览向同路径 PUT，正文只含 `stage`、`implementation_sha256` 和 `review_sha256`。每次重新读取，冲突时停止。保留旧单件历史，单件新工具合同用 1.0.1，列表用 1.0.0。
-4. 到 `agent_binding` 时，按[原智能体的登记和授权步骤](../../develop/ecommerce-spu-status-core.md)核对归属，向 `PATCH /api/v1/admin/agents/{uuid}?env=dev` 提交 `expectedOwnerPluginId` 和包含旧绑定、两个 Skill 的完整 `skillIds`。不要覆盖其他 Skill。核实成员与智能体各自的能力、使用权和对象范围。按批准范围启用。
-5. 用列表预览核对 `routing` 阶段的原代次、智能体和待发布摘要，再向列表准入路径 PUT。重新 GET 两组准入，均应为 `active` 且指向同一个新路由修订。若冲突，保留旧绑定，重读当前配置并排查差异。登记完成不能代替实际查询。
+4. 到 `agent_binding` 时，按[原智能体的登记和授权步骤](../../develop/ecommerce-spu-status-core.md)核对归属、原 UUID、启停状态、原有绑定和权限。**人工停用的权限优先于自动绑定**。若原来的单品读取已停用，直接追加 Skill 会因 `agent_grant_missing` 被拒绝，旧绑定保留。先核实本次批准范围，仅在获准后启用原智能体，按项开通所需能力与成员访问权，核对生效项。不要删除原来的拒绝记录来绕过检查。
+5. 向 `PATCH /api/v1/admin/agents/{uuid}?env=dev` 提交 `expectedOwnerPluginId` 和包含两个 Skill 及其余旧绑定的完整 `skillIds`。回读原 UUID 和两个启用的绑定。成员还需要同租户角色授予相应的只读权限，Root 身份本身不能代替业务授权。最后核对用户与智能体各自获准的商品范围。
+6. 用列表预览核对 `routing` 阶段的原代次、智能体和待发布摘要，再向列表准入路径 PUT。重新 GET 两组准入，均应为 `active` 且指向同一个新路由修订。若冲突，保留旧绑定，重读当前配置并排查差异。登记完成不能代替实际查询。
 
 ### 7.3 开发回归
 
 从 Mac 的 Core 仓库启动 Home 定向测试，确认执行主机为 `home-pc-ubuntu`，无需另启数据库或常驻服务。
 
 ```sh
-powerx-home test -- go test -race -count=1 -run 'TestSPU' ./internal/server/agent/bootstrap ./internal/service/agent_routing ./internal/service/agent_routing/spustatus
+powerx-home test -- -race -run 'TestSPU|TestBusinessReadClarification|TestBusinessLiteralOnly' ./internal/server/agent/bootstrap ./internal/service/agent_routing ./internal/service/agent_routing/spustatus
 ```
 
 检查输出中的包名和结果。失败时按任务号查看隔离记录。真实准入在 Core 记录 `skill.routing_admission`，按 `trace_id`、Skill、阶段和成功标志核对。不要打印签名委托或私有审批。

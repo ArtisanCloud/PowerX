@@ -88,14 +88,17 @@ func TestBusinessReadClarification(t *testing.T) {
 }
 
 func TestBusinessLiteralOnly(t *testing.T) {
-	for _, code := range []string{"PX-001", "WO123", "42", "spu_code=ABC"} {
+	for _, code := range []string{"PX-001", "WO123", "42", "PX-BAG-NAVY", "SPU_LINEN", "spu_code=ABC"} {
 		_, ok := clarificationValue(code, "spu_code", Field{Type: "string"}, true)
 		require.True(t, ok, code)
 	}
-	for _, other := range []string{"确认", "yes", "true", "退货 PX-001", "PX-01 PX-02", "PX-01\nPX-02", "code=PX-01"} {
+	for _, other := range []string{"确认", "yes", "true", "YES", "CONFIRM", "cancel-order", "PX--BAG", "PX-BAG-", "PX-BAG NAVY",
+		"退货 PX-001", "PX-01 PX-02", "PX-01\nPX-02", "code=PX-01"} {
 		_, ok := clarificationValue(other, "spu_code", Field{Type: "string"}, true)
 		require.False(t, ok, other)
 	}
+	_, generic := clarificationValue("PX-BAG-NAVY", "description", Field{Type: "string"}, false)
+	require.False(t, generic)
 	number, ok := clarificationValue("42", "price", Field{Type: "number"}, false)
 	require.True(t, ok)
 	require.Equal(t, 42.0, number)

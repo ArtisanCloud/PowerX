@@ -44,13 +44,15 @@ func approveList(t *testing.T, p adapter.Principal, ids []string) (uuid.UUID, st
 		a["expires_at"] = time.Now().UTC().Add(time.Hour)
 		return a
 	}
-	status, list := approval(), approval()
+	status, letters, explicit, list := approval(), approval(), approval(), approval()
 	status["approval_uuid"], status["spu_code"] = uuid.New(), "PX-DEMO-001"
+	letters["approval_uuid"], letters["spu_code"] = uuid.New(), "PX-BAG-NAVY"
+	explicit["approval_uuid"], explicit["spu_code"] = uuid.New(), "CANVAS"
 	list["scope_uuid"], list["scope_revision"] = scope, 1
 	list["user_all"], list["agent_all"] = false, false
 	list["user_spu_uuids"], list["agent_spu_uuids"] = ids, ids
 	raw, err := json.Marshal(map[string]any{"schema": "powerx.ecommerce.spu-grants/v2",
-		"approvals": []any{status}, "list_approvals": []any{list}})
+		"approvals": []any{status, letters, explicit}, "list_approvals": []any{list}})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(os.Getenv(adapter.ScopeFileEnv), raw, 0600))
 	raw, err = json.Marshal([]any{spu.ListVersion, p.Tenant, "powerx:business-routing", p.User, p.Agent, scope, 1, "explicit", ids})
@@ -252,6 +254,32 @@ func TestSPUListUpgradeKeepsStatusAndBindsScope(t *testing.T) {
 	require.Nil(t, denied.Products)
 	scope, version = approveList(t, runtime.principal, []string{id.String()})
 	queryStatus(t, ctx, router, run, runtime, "PX-DEMO-001", "草稿", true)
+	for _, reply := range []string{"PX-BAG-NAVY", "spu_code=CANVAS"} {
+		t.Run("clarification/"+reply, func(t *testing.T) {
+			runtime.calls = nil
+			prompt := run
+			prompt.ID, prompt.Message, prompt.Revision, prompt.Session = uuid.New(), uuid.New(), uuid.New(), uuid.New()
+			choose := func(_ context.Context, _ string, options []routing.Candidate) ([]byte, error) {
+				require.Len(t, options, 2)
+				return []byte(fmt.Sprintf(`{"goals":[{"routes":[%q],"inputs":{}}]}`, spu.Route)), nil
+			}
+			first, _, err := router.Plan(ctx, prompt, routing.Request{Text: "请查询商品状态"}, choose)
+			require.NoError(t, err)
+			require.Equal(t, "clarify", first.Goals[0].Outcome)
+			require.Empty(t, runtime.calls)
+			next := prompt
+			next.ID, next.Message, next.Revision, next.Snapshot = uuid.New(), uuid.New(), uuid.New(), uuid.New()
+			answer, _, err := router.Plan(ctx, next, routing.Request{Text: reply}, nil)
+			require.NoError(t, err)
+			require.Equal(t, "selected", answer.Goals[0].Outcome)
+			for range 2 {
+				result, err := router.Execute(ctx, next, answer.ID, answer.Goals[0].ID)
+				require.NoError(t, err)
+				require.Equal(t, "草稿", result.Value)
+			}
+			require.Equal(t, []string{"prepare", "inspect", "prepare", "inspect", "read"}, runtime.calls)
+		})
+	}
 	turn, plan, result := listTurn(t, ctx, router, run, runtime, "目前我们最新的有多少个商品，给我前十个就行", `{"limit":10}`)
 	require.Equal(t, "routing.receipt_verified", result.Reason, "%v", runtime.calls)
 	require.NotNil(t, result.Products)
