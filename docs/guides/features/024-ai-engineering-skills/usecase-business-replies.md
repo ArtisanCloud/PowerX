@@ -129,4 +129,4 @@ powerx-home web-test -- tests/unit/agent/business-reply.spec.ts tests/unit/agent
 
 ## 12. 变更记录
 
-2026-12-22 · PowerX Core 维护者 · 业务回复 v1，覆盖只读补参、空结果、受保护记录、审批、部分完成和不确定结果。
+2026-12-22 · PowerX Core 维护者 · 业务回复 v1，覆盖只读补参、空结果、受保护记录、审批、部分完成和不确定结果。参见[Home 验收结果和版本记录](../../../../specs/024-ai-engineering-skills/business-reply-acceptance.md)。
