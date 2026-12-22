@@ -238,7 +238,15 @@ func (s *Service) ListAgentGrants(ctx context.Context, env, tenantUUID string, a
 	return grantViews(rows), nil
 }
 
-func (s *Service) PatchAgentGrants(ctx context.Context, env, tenantUUID string, agentUUID uuid.UUID, actorUserUUID string, inputs []AgentGrantInput) ([]AgentGrantView, error) {
+func grantPointers[T any](rows []T) []*T {
+	out := make([]*T, len(rows))
+	for i := range rows {
+		out[i] = &rows[i]
+	}
+	return out
+}
+
+func (s *Service) prepareAgentGrants(ctx context.Context, env, tenantUUID string, agentUUID uuid.UUID, actorUserUUID string, inputs []AgentGrantInput) ([]agentmodel.AgentCapabilityGrant, error) {
 	agent, err := s.agentByUUID(ctx, env, tenantUUID, agentUUID)
 	if err != nil {
 		return nil, err
@@ -284,6 +292,8 @@ func (s *Service) PatchAgentGrants(ctx context.Context, env, tenantUUID string, 
 			status = agentmodel.AgentCapabilityGrantStatusEnabled
 		}
 		rows = append(rows, agentmodel.AgentCapabilityGrant{
+			Env:               strings.TrimSpace(env),
+			TenantUUID:        strings.TrimSpace(tenantUUID),
 			AgentUUID:         agentUUID,
 			CapabilityUUID:    item.CapabilityUUID,
 			PluginUUID:        item.PluginUUID,
@@ -296,6 +306,27 @@ func (s *Service) PatchAgentGrants(ctx context.Context, env, tenantUUID string, 
 			CreatedByUserUUID: strings.TrimSpace(actorUserUUID),
 			UpdatedByUserUUID: strings.TrimSpace(actorUserUUID),
 		})
+	}
+	return rows, nil
+}
+
+// CreateAgentGrants only inserts missing grants. A concurrent grant or
+// revocation must cause a conflict, never an implicit re-enable.
+func (s *Service) CreateAgentGrants(ctx context.Context, env, tenantUUID string, agentUUID uuid.UUID, actorUserUUID string, inputs []AgentGrantInput) error {
+	rows, err := s.prepareAgentGrants(ctx, env, tenantUUID, agentUUID, actorUserUUID, inputs)
+	if err != nil || len(rows) == 0 {
+		return err
+	}
+	if _, err := s.grants.CreateBatch(ctx, grantPointers(rows)); err != nil {
+		return err
+	}
+	return s.invalidateAgentEffectivePermissionsCache(ctx, env, tenantUUID, agentUUID)
+}
+
+func (s *Service) PatchAgentGrants(ctx context.Context, env, tenantUUID string, agentUUID uuid.UUID, actorUserUUID string, inputs []AgentGrantInput) ([]AgentGrantView, error) {
+	rows, err := s.prepareAgentGrants(ctx, env, tenantUUID, agentUUID, actorUserUUID, inputs)
+	if err != nil {
+		return nil, err
 	}
 	if err := s.grants.UpsertByAgent(ctx, env, tenantUUID, agentUUID, rows); err != nil {
 		return nil, err
@@ -321,7 +352,7 @@ func (s *Service) ListAgentAccessGrants(ctx context.Context, env, tenantUUID str
 	return accessGrantViews(rows), nil
 }
 
-func (s *Service) PatchAgentAccessGrants(ctx context.Context, env, tenantUUID string, agentUUID uuid.UUID, actorUserUUID string, inputs []AgentAccessGrantInput) ([]AgentAccessGrantView, error) {
+func (s *Service) prepareAgentAccessGrants(ctx context.Context, env, tenantUUID string, agentUUID uuid.UUID, actorUserUUID string, inputs []AgentAccessGrantInput) ([]agentmodel.AgentAccessGrant, error) {
 	if err := s.requireAgent(ctx, env, tenantUUID, agentUUID); err != nil {
 		return nil, err
 	}
@@ -349,6 +380,8 @@ func (s *Service) PatchAgentAccessGrants(ctx context.Context, env, tenantUUID st
 			status = agentmodel.AgentAccessGrantStatusEnabled
 		}
 		rows = append(rows, agentmodel.AgentAccessGrant{
+			Env:               strings.TrimSpace(env),
+			TenantUUID:        strings.TrimSpace(tenantUUID),
 			AgentUUID:         agentUUID,
 			SubjectType:       subjectType,
 			SubjectUUID:       subjectUUID,
@@ -357,6 +390,27 @@ func (s *Service) PatchAgentAccessGrants(ctx context.Context, env, tenantUUID st
 			CreatedByUserUUID: strings.TrimSpace(actorUserUUID),
 			UpdatedByUserUUID: strings.TrimSpace(actorUserUUID),
 		})
+	}
+	return rows, nil
+}
+
+// CreateAgentAccessGrants only inserts missing grants. A concurrent grant or
+// revocation must cause a conflict, never an implicit re-enable.
+func (s *Service) CreateAgentAccessGrants(ctx context.Context, env, tenantUUID string, agentUUID uuid.UUID, actorUserUUID string, inputs []AgentAccessGrantInput) error {
+	rows, err := s.prepareAgentAccessGrants(ctx, env, tenantUUID, agentUUID, actorUserUUID, inputs)
+	if err != nil || len(rows) == 0 {
+		return err
+	}
+	if _, err := s.access.CreateBatch(ctx, grantPointers(rows)); err != nil {
+		return err
+	}
+	return s.invalidateAgentEffectivePermissionsCache(ctx, env, tenantUUID, agentUUID)
+}
+
+func (s *Service) PatchAgentAccessGrants(ctx context.Context, env, tenantUUID string, agentUUID uuid.UUID, actorUserUUID string, inputs []AgentAccessGrantInput) ([]AgentAccessGrantView, error) {
+	rows, err := s.prepareAgentAccessGrants(ctx, env, tenantUUID, agentUUID, actorUserUUID, inputs)
+	if err != nil {
+		return nil, err
 	}
 	if err := s.access.UpsertByAgent(ctx, env, tenantUUID, agentUUID, rows); err != nil {
 		return nil, err

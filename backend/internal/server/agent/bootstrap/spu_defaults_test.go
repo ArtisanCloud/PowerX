@@ -9,8 +9,10 @@ import (
 	spu "github.com/ArtisanCloud/PowerX/internal/contract/spustatus"
 	agentmodel "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/model"
 	agentsvc "github.com/ArtisanCloud/PowerX/internal/service/agent"
+	authz "github.com/ArtisanCloud/PowerX/internal/service/agent_authz"
 	adapter "github.com/ArtisanCloud/PowerX/internal/service/agent_routing/spustatus"
 	iam "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/iam"
+	baseline "github.com/ArtisanCloud/PowerX/pkg/corex/iam/authorizationbaseline"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -23,6 +25,10 @@ func TestSPUDefaultsEnableOnceBeforeFirstTurn(t *testing.T) {
 	request := dualSPUResponse(t, id, func() (uuid.UUID, string, int) { return scope, version, 1 })
 	db, ctx, run, router, runtime := statusFixture(t, tenantA, uuid.NewString(), "sha256:"+strings.Repeat("a", 64), request)
 	upgradeSPU(t, db, runtime)
+	// Match the production connection factory. Without this guard SQLite
+	// silently accepts isolation modes that IAM rejects on every write.
+	require.NoError(t, baseline.Install(db))
+	require.True(t, baseline.Managed(db))
 	svc, admin, p := runtime.admission, runtime.admin, runtime.principal
 	admin = reqctx.WithClaims(admin, &reqctx.CoreXClaims{Scope: "access", UserID: 2, IsRoot: true, UserUUID: reqctx.GetUserUUID(admin),
 		TenantUUID: p.Tenant.String(), MemberID: reqctx.GetMemberID(admin), MemberUUID: reqctx.GetMemberUUID(admin)})
@@ -174,4 +180,66 @@ func TestSPUDefaultsEnableOnceBeforeFirstTurn(t *testing.T) {
 	require.NoError(t, db.Where("role_id <> ?", reader.ID).Delete(&iam.RoleBinding{}).Error)
 	enable(errDefaultsConflict)
 	checkDB(agentmodel.AgentStatusActive, 6, 1, 2, 1, 7)
+}
+
+func TestSPUDefaultsTrackedActivation(t *testing.T) {
+	// A managed database maintains the system Root catalog on commit.
+	// The tenant member still needs a separate six-permission reader role.
+	id, scope := uuid.New(), uuid.New()
+	req := dualSPUResponse(t, id, func() (uuid.UUID, string, int) { return scope, "", 1 })
+	db, _, _, _, runtime := statusFixture(t, tenantA, uuid.NewString(), "sha256:"+strings.Repeat("a", 64), req)
+	upgradeSPU(t, db, runtime)
+	ag, p, admin := agentmodel.Agent{}, runtime.principal, runtime.admin
+	admin = reqctx.WithClaims(admin, &reqctx.CoreXClaims{Scope: "access", UserID: 2, IsRoot: true, UserUUID: reqctx.GetUserUUID(admin),
+		TenantUUID: p.Tenant.String(), MemberID: reqctx.GetMemberID(admin), MemberUUID: reqctx.GetMemberUUID(admin)})
+	require.NoError(t, db.Model(&ag).Where("uuid = ?", p.Agent).Update("status", agentmodel.AgentStatusDisabled).Error)
+	require.NoError(t, db.Where("uuid = ?", p.Agent).Take(&ag).Error)
+	require.NoError(t, db.Where("role_id > 0").Delete(&iam.RolePermission{}).Error)
+	require.NoError(t, db.Model(&iam.User{}).Where("uuid = ?", p.User).UpdateColumn("is_root", true).Error)
+	require.NoError(t, db.AutoMigrate(&iam.AuthorizationTracking{}, &iam.AuthorizationStream{}, &iam.AuthorizationSegment{}))
+	require.NoError(t, baseline.Install(db))
+	product := iam.Permission{Source: "plugin:" + spu.Plugin, Module: "product", Resource: "spu", Action: "read",
+		Status: iam.PermissionStatusActive, Effect: "allow"}
+	require.NoError(t, db.Create(&product).Error)
+	require.True(t, canReadProducts(db, p, 1))
+	row := adapter.Preset{Principal: p, Reference: scope, RevisionNumber: 1, UserIDs: []uuid.UUID{id},
+		Products: []adapter.ApprovedProduct{{ID: id, Code: "PX-DEMO-001"}}}
+	raw, err := json.Marshal(map[string]any{"schema": adapter.PresetSchema, "bindings": []adapter.Preset{row}})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(os.Getenv(adapter.ScopeFileEnv), raw, 0600))
+	var before, after int64
+	require.NoError(t, db.Model(&iam.RolePermission{}).Count(&before).Error)
+	for range 2 {
+		handled, err := runtime.admission.EnableSPUDefaults(admin, p.Env, &ag, "")
+		require.True(t, handled)
+		require.NoError(t, err)
+		require.NoError(t, db.Where("uuid = ?", p.Agent).Take(&ag).Error)
+		require.Equal(t, agentmodel.AgentStatusActive, ag.Status)
+		require.NoError(t, db.Model(&iam.RolePermission{}).Count(&after).Error)
+		require.Equal(t, before+6, after)
+		require.True(t, presetReady(db, p, 1, scope, nil))
+	}
+	require.Empty(t, runtime.calls)
+
+	// Simulate a revocation that committed after a reader saw no row.
+	// A default can never overwrite either kind of explicit decision.
+	access := authz.NewService(db)
+	var cap agentmodel.AgentCapabilityGrant
+	require.NoError(t, db.Where("agent_uuid = ? AND capability_id = ?", p.Agent, spu.ListInspect).Take(&cap).Error)
+	require.NoError(t, db.Model(&cap).Update("status", "disabled").Error)
+	err = access.CreateAgentGrants(admin, p.Env, p.Tenant.String(), p.Agent, reqctx.GetUserUUID(admin), []authz.AgentGrantInput{{
+		CapabilityUUID: cap.CapabilityUUID, PermissionCode: cap.PermissionCode, Enabled: true,
+	}})
+	require.ErrorContains(t, err, "UNIQUE constraint")
+	require.NoError(t, db.First(&cap, cap.ID).Error)
+	require.Equal(t, "disabled", cap.Status)
+	var grant agentmodel.AgentAccessGrant
+	require.NoError(t, db.Where("agent_uuid = ? AND subject_uuid = ?", p.Agent, p.Member.String()).Take(&grant).Error)
+	require.NoError(t, db.Model(&grant).Update("status", "disabled").Error)
+	err = access.CreateAgentAccessGrants(admin, p.Env, p.Tenant.String(), p.Agent, reqctx.GetUserUUID(admin), []authz.AgentAccessGrantInput{{
+		SubjectType: grant.SubjectType, SubjectUUID: grant.SubjectUUID, Enabled: true,
+	}})
+	require.ErrorContains(t, err, "UNIQUE constraint")
+	require.NoError(t, db.First(&grant, grant.ID).Error)
+	require.Equal(t, "disabled", grant.Status)
 }

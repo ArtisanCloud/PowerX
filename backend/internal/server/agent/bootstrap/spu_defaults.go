@@ -16,6 +16,7 @@ import (
 	"github.com/ArtisanCloud/PowerX/pkg/auth"
 	reg "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/capability_registry"
 	iam "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/iam"
+	baseline "github.com/ArtisanCloud/PowerX/pkg/corex/iam/authorizationbaseline"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -73,6 +74,13 @@ func (s StatusAdmission) enableSPUDefaults(ctx context.Context, env string, ag *
 		return true, ErrSPUDefaultsAdmin
 	}
 	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// IAM synchronizes role changes at commit under its source lock.
+		// Acquire it before checking the operator, member and permissions.
+		if baseline.Managed(tx) {
+			if err := baseline.Lock(tx); err != nil {
+				return err
+			}
+		}
 		admin, err := statusMember(ctx, tx, true)
 		if err != nil || reqctx.GetClaims(ctx).UserID != admin.UserID {
 			return ErrSPUDefaultsAdmin
@@ -105,7 +113,7 @@ func (s StatusAdmission) enableSPUDefaults(ctx context.Context, env string, ag *
 			return errDefaultsConflict
 		}
 		return nil
-	}, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if errors.Is(err, agentsvc.ErrAgentOwnerForbidden) {
 		return true, ErrSPUDefaultsAdmin
 	}
@@ -131,10 +139,11 @@ func (s StatusAdmission) enableReaders(ctx context.Context, ag *agentmodel.Agent
 			return err
 		}
 		var grant agentmodel.AgentAccessGrant
-		err = tx.Unscoped().Where("env = ? AND tenant_uuid = ? AND agent_uuid = ? AND subject_type = ? AND subject_uuid = ?",
-			ag.Env, tenant, ag.UUID, agentmodel.AgentAccessGrantSubjectMember, row.Member.String()).Take(&grant).Error
+		err = tx.Unscoped().Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("env = ? AND tenant_uuid = ? AND agent_uuid = ? AND subject_type = ? AND subject_uuid = ?",
+				ag.Env, tenant, ag.UUID, agentmodel.AgentAccessGrantSubjectMember, row.Member.String()).Take(&grant).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			_, err = access.PatchAgentAccessGrants(ctx, ag.Env, tenant, ag.UUID, reqctx.GetUserUUID(ctx), []authz.AgentAccessGrantInput{{
+			err = access.CreateAgentAccessGrants(ctx, ag.Env, tenant, ag.UUID, reqctx.GetUserUUID(ctx), []authz.AgentAccessGrantInput{{
 				SubjectType: agentmodel.AgentAccessGrantSubjectMember, SubjectUUID: row.Member.String(), Enabled: true,
 			}})
 		}
@@ -180,8 +189,9 @@ func ensureReadCapabilities(ctx context.Context, tx *gorm.DB, access *authz.Serv
 			}
 			permissions = append(permissions, perm.ID)
 			var grant agentmodel.AgentCapabilityGrant
-			err = tx.Unscoped().Where("env = ? AND tenant_uuid = ? AND agent_uuid = ? AND capability_uuid = ? AND permission_code = ?",
-				p.Env, p.Tenant.String(), p.Agent, record.UUID, op.Permission()).Take(&grant).Error
+			err = tx.Unscoped().Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("env = ? AND tenant_uuid = ? AND agent_uuid = ? AND capability_uuid = ? AND permission_code = ?",
+					p.Env, p.Tenant.String(), p.Agent, record.UUID, op.Permission()).Take(&grant).Error
 			switch {
 			case errors.Is(err, gorm.ErrRecordNotFound):
 				missing = append(missing, authz.AgentGrantInput{CapabilityUUID: record.UUID, PermissionCode: op.Permission(), Enabled: true})
@@ -192,7 +202,7 @@ func ensureReadCapabilities(ctx context.Context, tx *gorm.DB, access *authz.Serv
 		}
 	}
 	if len(missing) != 0 {
-		if _, err := access.PatchAgentGrants(ctx, p.Env, p.Tenant.String(), p.Agent, reqctx.GetUserUUID(ctx), missing); err != nil {
+		if err := access.CreateAgentGrants(ctx, p.Env, p.Tenant.String(), p.Agent, reqctx.GetUserUUID(ctx), missing); err != nil {
 			return nil, errDefaultsConflict
 		}
 	}
