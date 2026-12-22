@@ -532,3 +532,13 @@ Task: "默认版本解析集成测试（T034）"
 **2026-12-21 电商第 7.5 节**　[Home 执行与验收记录](ecommerce-spu-status-acceptance.md#home-result)。Core 已补入数据库绑定复用修复。原 Root 确认 Home 预置包后，电商升级到 `0.4.15`。一个 `PowerXECommerce` 托管智能体绑定首个 V5 Skill 和第 1 版路由。两次真实浏览器提问得到两张独立回执，刷新未增加读取。缺编码要求补充，撤销商品授权后新问被拒绝。临时授权已撤销，智能体已停用，保留原记录。
 
 **下一项**　原请求重放和受信任动作仅有隔离验证。先核对 Home 是否支持恢复原受理记录，再按[真实会话验收表](../../docs/guides/features/024-ai-engineering-skills/usecase-ecommerce-product-status.md#engineer-check)验证同一消息和幂等键恢复原操作与回执，新增业务读取为零。受信任动作接入后另验同一商品的独立回执。真实复验需重新核准成员及商品范围，复用现有智能体。
+
+<a id="business-reply"></a>
+
+## Phase 27 · 业务回复与只读补参
+
+衔接 T217，对应 [FR-097、SC-035](spec.md) 和[业务回复合同](contracts/business-routing-contract.md#business-reply)。操作步骤见[智能会话查不到结果时，怎样继续](../../docs/guides/features/024-ai-engineering-skills/usecase-business-replies.md)。
+
+- [x] T220 核验只读空回执，按每项目标的状态和原因生成自然回复与下一步。校验同步、后台、历史和重连，保留失败诊断与受保护对象边界。
+- [x] T221 在同一用户和会话中接续单字段只读追问。核对输入、任务摘要、期限、路由版本、权限和对象。验证撤权、重放与多目标隔离。
+- [ ] T222 管理端本地化展示，验证新旧消息、空结果、部分完成和故障。验收桌面及窄屏后更新 Home 开发版，核对站点历史和三款托管插件恢复。

@@ -355,8 +355,17 @@ func (f *routingFixture) worker(t *testing.T, afterPlan func(), expected []strin
 	require.NoError(t, json.Unmarshal(final.ResponseEnvelope, &report))
 	_, err = evidence.ValidateReport(report)
 	require.NoError(t, err)
+	var reply businessReplyView
+	require.NoError(t, json.Unmarshal(final.BusinessReply, &reply))
+	require.Equal(t, r.BusinessReplySchema, reply.Schema)
+	require.Equal(t, outcome, reply.Outcome)
+	require.Equal(t, report["source_digest"], reply.SourceDigest)
+	require.Len(t, reply.Items, len(expected))
+	require.NotEmpty(t, final.Content)
+	require.NotContains(t, final.Content, "已核验完成")
 	for _, private := range []string{"PRIVATE-123", f.obj.String(), f.run.Subject, "org.example.lab.submit", "approval_uuid"} {
 		require.NotContains(t, string(final.ResponseEnvelope), private)
+		require.NotContains(t, string(final.BusinessReply)+final.Content, private)
 	}
 }
 

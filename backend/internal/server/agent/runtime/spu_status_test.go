@@ -24,7 +24,7 @@ func TestSPUStatusReplyAsksForCode(t *testing.T) {
 	require.NoError(t, evidence.Verify(ctx, result.Data["response_envelope"]))
 	for _, value := range []string{"草稿", "已发布", "审核中"} {
 		ctx := evidence.WithLedger(context.Background())
-		result, err := businessReply(ctx, run, []routing.Projection{{Goal: "goal_01", Status: "completed", Value: value}})
+		result, err := businessReply(ctx, run, []routing.Projection{{Goal: "goal_01", Status: "completed", Reason: "routing.receipt_verified", Value: value}})
 		require.NoError(t, err)
 		require.Contains(t, result.Data["content"], value)
 		require.Equal(t, "completed", result.Metadata["outcome"])

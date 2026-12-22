@@ -91,6 +91,7 @@ const (
 	packageSchema  = "business-routing.v1.schema.json"
 	policySchema   = "routing-policy.v1.schema.json"
 	decisionSchema = "routing-decision.v1.schema.json"
+	replySchema    = "business-reply.v1.schema.json"
 	resultSchema   = packageSchema + "#/$defs/resolver_result"
 	// MaxResolverResultBytes 限制独立判断调用的原始 JSON 返回体。
 	MaxResolverResultBytes = 8 << 10
@@ -114,7 +115,7 @@ func compileSchemas(files fs.FS) (map[string]*jsonschema.Schema, error) {
 		return nil, fmt.Errorf("routing.external_schema_disabled")
 	}
 	// 先按约定的绝对 $id 注册全部资源，再编译相对引用和片段。
-	for _, name := range []string{packageSchema, policySchema, decisionSchema} {
+	for _, name := range []string{packageSchema, policySchema, decisionSchema, replySchema} {
 		raw, err := fs.ReadFile(files, "contracts/"+name)
 		if err != nil {
 			return nil, err
@@ -131,7 +132,7 @@ func compileSchemas(files fs.FS) (map[string]*jsonschema.Schema, error) {
 		}
 	}
 	out := make(map[string]*jsonschema.Schema)
-	for _, name := range []string{packageSchema, policySchema, decisionSchema, resultSchema} {
+	for _, name := range []string{packageSchema, policySchema, decisionSchema, replySchema, resultSchema} {
 		schema, err := c.Compile(baseID + name)
 		if err != nil {
 			return nil, err
@@ -157,13 +158,89 @@ func decode(raw []byte, schema string, dst any) (map[string]any, error) {
 		return nil, err
 	}
 	if schema == packageSchema && doc["api_version"] != "powerx.routing/v1" ||
-		schema == decisionSchema && doc["contract_version"] != json.Number("1") {
+		schema == decisionSchema && doc["contract_version"] != json.Number("1") ||
+		schema == replySchema && doc["schema"] != BusinessReplySchema {
 		return nil, ErrUnsupportedVersion
 	}
 	if err := compiled[schema].Validate(doc); err != nil {
 		return nil, fmt.Errorf("routing.schema: %w", err)
 	}
 	return doc, nil
+}
+
+// BusinessReplySchema identifies the optional Core-authored presentation.
+const BusinessReplySchema = "powerx.business-reply/v1"
+
+// BusinessReply is a display-only companion. Arbitrary messages, object
+// identities, routing parameters and executable actions are not accepted.
+type BusinessReply struct {
+	Schema       string              `json:"schema"`
+	SourceDigest string              `json:"source_digest"`
+	Outcome      string              `json:"outcome"`
+	Items        []BusinessReplyItem `json:"items"`
+}
+
+// BusinessReplyItem describes a single goal without repeating the public value.
+type BusinessReplyItem struct {
+	Goal string `json:"goal"`
+	Kind string `json:"kind"`
+	Next string `json:"next"`
+}
+
+// BusinessOutcome summarizes the verified goals for the reply and the planner.
+// An uncertain operation must remain visible even if another goal needs input.
+func BusinessOutcome(items []BusinessReplyItem) (outcome string, needsInput bool) {
+	finished, skipped := 0, 0
+	uncertain, approval := false, false
+	for _, item := range items {
+		switch item.Kind {
+		case "result", "empty":
+			finished++
+		case "skipped":
+			skipped++
+		case "unknown", "busy", "duplicate":
+			uncertain = true
+		case "confirm", "ambiguous", "missingInput", "spuCodeRequired":
+			needsInput = true
+		case "approval":
+			approval = true
+		}
+	}
+	switch {
+	case finished > 0 && finished+skipped == len(items):
+		return "completed", needsInput
+	case finished > 0:
+		return "partial", needsInput
+	case uncertain:
+		return "unknown", needsInput
+	case needsInput:
+		return "needs_input", true
+	case approval:
+		return "awaiting_approval", false
+	default:
+		return "blocked", false
+	}
+}
+
+// DecodeBusinessReply checks the companion including the one-to-one ordering
+// of goals. It grants no authority to resume a task.
+func DecodeBusinessReply(raw []byte) (BusinessReply, error) {
+	var view BusinessReply
+	if len(raw) > 16<<10 {
+		return BusinessReply{}, fmt.Errorf("routing.reply_too_large")
+	}
+	if _, err := decode(raw, replySchema, &view); err != nil {
+		return BusinessReply{}, err
+	}
+	for i, item := range view.Items {
+		if item.Goal != fmt.Sprintf("goal_%02d", i+1) {
+			return BusinessReply{}, fmt.Errorf("routing.reply_goal_order")
+		}
+	}
+	if outcome, _ := BusinessOutcome(view.Items); outcome != view.Outcome {
+		return BusinessReply{}, fmt.Errorf("routing.reply_outcome_mismatch")
+	}
+	return view, nil
 }
 
 // Digest 返回按对象键排序、保留数组顺序的 JSON 内容摘要。

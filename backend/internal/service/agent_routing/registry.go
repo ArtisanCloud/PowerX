@@ -179,7 +179,7 @@ func (g *Registry) dependencies(ctx context.Context, tx *gorm.DB, scope Scope, s
 			return dependencies{}, ErrDependency
 		}
 		for code, label := range res.PublicValues {
-			if code == "" || len(code) > 64 || !publicLabel(label) {
+			if code == "" || len(code) > 64 || !publicLabel(label) || (code == EmptyResult && res.Binding.Policy.Effect != "read") {
 				return dependencies{}, ErrDependency
 			}
 		}

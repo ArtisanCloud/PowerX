@@ -281,7 +281,9 @@ func (s *AdminRunService) FinalizeRun(ctx context.Context, identity agent_run.Sn
 				return err
 			}
 			meta["response_envelope"] = envelope
-			for key, raw := range map[string]json.RawMessage{"response_labels": output.ResponseLabels, "response_evidence": output.ResponseEvidence} {
+			for key, raw := range map[string]json.RawMessage{
+				"response_labels": output.ResponseLabels, "response_evidence": output.ResponseEvidence, "business_reply": output.BusinessReply,
+			} {
 				var value any
 				if len(raw) > 0 && json.Unmarshal(raw, &value) == nil && value != nil {
 					meta[key] = value

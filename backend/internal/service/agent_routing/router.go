@@ -72,6 +72,10 @@ type Receipt struct {
 	Condition *bool
 }
 
+// EmptyResult is opt-in. A read adapter must declare it in PublicValues and
+// attest it with a scoped receipt. A missing object or a denial is not empty.
+const EmptyResult = "empty_result"
+
 type Host interface {
 	Inspect(context.Context, Run, Resource, map[string]any) (Object, error)
 	Invoke(context.Context, Call) (Receipt, error)
@@ -155,18 +159,19 @@ type option struct {
 }
 
 type goal struct {
-	SkillPin   string `json:",omitempty"`
-	Activation string `json:",omitempty"`
-	ID         string
-	Decision   r.Decision
-	Action     string
-	Pin        pin
-	Object     Object
-	Inputs     map[string]any
-	Evidence   *r.Evidence
-	DependsOn  []int
-	When       string
-	Missing    []string
+	ResumeRoute string `json:",omitempty"`
+	SkillPin    string `json:",omitempty"`
+	Activation  string `json:",omitempty"`
+	ID          string
+	Decision    r.Decision
+	Action      string
+	Pin         pin
+	Object      Object
+	Inputs      map[string]any
+	Evidence    *r.Evidence
+	DependsOn   []int
+	When        string
+	Missing     []string
 }
 
 func stop(outcome, reason string) r.Decision {

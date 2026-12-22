@@ -63,8 +63,12 @@ func businessRun(ctx context.Context) (routing.Run, bool) {
 	run.Env = reqctx.GetEnv(ctx)
 	run.Tenant, _ = uuid.Parse(reqctx.GetTenantUUID(ctx))
 	run.Subject = routing.Subject(ctx)
-	run.Revision = uuid.NewSHA1(run.ID, []byte("business_routing/v1/plan/1"))
+	run.Revision = businessRevision(run.ID)
 	return run, true
+}
+
+func businessRevision(id uuid.UUID) uuid.UUID {
+	return uuid.NewSHA1(id, []byte("business_routing/v1/plan/1"))
 }
 
 type businessExecution struct {

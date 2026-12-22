@@ -29,3 +29,48 @@ export function businessMeta(status = "blocked", reason = "routing.unavailable")
     },
   };
 }
+
+export function plannedBusinessMeta(
+  items: Array<[kind: string, next: string, label?: string]> = [["unavailable", "review"]],
+  outcome = "blocked",
+) {
+  const meta = businessMeta();
+  const digest = "sha256:" + "a".repeat(64);
+  const statuses: Record<string, string> = {
+    result: "completed", empty: "completed", spuCodeRequired: "clarify",
+    confirm: "awaiting_confirmation", approval: "awaiting_approval",
+    unknown: "unknown", duplicate: "skipped",
+  };
+  const reported = items.map(([kind, , label], index) => {
+    const key = "verified_goal_" + String(index + 1).padStart(2, "0");
+    const value = ["empty", "result"].includes(kind) ? "1" : "0";
+    return {
+      key, kind: "quantity", value, label: label ?? "说明", unit: "项", scope: "已核验完成",
+      source: { quote: "已核验完成 " + value + " 项", literal: value, pointer: "/" + key },
+    };
+  });
+  return {
+    ...meta, outcome, response_plan: { reason: "routing." + outcome },
+    run_state: items.length === 1 && items[0]?.[0] === "unavailable" ? meta.run_state : {
+      status: "completed", ended: true, tasks: [
+        ...items.map(([kind], index) => ({
+          task_id: "goal_" + String(index + 1).padStart(2, "0"),
+          status: "completed", reason_code: "routing.goal." + (statuses[kind] ?? "blocked"),
+        })),
+        { task_id: "routing_reply", status: "completed", reason_code: "routing.reply." + outcome },
+      ],
+    },
+    business_reply: {
+      schema: "powerx.business-reply/v1", source_digest: digest, outcome,
+      items: items.map(([kind, next], index) => ({
+        goal: "goal_" + String(index + 1).padStart(2, "0"), kind, next,
+      })),
+    },
+    response_envelope: {
+      ...meta.response_envelope, source_digest: digest,
+      outcome: outcome === "completed" ? "completed" : "needs_action",
+      presentation: { ...meta.response_envelope.presentation, reported,
+        gaps: outcome === "completed" ? [] : meta.response_envelope.presentation.gaps },
+    },
+  };
+}

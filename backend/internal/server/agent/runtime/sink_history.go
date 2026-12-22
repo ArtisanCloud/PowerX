@@ -437,6 +437,13 @@ func extractAssistantTraceMeta(payload any) datatypes.JSONMap {
 	if data := mapFromAny(m["data"]); len(data) > 0 {
 		if envelope, ok := data["response_envelope"].(map[string]any); ok {
 			out["response_envelope"] = envelope
+			// Only the Core planner produces this private Go type. Ordinary
+			// plugin JSON cannot add instructions to a historical report.
+			if view, ok := data["business_reply"].(businessReplyView); ok && md["task_id"] == routeReplyID &&
+				md["durable_response_verified"] == true && md["outcome"] == view.Outcome &&
+				envelope["source_digest"] == view.SourceDigest {
+				out["business_reply"] = view
+			}
 			for _, key := range []string{"response_labels", "response_evidence"} {
 				if v, ok := data[key]; ok {
 					out[key] = v

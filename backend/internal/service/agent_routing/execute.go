@@ -28,7 +28,9 @@ func condition(tx *gorm.DB, run Run, plan uuid.UUID, goals []goal, g goal) (bool
 		if !terminal(task.Status) {
 			return false, ErrPrerequisite
 		}
-		if task.Status != "completed" {
+		// An empty read is a complete answer, but supplies no object or
+		// predicate on which a dependent action can safely operate.
+		if task.Status != "completed" || task.ReasonCode == "routing."+EmptyResult {
 			return false, nil
 		}
 		if g.When != "" {
@@ -279,6 +281,10 @@ func (o *Router) finishLocal(ctx context.Context, task *m.RoutingTask, status, r
 func (o *Router) finish(ctx context.Context, task *m.RoutingTask, call Call, receipt Receipt, invokeErr error) (Projection, error) {
 	status, reason := "unknown", "reconciliation_required"
 	display, ok := call.Resource.PublicValues[receipt.Value]
+	empty := receipt.Value == EmptyResult
+	if empty && call.Resource.Binding.Policy.Effect != "read" {
+		ok = false
+	}
 	if invokeErr == nil && receipt.Operation == call.Operation && receipt.Ref != uuid.Nil &&
 		receipt.Tenant == call.Run.Tenant && receipt.Object == call.Object.ID && ok && display != "" {
 		raw, err := json.Marshal(storedReceipt{Receipt: receipt, Public: display})
@@ -287,6 +293,9 @@ func (o *Router) finish(ctx context.Context, task *m.RoutingTask, call Call, rec
 		}
 		task.Receipt = raw
 		status, reason = "completed", "receipt_verified"
+		if empty {
+			reason = EmptyResult
+		}
 	}
 	if status == "unknown" && task.Status == status {
 		return project(task), nil

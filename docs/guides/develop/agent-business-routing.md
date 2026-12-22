@@ -8,6 +8,15 @@
 
 电商首个 Skill 有单独的 [Root 预检和首次登记步骤](ecommerce-spu-status-core.md)。管理员只能核对已安装的固定版本与提交审核摘要。该入口不接收自定义路由或业务请求。
 
+<a id="business-replies"></a>
+
+### 如何报告空结果和无法核验的记录
+
+1. 继续复用领域智能体。新增查询时单独登记 Skill、只读能力和路由，逐项授权。插件提供业务事实和允许公开的枚举，Core 确定用户可见的结论、追问和下一步。
+2. 仅当目标是只读查询、已完成授权检查、查询成功且确实没有匹配记录时，可使用保留值 `empty_result`。在能力的 `policy.routing.public_values` 中显式登记该值与公开标签，保留原有映射。由原适配器返回匹配本次操作、租户、对象和有效回执引用的 `value`。接口若有自己的严格值域，还须先同步适配器及合同。只改提示词或在返回文本中写“无数据”均无效。
+3. 未找到、不可见和无法唯一确认需要合并保护的单品，继续走对象核验拒绝。查询未执行、超时、无授权、版本失效及回执缺失都不能填 `empty_result`。不要用空结果驱动后续写入。不要把内部错误文本、跳转链接、执行指令或授权字段传给会话。
+4. 以隔离租户验证三个分支。已核验的空查询应为 `completed / routing.empty_result`，受保护对象应为 `blocked / routing.object_denied`，回执不可信应为 `unknown / routing.reconciliation_required`。分别检查历史、重放和实际业务读取次数。参见[回复合同](../../../specs/024-ai-engineering-skills/contracts/business-routing-contract.md#business-reply)和[浏览器流程](../features/024-ai-engineering-skills/usecase-business-replies.md)。
+
 ## 2. 角色与适用范围
 
 按[插件领域智能体规范](agent-skill-tool-boundaries.md#domain-agent)，同一环境和租户中的一个业务插件默认维护一个通用托管 Agent。新增任务优先在原 UUID 下[扩展 Skill 列表](plugin_agent_skill_bridge.md#domain-binding)，按需增加路由和逐项授权。只有受众、会话、权限、审批或数据确需隔离时才增加独立智能体。

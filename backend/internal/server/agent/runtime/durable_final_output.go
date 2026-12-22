@@ -58,7 +58,15 @@ func (r *DurableFinalOutputReader) ReadFinalOutput(ctx context.Context, run agen
 		raw, err := json.Marshal(envelope)
 		labels, _ := json.Marshal(finalResponseCompanion(out.Data, "response_labels"))
 		ref, _ := json.Marshal(finalResponseCompanion(out.Data, "response_evidence"))
-		return sessions.DurableOutput{ResponseEnvelope: raw, ResponseLabels: labels, ResponseEvidence: ref}, err
+		output := sessions.DurableOutput{ResponseEnvelope: raw, ResponseLabels: labels, ResponseEvidence: ref}
+		if err == nil && strings.HasPrefix(plan.PlanID, routePlanPrefix) && selected.TaskID == routeReplyID &&
+			selected.NodeRef == routeReplyRef && out.Data["business_reply"] != nil {
+			output.BusinessReply, output.Content, err = restoreBusinessReply(ctx, run, out, envelope)
+		}
+		if err != nil {
+			return sessions.DurableOutput{}, err
+		}
+		return output, nil
 	}
 	// 无任务意图的默认对话保留既有直接答复；业务执行计划必须返回结构化报告。
 	if plan.PlanID != "invoke_default" {

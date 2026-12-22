@@ -8,8 +8,9 @@
 | 业务判断 | 路由包 `$defs/resolver_result` | 只读 Capability 返回受限选项 |
 | 策略 | [RoutingPolicy](routing-policy.v1.schema.json) | 插件声明最低要求，Core 合并 |
 | 规划 | [RoutingDecision](routing-decision.v1.schema.json)，每个子目标一份 | 仅 Core 可生成可供规划使用的决定 |
+| 会话展示 | [BusinessReply](business-reply.v1.schema.json)，可选的[业务回复说明](#business-reply) | 由 Core 从已核验的业务目标生成，只读输出 |
 
-使用 JSON Schema Draft 2020-12，开启 UUID 格式断言。三个 `$id` 是离线标识，校验器必须按 `$id` 预装同版文件。禁止联网取引用、加载 YAML 自定义标签或接受重复键。`v1` 表示合同主版本，`revision` 表示定义修订号。未声明字段、未知版本和错误类型均拒绝。禁止把缺失的确认、审批字段解释为 `false`。
+使用 JSON Schema Draft 2020-12，开启 UUID 格式断言。各 `$id` 是离线标识，校验器必须按 `$id` 预装同版文件。禁止联网取引用、加载 YAML 自定义标签或接受重复键。`v1` 表示合同主版本，`revision` 表示定义修订号。未声明字段、未知版本和错误类型均拒绝。禁止把缺失的确认、审批字段解释为 `false`。
 
 <a id="example"></a>
 
@@ -145,3 +146,32 @@ routes:
 - Core 默认每轮最多 8 个目标、3 次判断。每次判断及其证据回读共用 3 秒上限。v1 判断和所有选项共用一个参数合同及对象范围。无对象时 UUID 和版本均为空。有对象时，检查器必须核对归属、版本和额外策略。具体能力的角色、输入、受限输出及传输说明见[宿主接入步骤](../../../docs/guides/develop/agent-business-routing.md#core-routing)。
 - 031 通过 Redis Stream 游标阻塞读取已有事件。旧版进程内执行器使用完成和取消通知，有共享 Event Fabric 时按环境、租户、会话及调用编号订阅 Redis 发布订阅通道。无 Redis 的单进程服务仅在进程内通知。通知只触发回读，权限和状态以数据库为准。等待期间允许复核授权、响应请求取消及处理原截止时间，不定时查询任务状态。
 - 运行时区分调度步骤完成和业务完成。只有绑定原操作、租户和对象的有效回执及登记结果码可以支撑成功答复。`unknown` 和 `executing` 只能查询原回执。`routing.goal.*` 描述各目标结果，`routing.reply.*` 描述整轮结果，不能据 031 的 `completed` 单独判断业务成功。
+
+<a id="business-reply"></a>
+
+## 8. 业务回复及恢复
+
+[回复规划器](../../../backend/internal/server/agent/runtime/business_reply.go)在业务执行后按目标顺序生成中文正文、原有 V4 报告和 [`powerx.business-reply/v1`](business-reply.v1.schema.json)。模型和插件不能提交这份说明。插件只能经原有适配器返回已登记的公开值和可核验回执。
+
+| 可证明的情况 | 结论及下一步 |
+| --- | --- |
+| 目标已完成，回执有效 | `result` 展示受控公开值。只有显式登记了 `empty_result` 的成功只读回执才能生成 `empty` 并提示调整条件。依赖它的后续任务跳过，含 `if_false` 分支 |
+| 没有可用路由或未匹配 | `unavailable` 说明本次未执行，可先查看对应的业务页面。`unsupported` 提示换个说法或智能体。二者都没有查出数量，也不能据此推断权限 |
+| 无法核实对象 | `noVisibleRecord` 统一请用户核对条件，保护记录是否存在以及归属 |
+| 缺少参数或意图有歧义 | `needs_input` 说明需要补充或澄清的内容。确认和审批仍需可信入口 |
+| 重复、正在执行或回执存疑 | 保留原操作，提示等待或核对记录。禁止根据普通聊天回复重试写入 |
+| 部分完成 | `partial` 按原顺序列出每项已核验结果和仍待处理的步骤，不丢弃其他目标 |
+| 运行故障或证据校验不通过 | 保留失败状态和诊断。禁止伪造业务结果、授权原因或安全重试建议 |
+
+### 输出和兼容性
+
+- `schema`、`outcome`、`source_digest` 和 `items` 必填。每项只有顺序编号 `goal`、结果类别 `kind` 和建议 `next`。严格校验取值配对和顺序，最多 32 项。建议只用于展示。说明不携带可执行动作、自由文本、输入、原始错误、对象标识或凭据。
+- 校验来源摘要与 V4 的 `source_digest` 一致。已核验目标的计数为 1，其他为 0。这些计数只供校验，不能当作记录数。后台执行先验证原产物，再根据目标重建并校验回复。恢复或回读不会再次选路和调用插件。
+- 管理端 SSE 的 `final.data.business_reply` 与助手消息 `meta.business_reply` 对应。原有 `content`、`response_envelope`、运行追踪及业务成功标志继续可用。插件会话沿用原有输出与访问控制。未新增 HTTP、Proto、权限、表或列。
+- 旧消费者可忽略附加说明。新消费者只对缺少该字段的旧消息按受限规则解释已有证据。无法确认的旧记录保留原报告或中性描述。新字段无效时不可套用旧猜测规则。无需回填历史、重发请求或重装插件。
+
+### 在下一轮补充一个字段
+
+[只读补参](../../../backend/internal/service/agent_routing/clarification.go)仅用于单目标、静态、无需确认或审批的只读路由。Core 在原私有计划内保存可选的路由引用。只读取同一租户、环境、会话、主体、智能体最近的上一份计划，校验原计划、任务摘要和期限，再核对当前版本、启用状态、字段与授权。仅接收一个格式正确的值，例如完整的数字混合 SPU 编码，或显式的 `spu_code=ABC`。命中后创建新查询，重新进行对象检查，绝不继承原授权或原回执。
+
+旧计划缺少引用、跨会话、过期、有歧义或出现新意图时不能接续旧操作。按原有流程处理新请求，受保护检查失败则阻断。详见[插件接入规则](../../../docs/guides/develop/agent-business-routing.md#business-replies)和[页面验收](../../../docs/guides/features/024-ai-engineering-skills/usecase-business-replies.md)。

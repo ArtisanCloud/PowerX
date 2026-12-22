@@ -12,7 +12,7 @@ import AgentMarkdown from "~/components/agent/AgentMarkdown.vue";
 import AgentTraceReportModal from "~/components/agent/trace/AgentTraceReportModal.vue";
 import type { AgentTraceQuery } from "~/composables/api/types/agentTrace";
 import { MESSAGE_TYPES } from "~/types/message";
-import { awaitingBusinessReply, businessReplyKey } from "~/utils/agent/businessReply";
+import { awaitingBusinessReply, renderBusinessReply } from "~/utils/agent/businessReply";
 import { isAgentResponseEnvelope, renderAgentResponseEnvelope } from "~/utils/agent/responseEnvelope";
 
 declare global {
@@ -56,8 +56,7 @@ const messageMeta = computed(() =>
 );
 const businessReply = computed(() => {
   if (props.message.role !== "assistant") return;
-  const key = businessReplyKey(messageMeta.value);
-  return key ? t(key) : undefined;
+  return renderBusinessReply(messageMeta.value, t);
 });
 const showErrorActions = computed(() => props.message.isError && !businessReply.value);
 
@@ -1090,7 +1089,12 @@ const downloadFile = (url: string, downloadUrl?: string) => {
               v-if="content.type === MESSAGE_TYPES.TEXT"
               class="prose prose-sm max-w-none dark:prose-invert text-sm leading-6 prose-p:my-2 prose-ul:my-2 prose-ol:my-2 prose-li:my-1 prose-headings:mt-4 prose-headings:mb-2 prose-blockquote:my-3 prose-hr:my-4 prose-a:underline prose-a:underline-offset-4 prose-a:text-blue-600 hover:prose-a:text-blue-500 dark:prose-a:text-blue-400 dark:hover:prose-a:text-blue-300"
             >
+              <article
+                v-if="businessReply"
+                class="whitespace-pre-wrap break-words"
+              >{{ businessReply }}</article>
               <AgentMarkdown
+                v-else
                 class="markdown-content"
                 :source="content.data.text"
                 :streaming="

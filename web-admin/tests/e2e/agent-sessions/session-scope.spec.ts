@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { test, expect } from "@playwright/test";
-import { businessMeta } from "../../support/agentBusinessReply";
+import { businessMeta, plannedBusinessMeta } from "../../support/agentBusinessReply";
 
 for (const viewport of [
   { width: 1440, height: 1000 },
@@ -55,14 +55,27 @@ for (const viewport of [
         console.error("BROWSER_ERROR", message.text());
       }
     });
-    const question = "请列出最近更新的十件商品";
-    const unavailable = businessMeta();
+    const unavailable = plannedBusinessMeta();
     const noVisibleRecord = businessMeta("blocked", "routing.object_denied");
+    const empty = plannedBusinessMeta([["empty", "adjustFilters"]], "completed");
+    const partial = plannedBusinessMeta([
+      ["result", "none", "草稿"], ["spuCodeRequired", "provideInput"], ["unknown", "checkReceipt"],
+    ], "partial");
     const latestAt = new Date().toISOString();
-    const blockedTurn = [
-      { id: 215, role: "user", content: question, meta: {} },
-      { id: 216, role: "assistant", content: "目标 1 · 当前无法执行此操作", meta: unavailable },
-    ].map(message => ({ ...message, sessionId: 101, agentId: 8, createdAt: new Date().toISOString() }));
+    const turns = [
+      { question: "目前我们最新的有多少个商品，给我前十个就行", meta: unavailable,
+        reply: "这次请求没有执行，我还无法确认结果。你可以先到对应的业务页面查看。" },
+      { question: "查一下这件商品的状态", meta: plannedBusinessMeta([["spuCodeRequired", "provideInput"]], "needs_input"),
+        reply: "请提供完整的 SPU 编码，我再帮你查商品状态。" },
+      { question: "PX-DEMO-0010", meta: plannedBusinessMeta([["result", "none", "已发布"]], "completed"),
+        reply: "已发布" },
+    ].map(({ question, meta, reply }, i) => {
+      const common = { sessionId: 101, agentId: 8, createdAt: new Date().toISOString() };
+      const user = { ...common, id: 215 + i * 2, role: "user", content: question, meta: {} };
+      const assistant = { ...common, id: user.id + 1, role: "assistant", content: reply, meta };
+      return { user, assistant };
+    });
+    const first = turns[0]!;
     let submitted = 0;
     const sessions = [
       {
@@ -253,28 +266,36 @@ for (const viewport of [
               meta: {},
             },
             ...(session.id === 101 ? [
+              { id: 209, sessionId: 101, agentId: 8, role: "user", content: "查一下符合条件的记录", createdAt: latestAt, meta: {} },
+              { id: 210, sessionId: 101, agentId: 8, role: "assistant", content: "已核验完成 1 项", createdAt: latestAt, meta: empty },
+              { id: 211, sessionId: 101, agentId: 8, role: "user", content: "请分别告诉我这三件事的结果", createdAt: latestAt, meta: {} },
+              { id: 212, sessionId: 101, agentId: 8, role: "assistant", content: "已完成分析", createdAt: latestAt, meta: partial },
               { id: 213, sessionId: 101, agentId: 8, role: "user", content: "查询示例商品的状态", createdAt: latestAt, meta: {} },
               { id: 214, sessionId: 101, agentId: 8, role: "assistant", content: "目标 1 · 当前无法执行此操作", createdAt: latestAt, meta: noVisibleRecord },
             ] : []),
-            ...(session.id === 101 && submitted ? blockedTurn : []),
+            ...(session.id === 101 ? turns.slice(0, submitted).flatMap(t => [t.user, t.assistant]) : []),
           ],
         });
       }
-      if (path.endsWith("/agents/stream/sse") && url.searchParams.get("q") === question) {
+      if (path.endsWith("/agents/stream/sse") && url.searchParams.get("q")) {
+        const turn = turns[submitted]!;
+        expect(url.searchParams.get("q")).toBe(turn.user.content);
         submitted++;
+        const { meta, content } = turn.assistant;
+        const success = meta.outcome === "completed";
         const frame = (event: string, data: unknown) =>
           `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
         return route.fulfill({
           headers, contentType: "text/event-stream",
           body: [
-            frame("meta", { session_id: "101", user_message_id: "215", assistant_message_id: 216 }),
-            frame("agent_run.task_failed", { payload: unavailable.run_state.tasks[1] }),
+            frame("meta", { session_id: "101", user_message_id: String(turn.user.id), assistant_message_id: turn.assistant.id }),
+            ...(turn === first ? [frame("agent_run.task_failed", { payload: unavailable.run_state.tasks[1] })] : []),
             frame("final", {
-              success: false, metadata: unavailable,
-              data: { content: blockedTurn[1]!.content, response_envelope: unavailable.response_envelope },
+              success, metadata: { ...meta, business_reply: undefined },
+              data: { content, response_envelope: meta.response_envelope, business_reply: meta.business_reply },
             }),
-            frame("agent_run.ended", { payload: { success: false } }),
-            frame("end", { success: false }),
+            frame("agent_run.ended", { payload: { success } }),
+            frame("end", { success }),
           ].join(""),
         });
       }
@@ -451,14 +472,22 @@ for (const viewport of [
         await dismissMobileNav();
         await personal.click();
         await expect(workspace.getByText("独立会话记录的回答")).toBeVisible();
-        await expect(workspace.getByText(/^我没查到可以显示的记录。/)).toBeVisible();
+        await expect(workspace.getByText(/^我没法确认这条记录/)).toBeVisible();
         if (viewport.width < 768)
           await workspace.getByRole("button", { name: "收缩面板", exact: true }).click();
       };
       await openPersonal();
-      await draft.fill(question);
+      const emptyReply = workspace.getByText(/^没有找到符合这些条件的记录/);
+      const partialReply = workspace.getByText(/^1\. 草稿.*完整的 SPU 编码.*不要重复提交/s);
+      await expect(emptyReply).toHaveCount(1);
+      await expect(partialReply).toHaveCount(1);
+      await partialReply.scrollIntoViewIfNeeded();
+      const partialBox = await partialReply.boundingBox();
+      expect(partialBox!.x + partialBox!.width).toBeLessThanOrEqual(viewport.width + 2);
+      await page.screenshot({ path: info.outputPath(`mixed-${viewport.width}.png`) });
+      await draft.fill(first.user.content);
       await draft.press("Control+Enter");
-      const answer = workspace.getByText(/^我现在还没法获取这些信息。.*权限/);
+      const answer = workspace.getByText(first.assistant.content, { exact: true });
       for (const phase of ["live", "history"]) {
         if (phase === "history") {
           await page.reload();
@@ -466,6 +495,8 @@ for (const viewport of [
         }
         await expect(answer).toBeVisible();
         await expect(answer).toHaveCount(1);
+        await expect(emptyReply).toHaveCount(1);
+        await expect(partialReply).toHaveCount(1);
         await expect(workspace.getByText(/执行过程|已完成分析|已核验完成|原文报告值|复制追踪信息|目标 1 ·/)).toHaveCount(0);
         await expect(draft).toBeEnabled();
         expect(submitted).toBe(1);
@@ -477,6 +508,48 @@ for (const viewport of [
         expect(rect!.x + rect!.width).toBeLessThanOrEqual(viewport.width + 2);
         await page.screenshot({ path: info.outputPath(`business-${phase}-${viewport.width}.png`) });
       }
+      // Exercise the same-session prompt and answer on both viewport sizes.
+      // The browser receives only mocked SSE. The Go adapter test verifies the read count.
+      for (const { user, assistant } of turns.slice(1)) {
+        await draft.fill(user.content);
+        await draft.press("Control+Enter");
+        await expect(workspace.getByText(assistant.content, { exact: true })).toBeVisible();
+        await expect(draft).toBeEnabled();
+      }
+      await page.reload();
+      await openPersonal();
+      for (const { assistant } of turns) {
+        await expect(workspace.getByText(assistant.content, { exact: true })).toHaveCount(1);
+      }
+      const last = workspace.getByText(turns[2]!.assistant.content, { exact: true });
+      await last.scrollIntoViewIfNeeded();
+      await expect(last).toBeInViewport();
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, "clipboard", {
+          configurable: true, value: { writeText: async (text: string) => { document.body.dataset.copied = text; } },
+        });
+      });
+      const row = workspace.locator("div.group").filter({
+        has: page.getByText(turns[2]!.assistant.content, { exact: true }),
+      });
+      await row.hover();
+      await row.getByRole("button", { name: "复制", exact: true }).click();
+      await expect(page.locator("body")).toHaveAttribute("data-copied", turns[2]!.assistant.content);
+      await expect(workspace.getByText(/执行过程|已核验完成|复制追踪信息/)).toHaveCount(0);
+      const retry = workspace.getByRole("button", { name: "重试", exact: true });
+      await expect(retry).toHaveCount(1);
+      await expect(workspace.locator("div.group").filter({
+        has: page.getByText("独立会话记录的回答", { exact: true }),
+      }).getByRole("button", { name: "重试", exact: true })).toHaveCount(1);
+      for (const { assistant } of turns) {
+        const message = workspace.locator("div.group").filter({
+          has: page.getByText(assistant.content, { exact: true }),
+        });
+        await expect(message).toHaveCount(1);
+        await expect(message.getByRole("button", { name: "重试", exact: true })).toHaveCount(0);
+      }
+      expect(submitted).toBe(turns.length);
+      await page.screenshot({ path: info.outputPath(`continued-${viewport.width}.png`) });
       expect(errors).toEqual([]);
       expect(consoleErrors).toEqual([]);
     } finally {

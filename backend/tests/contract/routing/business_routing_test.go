@@ -22,7 +22,7 @@ func TestBusinessRoutingPublishedExamples(t *testing.T) {
 		return data
 	}
 	const spec = "specs/024-ai-engineering-skills/contracts"
-	for _, name := range []string{"business-routing.v1.schema.json", "routing-policy.v1.schema.json", "routing-decision.v1.schema.json"} {
+	for _, name := range []string{"business-routing.v1.schema.json", "routing-policy.v1.schema.json", "routing-decision.v1.schema.json", "business-reply.v1.schema.json"} {
 		require.Equal(t, read(spec, name), read("backend/pkg/corex/agent/routing/contracts", name), name)
 	}
 

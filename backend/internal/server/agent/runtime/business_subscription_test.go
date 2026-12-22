@@ -82,6 +82,7 @@ func TestBusinessRuntimeAdminSubscription(t *testing.T) {
 				require.NoError(t, err)
 			}
 			require.Equal(t, "completed", current.Status)
+			var reply, content any
 			for _, start := range []uint64{cursor, current.EventSeq} {
 				last, finals := start, 0
 				require.NoError(t, svc.Subscribe(ctx, id.RunID, start, func(n uint64, event string, payload any) error {
@@ -93,6 +94,18 @@ func TestBusinessRuntimeAdminSubscription(t *testing.T) {
 						finals++
 						out := payload.(map[string]any)
 						require.Equal(t, tc.outcome == "completed", out["success"])
+						data := out["data"].(map[string]any)
+						view := data["business_reply"].(map[string]any)
+						require.Equal(t, tc.outcome, view["outcome"])
+						require.Equal(t, data["response_envelope"].(map[string]any)["source_digest"], view["source_digest"])
+						require.Len(t, view["items"], len(tc.goals))
+						require.NotEmpty(t, data["content"])
+						require.NotContains(t, data["content"], "已核验完成")
+						if reply != nil {
+							require.Equal(t, reply, view)
+							require.Equal(t, content, data["content"])
+						}
+						reply, content = view, data["content"]
 						raw, err := json.Marshal(payload)
 						require.NoError(t, err)
 						require.Contains(t, string(raw), `"outcome":"`+tc.outcome+`"`)
@@ -108,6 +121,8 @@ func TestBusinessRuntimeAdminSubscription(t *testing.T) {
 			require.NoError(t, db.Where("role = ?", "assistant").Find(&messages).Error)
 			require.Len(t, messages, 1)
 			require.Equal(t, tc.outcome, messages[0].Meta["outcome"])
+			require.Equal(t, reply, messages[0].Meta["business_reply"])
+			require.Equal(t, content, messages[0].Content)
 			var states []dbmodel.AgentSessionSkillState
 			require.NoError(t, db.Where("skill_id = ?", routeGoalRef).Find(&states).Error)
 			require.Len(t, states, len(tc.goals))

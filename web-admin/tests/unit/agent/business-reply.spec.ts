@@ -2,9 +2,9 @@ import { mount } from "@vue/test-utils";
 import { readonly, ref } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import MessageItem from "~/components/agent/MessageItem.vue";
-import { businessReplyKey } from "~/utils/agent/businessReply";
+import { businessReplyKey, renderBusinessReply } from "~/utils/agent/businessReply";
 import { normalizeHistoryMessageMeta } from "~/utils/agent/historyMessageMeta";
-import { businessMeta } from "../../support/agentBusinessReply";
+import { businessMeta, plannedBusinessMeta } from "../../support/agentBusinessReply";
 import zh from "../../../i18n/locales/zh.json";
 import en from "../../../i18n/locales/en.json";
 import ja from "../../../i18n/locales/ja.json";
@@ -117,5 +117,88 @@ describe("chat replies for a single business decision", () => {
     expect(view.text()).toContain("执行过程");
     expect(view.text()).toContain("重试");
     view.unmount();
+  });
+});
+
+describe("Core business reply v1", () => {
+  const translate = (key: string) => key.split(".").reduce((v, k) => v[k], zh as any);
+
+  it.each([
+    ["empty", "adjustFilters", "completed", "没有找到符合这些条件的记录"],
+    ["unavailable", "review", "blocked", "请求没有执行"],
+    ["noVisibleRecord", "checkInput", "blocked", "没法确认这条记录"],
+    ["spuCodeRequired", "provideInput", "needs_input", "完整的 SPU 编码"],
+    ["confirm", "confirm", "needs_input", "确认"],
+    ["approval", "wait", "awaiting_approval", "等待独立审批"],
+    ["duplicate", "checkReceipt", "unknown", "不要重复提交"],
+    ["unknown", "checkReceipt", "unknown", "不要重复提交"],
+  ])("shows %s consistently in the final event and history", (kind, next, outcome, text) => {
+    const meta = plannedBusinessMeta([[kind, next]], outcome);
+    const answer = renderBusinessReply(meta, translate);
+    expect(answer).toContain(text);
+    expect(answer).not.toMatch(/管理员|0 项|1 项|执行失败|routing\./);
+    expect(renderBusinessReply(normalizeHistoryMessageMeta(meta), translate)).toBe(answer);
+    for (const locale of [zh, en, ja, ko]) {
+      const reply = renderBusinessReply(meta, key => key.split(".").reduce((v, k) => v[k], locale as any));
+      expect(reply).toBeTruthy();
+    }
+  });
+
+  it("keeps verified facts and next steps together without markdown or retry", async () => {
+    vi.stubGlobal("ref", ref);
+    vi.stubGlobal("readonly", readonly);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const meta = plannedBusinessMeta([
+      ["result", "none", "**草稿**"], ["spuCodeRequired", "provideInput"], ["unknown", "checkReceipt"],
+    ], "partial");
+    const visible = ["1. **草稿**", "2. " + zh.agent.chat.businessReply.spuCodeRequired,
+      "3. " + zh.agent.chat.businessReply.unknown].join("\n");
+    expect(renderBusinessReply(meta, translate)).toBe(visible);
+    const view = mount(MessageItem, {
+      props: { message: { id: "43", role: "assistant" as const, content: "private", done: true,
+        isError: true, timestamp: new Date(), metadata: meta } },
+      global: { stubs: { UButton: { template: "<button><slot /></button>" }, UIcon: true } },
+    });
+    expect(view.get("article").text()).toBe(visible);
+    expect(view.text()).not.toMatch(/private|重试|0 项|1 项|执行过程/);
+    await view.findAll("button").find(b => b.text() === "复制")!.trigger("click");
+    expect(writeText).toHaveBeenCalledWith(visible);
+    view.unmount();
+  });
+
+  it("rejects individually valid hints that contradict the collective outcome", () => {
+    const pending: [string, string] = ["spuCodeRequired", "provideInput"];
+    const unknown: [string, string] = ["unknown", "checkReceipt"];
+    expect(renderBusinessReply(plannedBusinessMeta([unknown, pending], "needs_input"), translate)).toBeUndefined();
+    expect(renderBusinessReply(plannedBusinessMeta([pending, unknown], "unknown"), translate)).toContain("不要重复提交");
+    expect(renderBusinessReply(plannedBusinessMeta([["approval", "wait"]], "blocked"), translate)).toBeUndefined();
+    const done: [string, string][] = [["empty", "adjustFilters"], ["skipped", "none"]];
+    expect(renderBusinessReply(plannedBusinessMeta(done, "partial"), translate)).toBeUndefined();
+    expect(renderBusinessReply(plannedBusinessMeta(done, "completed"), translate)).toContain("已跳过");
+  });
+
+  it("will not disguise a fault or a forged, mismatched or unsupported reply", () => {
+    const meta = plannedBusinessMeta();
+    const view = meta.business_reply;
+    const record = meta.response_envelope.presentation.reported[0]!;
+    for (const bad of [
+      { failure_stage: "execution" }, { responseEvidenceState: "unavailable" },
+      { run_state: { status: "failed" } },
+      { run_state: { tasks: [{ task_id: "real", status: "failed" }] } },
+      { run_state: { tasks: [{ task_id: "routing_reply", status: "completed", reason_code: "routing.reply.completed" }] } },
+      { business_reply: null }, { business_reply: { ...view, schema: "powerx.business-reply/v2" } },
+      { business_reply: { ...view, source_digest: "sha256:" + "b".repeat(64) } },
+      { business_reply: { ...view, text: "private" } }, { business_reply: { ...view, items: [null] } },
+      ...[{ goal: "goal_02" }, { kind: "empty", next: "adjustFilters" }, { next: "retry" },
+          { kind: "constructor" }, { extra: 1 }].map(change => ({
+        business_reply: { ...view, items: [{ ...view.items[0], ...change }] },
+      })),
+      ...[{ value: "1" }, { source: null }, { key: "product_count" }].map(change => ({
+        response_envelope: { ...meta.response_envelope, presentation: {
+          ...meta.response_envelope.presentation, reported: [{ ...record, ...change }],
+        } },
+      })),
+    ]) expect(renderBusinessReply({ ...meta, ...bad }, translate)).toBeUndefined();
   });
 });

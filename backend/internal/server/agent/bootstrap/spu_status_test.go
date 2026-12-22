@@ -478,6 +478,28 @@ func TestSPUStatusTenantSkillAndRevocation(t *testing.T) {
 		require.Equal(t, "routing.spu_code_required", state[0].Reason)
 		require.Empty(t, runtime.calls)
 	}
+	// A bare code on the next turn fills only the pending read. It cannot
+	// reuse a guessed code, the old object or a cached authorization.
+	continued := run
+	continued.ID, continued.Revision, continued.Message, continued.Snapshot = uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	runtime.request = func(in plugin_mgr.PinnedHTTPRequest) ([]byte, error) {
+		if filepath.Base(in.Path) == "prepare" {
+			require.Contains(t, string(in.Body), `"PX-DEMO-0010"`)
+		}
+		return request(in)
+	}
+	answer, handled, err := router.Plan(ctx, continued, routing.Request{Text: "PX-DEMO-0010"}, nil)
+	require.NoError(t, err)
+	require.True(t, handled)
+	require.Equal(t, "selected", answer.Goals[0].Outcome)
+	for range 2 {
+		result, err := router.Execute(ctx, continued, answer.ID, answer.Goals[0].ID)
+		require.NoError(t, err)
+		require.Equal(t, "草稿", result.Value)
+	}
+	require.Equal(t, []string{"prepare", "inspect", "prepare", "inspect", "read"}, runtime.calls)
+	runtime.request = request
+	runtime.calls = nil
 	// Losing just the inspector after planning must prevent the target read.
 	attempt := run
 	attempt.ID, attempt.Message, attempt.Revision = uuid.New(), uuid.New(), uuid.New()

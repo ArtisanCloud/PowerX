@@ -169,6 +169,9 @@ func (s *AdminRunService) Subscribe(ctx context.Context, id string, cursor uint6
 				data["response_envelope"] = envelope
 				data["response_labels"] = message.Meta["response_labels"]
 				data["response_evidence"] = message.Meta["response_evidence"]
+				if view := message.Meta["business_reply"]; view != nil {
+					data["business_reply"] = view
+				}
 			}
 			if err := emit(0, dto.EventMeta, map[string]any{"assistant_message_id": message.ID, "assistant_message_uuid": message.UUID.String(), "run_id": id}); err != nil {
 				return err

@@ -66,7 +66,7 @@ func (o *Router) Plan(ctx context.Context, run Run, req Request, choose Selector
 		}
 		return describe(existing.UUID, goals), true, nil
 	}
-	goals := o.decide(ctx, run, req, choose, packages)
+	goals := o.decide(ctx, run, req, choose, packages, row.ID)
 	raw, err := json.Marshal(goals)
 	if err != nil {
 		return nil, true, ErrDependency
@@ -116,7 +116,7 @@ func loadPlan(db *gorm.DB, run Run) (*m.RoutingPlan, []goal, error) {
 	return &row, goals, nil
 }
 
-func (o *Router) decide(ctx context.Context, run Run, req Request, choose Selector, packages []boundPackage) []goal {
+func (o *Router) decide(ctx context.Context, run Run, req Request, choose Selector, packages []boundPackage, planID uint64) []goal {
 	only := func(outcome, reason string) []goal {
 		return []goal{{ID: "goal_01", Decision: stop(outcome, reason)}}
 	}
@@ -137,7 +137,11 @@ func (o *Router) decide(ctx context.Context, run Run, req Request, choose Select
 		}
 		return only("no_match", "no_candidate")
 	}
-	proposals, err := o.proposals(ctx, req, options, choose)
+	proposals, err := o.continueRead(ctx, run, req, options, planID)
+	continued := len(proposals) != 0
+	if !continued && err == nil {
+		proposals, err = o.proposals(ctx, req, options, choose)
+	}
 	if err != nil {
 		return only("blocked", "invalid_selection")
 	}
@@ -176,6 +180,12 @@ func (o *Router) decide(ctx context.Context, run Run, req Request, choose Select
 		}
 		g.Pin, g.Inputs, g.Activation = opt.binding.pin, p.Inputs, opt.activation
 		g.Decision = o.selectGoal(ctx, run, opt, g, &budget, req.Text)
+		if continued && g.Decision.Outcome == "selected" && !simpleRead(g.Decision.Policy) {
+			g.Decision = stop("blocked", "policy_invalid")
+		}
+		if action == "" && len(goals) == 1 && g.Decision.Outcome == "clarify" && len(g.Missing) == 1 && resumableRead(opt) {
+			g.ResumeRoute = opt.ID
+		}
 	}
 	return goals
 }

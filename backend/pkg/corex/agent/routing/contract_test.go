@@ -73,7 +73,7 @@ func TestOfflineSchemaBundle(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			files := fstest.MapFS{}
-			for _, name := range []string{packageSchema, policySchema, decisionSchema} {
+			for _, name := range []string{packageSchema, policySchema, decisionSchema, replySchema} {
 				path := "contracts/" + name
 				raw, err := contracts.ReadFile(path)
 				require.NoError(t, err)
@@ -269,4 +269,23 @@ func TestDecisionSchema(t *testing.T) {
 		_, err := DecodeDecision([]byte(strings.Replace(selection, tc.from, tc.to, 1)))
 		require.Error(t, err)
 	}
+}
+
+func TestBusinessReplyContract(t *testing.T) {
+	valid := `{"schema":"powerx.business-reply/v1","source_digest":"sha256:` + strings.Repeat("a", 64) +
+		`","outcome":"unknown","items":[{"goal":"goal_01","kind":"unknown","next":"checkReceipt"}]}`
+	view, err := DecodeBusinessReply([]byte(valid))
+	require.NoError(t, err)
+	require.Equal(t, "checkReceipt", view.Items[0].Next)
+	for _, pair := range [][2]string{
+		{"goal_01", "goal_02"}, {"goal_01", "goal_33"}, {"checkReceipt", "retry"}, {"unknown", "blocked"},
+		{"checkReceipt", "none"}, {"sha256:", "missing:"}, {`"kind":`, `"text":"raw","kind":`},
+		{`"schema":`, `"schema":"other","schema":`}, {`"goal":`, `"Goal":`},
+		{`"items":`, `"capability_id":"other","items":`},
+	} {
+		_, err := DecodeBusinessReply([]byte(strings.Replace(valid, pair[0], pair[1], 1)))
+		require.Error(t, err, pair)
+	}
+	_, err = DecodeBusinessReply([]byte(strings.Replace(valid, "/v1", "/v2", 1)))
+	require.ErrorIs(t, err, ErrUnsupportedVersion)
 }
