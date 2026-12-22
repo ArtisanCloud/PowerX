@@ -180,11 +180,12 @@ type BusinessReply struct {
 	Items        []BusinessReplyItem `json:"items"`
 }
 
-// BusinessReplyItem describes a single goal without repeating the public value.
+// BusinessReplyItem contains a typed, bounded page only for verified product queries.
 type BusinessReplyItem struct {
-	Goal string `json:"goal"`
-	Kind string `json:"kind"`
-	Next string `json:"next"`
+	Products *Products `json:"products,omitempty"`
+	Goal     string    `json:"goal"`
+	Kind     string    `json:"kind"`
+	Next     string    `json:"next"`
 }
 
 // BusinessOutcome summarizes the verified goals for the reply and the planner.
@@ -194,11 +195,11 @@ func BusinessOutcome(items []BusinessReplyItem) (outcome string, needsInput bool
 	uncertain, approval := false, false
 	for _, item := range items {
 		switch item.Kind {
-		case "result", "empty":
+		case "result", "empty", "productList":
 			finished++
 		case "skipped":
 			skipped++
-		case "unknown", "busy", "duplicate":
+		case "unknown", "busy", "duplicate", "productListUnverified":
 			uncertain = true
 		case "confirm", "ambiguous", "missingInput", "spuCodeRequired":
 			needsInput = true
@@ -226,16 +227,26 @@ func BusinessOutcome(items []BusinessReplyItem) (outcome string, needsInput bool
 // of goals. It grants no authority to resume a task.
 func DecodeBusinessReply(raw []byte) (BusinessReply, error) {
 	var view BusinessReply
-	if len(raw) > 16<<10 {
+	if len(raw) > 256<<10 {
 		return BusinessReply{}, fmt.Errorf("routing.reply_too_large")
 	}
 	if _, err := decode(raw, replySchema, &view); err != nil {
 		return BusinessReply{}, err
 	}
+	pages := 0
 	for i, item := range view.Items {
+		if item.Products != nil {
+			if item.Kind != "productList" || !item.Products.Valid() {
+				return BusinessReply{}, fmt.Errorf("routing.reply_products_invalid")
+			}
+			pages++
+		}
 		if item.Goal != fmt.Sprintf("goal_%02d", i+1) {
 			return BusinessReply{}, fmt.Errorf("routing.reply_goal_order")
 		}
+	}
+	if len(raw) > (16+pages*32)<<10 {
+		return BusinessReply{}, fmt.Errorf("routing.reply_too_large")
 	}
 	if outcome, _ := BusinessOutcome(view.Items); outcome != view.Outcome {
 		return BusinessReply{}, fmt.Errorf("routing.reply_outcome_mismatch")

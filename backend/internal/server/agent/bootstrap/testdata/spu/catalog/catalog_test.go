@@ -51,9 +51,20 @@ func TestSPUStatusFullCandidateCatalog(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, yaml.Unmarshal(rbac, &manifest))
 	manifest.ID = spu.Plugin
-	manifest.Version = spu.Version
-	require.Len(t, manifest.Permissions, 239)
-	require.Len(t, buildPluginPermissionRows(manifest), 239)
+	manifest.Version = os.Getenv("POWERX_FIXTURE_VERSION")
+	if manifest.Version == "" {
+		manifest.Version = spu.Version
+	}
+	skills := []string{spu.Skill}
+	expectedIAM, expectedCapabilities := 239, 241
+	if manifest.Version == spu.ListVersion {
+		skills = append(skills, spu.ListSkill)
+		expectedIAM, expectedCapabilities = 242, 244
+	}
+	ops := spu.PackageOperations(manifest.Version)
+	require.Len(t, ops, 3*len(skills))
+	require.Len(t, manifest.Permissions, expectedIAM)
+	require.Len(t, buildPluginPermissionRows(manifest), expectedIAM)
 	require.NoError(t, syncPluginManifestPermissions(ctx, db, manifest))
 	count := func(row any, where string, params ...any) int64 {
 		var n int64
@@ -62,35 +73,38 @@ func TestSPUStatusFullCandidateCatalog(t *testing.T) {
 	}
 	assertIAM := func() {
 		t.Helper()
-		require.EqualValues(t, 239, count(&iam.Permission{}, "source=?", "plugin:"+spu.Plugin))
+		require.EqualValues(t, expectedIAM, count(&iam.Permission{}, "source=?", "plugin:"+spu.Plugin))
 		require.EqualValues(t, 11, count(&iam.Permission{}, "source=? AND allow_api_key=?", "plugin:"+spu.Plugin, true))
 		require.Zero(t, count(&iam.RolePermission{}, "role_id IN (?)", db.Model(&iam.Role{}).Select("id").Where("tenant_uuid=?", tenant)))
-		for _, op := range spu.Operations() {
+		for _, op := range ops {
 			_, err := syncsvc.SPUPermission(ctx, db, op)
 			require.NoError(t, err, op.ID)
 		}
 	}
 	assertIAM()
-	set, err := syncsvc.ReviewSPURegistration(root)
-	require.NoError(t, err)
-	register := func(tenant string) error {
-		authorized := reqctx.WithIsRoot(reqctx.WithTenantUUID(ctx, tenant), true)
-		return db.Transaction(func(tx *gorm.DB) error { return set.RegisterInitial(authorized, tx, tenant) })
-	}
-	require.Error(t, set.RegisterInitial(ctx, db, tenant))
-	require.Error(t, db.Transaction(func(tx *gorm.DB) error { return set.RegisterInitial(ctx, tx, tenant) }))
-	require.NoError(t, register(tenant))
-	require.Error(t, register(tenant))
-	require.EqualValues(t, 3, count(&reg.CapabilityRecord{}, "plugin_id=?", spu.Plugin))
-	require.EqualValues(t, 3, count(&reg.CapabilityRegistration{}, "tenant_uuid=?", tenant))
-	require.EqualValues(t, 3, count(&reg.CapabilitySyncJob{}, "plugin_id=?", spu.Plugin))
-	assertIAM()
 	other := uuid.NewString()
-	require.NoError(t, register(other))
-	require.EqualValues(t, 3, count(&reg.CapabilityRecord{}, "plugin_id=?", spu.Plugin))
-	require.EqualValues(t, 3, count(&reg.CapabilityRegistration{}, "tenant_uuid=?", other))
-	assertIAM()
-	t.Log("admission scoped to 3 operations for each of 2 tenants, 239 IAM permissions and 11 API keys unchanged")
+	for index, id := range skills {
+		set, err := syncsvc.ReviewSPUSkill(root, id, manifest.Version)
+		require.NoError(t, err)
+		register := func(tenant string) error {
+			authorized := reqctx.WithIsRoot(reqctx.WithTenantUUID(ctx, tenant), true)
+			return db.Transaction(func(tx *gorm.DB) error { return set.RegisterInitial(authorized, tx, tenant) })
+		}
+		require.Error(t, set.RegisterInitial(ctx, db, tenant))
+		require.Error(t, db.Transaction(func(tx *gorm.DB) error { return set.RegisterInitial(ctx, tx, tenant) }))
+		require.NoError(t, register(tenant))
+		require.Error(t, register(tenant))
+		n := 3 * (index + 1)
+		require.EqualValues(t, n, count(&reg.CapabilityRecord{}, "plugin_id=?", spu.Plugin))
+		require.EqualValues(t, n, count(&reg.CapabilityRegistration{}, "tenant_uuid=?", tenant))
+		require.EqualValues(t, n, count(&reg.CapabilitySyncJob{}, "plugin_id=?", spu.Plugin))
+		assertIAM()
+		require.NoError(t, register(other))
+		require.EqualValues(t, n, count(&reg.CapabilityRecord{}, "plugin_id=?", spu.Plugin))
+		require.EqualValues(t, n, count(&reg.CapabilityRegistration{}, "tenant_uuid=?", other))
+		assertIAM()
+	}
+	t.Logf("admission scoped to %d operations in 2 tenants, %d IAM permissions and 11 API keys", len(ops), expectedIAM)
 	w := syncsvc.NewSyncWorker(syncsvc.SyncWorkerConfig{DB: db, TenantUUID: tenant})
 	require.NoError(t, w.ProcessArtifact(ctx, root))
 	assertIAM()
@@ -98,14 +112,14 @@ func TestSPUStatusFullCandidateCatalog(t *testing.T) {
 	permissions := count(&iam.Permission{}, "source=?", "plugin:"+spu.Plugin)
 	keys := count(&iam.Permission{}, "source=? AND allow_api_key=?", "plugin:"+spu.Plugin, true)
 	t.Logf("actual published %d IAM %d keys %d", total, permissions, keys)
-	require.EqualValues(t, 239, permissions)
-	require.EqualValues(t, 241, total)
+	require.EqualValues(t, expectedIAM, permissions)
+	require.EqualValues(t, expectedCapabilities, total)
 	check := func() {
 		t.Helper()
-		require.EqualValues(t, 239, count(&iam.Permission{}, "source=? AND status=?", "plugin:"+spu.Plugin, iam.PermissionStatusActive))
+		require.EqualValues(t, expectedIAM, count(&iam.Permission{}, "source=? AND status=?", "plugin:"+spu.Plugin, iam.PermissionStatusActive))
 		require.EqualValues(t, 11, count(&iam.Permission{}, "source=? AND allow_api_key=?", "plugin:"+spu.Plugin, true))
 		require.Zero(t, count(&iam.RolePermission{}, "role_id IN (?)", db.Model(&iam.Role{}).Select("id").Where("tenant_uuid=?", tenant)))
-		for _, op := range spu.Operations() {
+		for _, op := range ops {
 			module, res, action := op.IAM()
 			require.EqualValues(t, 1, count(&iam.Permission{}, "module=? AND resource=? AND action=? AND source=? AND status=? AND allow_api_key=?", module, res, action, "plugin:"+spu.Plugin, iam.PermissionStatusActive, false))
 		}
@@ -114,10 +128,10 @@ func TestSPUStatusFullCandidateCatalog(t *testing.T) {
 	require.NoError(t, syncPluginManifestPermissions(ctx, db, manifest))
 	check()
 	assertIAM()
-	t.Log("re-sync kept 239 active permissions, 11 explicit API keys, no new tenant role grants")
+	t.Logf("re-sync kept %d active permissions, 11 explicit API keys, no new tenant role grants", expectedIAM)
 	require.EqualValues(t, 11, keys)
 	records := repo.NewCapabilityRecordRepository(db, nil)
-	for _, op := range spu.Operations() {
+	for _, op := range ops {
 		r, err := records.GetByCapabilityID(ctx, op.ID)
 		require.NoError(t, err)
 		require.True(t, op.Matches(r))

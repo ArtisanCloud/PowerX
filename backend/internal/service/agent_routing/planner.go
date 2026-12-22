@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 
 	spu "github.com/ArtisanCloud/PowerX/internal/contract/spustatus"
@@ -146,6 +147,12 @@ func (o *Router) decide(ctx context.Context, run Run, req Request, choose Select
 		return only("blocked", "invalid_selection")
 	}
 	if len(proposals) == 0 {
+		for _, opt := range options {
+			if opt.def.Target.ID == spu.ListRead && listUnsupported.MatchString(strings.ToLower(req.Text)) &&
+				strings.Contains(req.Text, "商品") {
+				return only("blocked", "spu_list_unsupported")
+			}
+		}
 		return only("no_match", "no_candidate")
 	}
 	available := make(map[string]option, len(options))
@@ -191,6 +198,11 @@ func (o *Router) decide(ctx context.Context, run Run, req Request, choose Select
 }
 
 func (o *Router) selectGoal(ctx context.Context, run Run, opt option, g *goal, budget *int, text string) r.Decision {
+	if opt.def.Target.ID == spu.ListRead {
+		if reason := listInputs(g, text); reason != "" {
+			return stop("blocked", reason)
+		}
+	}
 	if opt.def.Target.ID == spu.Read {
 		code, provided := g.Inputs["spu_code"]
 		input, ok := code.(string)
@@ -253,12 +265,15 @@ func (o *Router) selectGoal(ctx context.Context, run Run, opt option, g *goal, b
 		g.Missing = missing
 		return stop("clarify", "missing_input")
 	}
-	if res.Target.ID == spu.Read && opt.def.Target.ID != spu.Read {
+	if spu.IsTarget(res.Target.ID) && opt.def.Target.ID != res.Target.ID {
 		return stop("blocked", "invalid_selection")
 	}
 	g.SkillPin = res.SkillPin
 	g.Object, err = o.inspect(ctx, run, res, g.Inputs)
 	if err != nil {
+		if res.Target.ID == spu.ListRead {
+			return stop("blocked", "spu_list_unavailable")
+		}
 		return stop("blocked", "object_denied")
 	}
 	minimum, err := r.MergePolicies(opt.binding.constraints.Minimum, g.Object.Minimum)

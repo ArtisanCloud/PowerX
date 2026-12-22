@@ -1,4 +1,4 @@
-"""Inspect a PowerXECommerce 0.4.15 compact dist on Home without extracting or running it."""
+"""Inspect a PowerXECommerce 0.4.15 or 0.4.16 compact dist on Home without extracting or running it."""
 
 import argparse
 import gzip
@@ -18,10 +18,19 @@ MIGRATE = "backend/bin/migrate"
 ADMIN = "web-admin/.output/server/index.mjs"
 FIXTURE = Path(__file__).resolve().parents[2] / "backend/internal/service/agent_routing/spustatus/testdata/0.4.15"
 # These full indexes were tested with the approved operation definitions. The
-# smaller, three-operation catalog in the unit test is intentionally different.
+# smaller, synthetic catalog in the unit test is intentionally different.
 CATALOGS = {
     "plugin.d/capabilities.yaml": "ca731d74dbf9f5f85efaa3a2a1e2fcdceb82321589955ac22915c7dad1813344",
     "plugin.d/rbac.yaml": "e7b62a730f575c7ed91a9761eb30b9bc98817ac8406fc4ee0876a1a60f74bc17",
+}
+
+
+LIST_CATALOGS = {
+    "plugin.d/capabilities.yaml": "3099a781cf61a73d219f749dacec04868613af8982022a55b1c06471c98b45c4",
+    "plugin.d/agent_tools.yaml": "f7ff42709424ef7db237702085349b0f8b5f283b0d795e06e2524a0322e57c19",
+    "plugin.d/exposure.yaml": "675fa03e1623035ad5673530a07393878ba08c5fc90e16d2c24693113b9ad7d9",
+    "plugin.d/rbac.yaml": "6dc51924bd2f6898f434cd79162cc9ca6a8ecd3dc9a22d2431357747dec4bc5e",
+    "plugin.d/events.yaml": "55f61b68c5a6351ad292ca676044f4135e9c1e67665b2266eb276522437fd24f"
 }
 
 
@@ -29,17 +38,25 @@ class InvalidPackage(ValueError):
     """Only fixed diagnostics may be shown outside the parser."""
 
 
-def references():
-    expected = CATALOGS.copy()
-    for operation in ("prepare", "inspect", "read"):
-        name = f"{PLUGIN}.product.spu.status.{operation}"
-        for stem, ext in (("capabilities", "yaml"), ("schema/input", "json"), ("schema/output", "json")):
-            path = f"contracts/{stem}/{name}.{ext}"
-            expected[path] = sha256((FIXTURE / path).read_bytes()).hexdigest()
-    for file in ("SKILL.md", "schema.input.json", "schema.output.json", "locales/zh-CN/skill-sync.json",
-                 "locales/zh-CN/business-routing.v1.json", "locales/zh-CN/agent-draft.json"):
-        path = "skills/spu-status-query/" + file
-        expected[path] = sha256((FIXTURE / path).read_bytes()).hexdigest()
+def references(version="0.4.15"):
+    if version not in ("0.4.15", "0.4.16"):
+        raise InvalidPackage("该版本尚未通过 Core 审查")
+    groups = ("status", "list") if version == "0.4.16" else ("status",)
+    fixture = FIXTURE.parent / version
+    expected = (LIST_CATALOGS if version == "0.4.16" else CATALOGS).copy()
+    for group in groups:
+        for operation in ("prepare", "inspect", "read"):
+            name = f"{PLUGIN}.product.spu.{group}.{operation}"
+            for stem, ext in (("capabilities", "yaml"), ("schema/input", "json"), ("schema/output", "json")):
+                path = f"contracts/{stem}/{name}.{ext}"
+                expected[path] = sha256((fixture / path).read_bytes()).hexdigest()
+        for file in ("SKILL.md", "schema.input.json", "schema.output.json",
+                     "locales/zh-CN/skill-sync.json", "locales/zh-CN/business-routing.v1.json"):
+            path = f"skills/spu-{group}-query/{file}"
+            expected[path] = sha256((fixture / path).read_bytes()).hexdigest()
+    # Both packages carry the same draft for the original managed agent.
+    draft = "skills/spu-status-query/locales/zh-CN/agent-draft.json"
+    expected[draft] = sha256((FIXTURE / draft).read_bytes()).hexdigest()
     return expected
 
 
@@ -52,14 +69,14 @@ class ManifestLoader(yaml.SafeLoader):
         return result
 
 
-def inspect_manifest(raw, problems):
+def inspect_manifest(raw, problems, version):
     try:
         doc = yaml.load(raw, Loader=ManifestLoader)
     except (yaml.YAMLError, RecursionError, TypeError, ValueError):
         problems.append("plugin.yaml 解析失败或存在重复字段")
         return
     fields = {
-        "id": PLUGIN, "version": "0.4.15", "runtime.kind": "process",
+        "id": PLUGIN, "version": version, "runtime.kind": "process",
         "runtime.entry": BINARY, "runtime.pin_executable": True,
         "endpoints.http_base_path": "/api/v1", "migrations.entry": MIGRATE,
         "frontend.admin.kind": "process", "frontend.admin.process.entry": "node",
@@ -77,13 +94,13 @@ def inspect_manifest(raw, problems):
             problems.append("plugin.yaml 需核对 " + key)
 
 
-def read_member(stream, item, path, problems):
+def read_member(stream, item, path, problems, version):
     digest = sha256()
     with stream.extractfile(item) as src:
         if path == "plugin.yaml":
             if item.size > 1 << 20:
                 raise InvalidPackage("plugin.yaml 超过 1 MiB")
-            inspect_manifest(src.read(), problems)
+            inspect_manifest(src.read(), problems, version)
         if path in (BINARY, MIGRATE):
             head = src.read(64)
             if (not item.mode & 0o111 or len(head) != 64 or head[:7] != b"\x7fELF\x02\x01\x01"
@@ -95,8 +112,8 @@ def read_member(stream, item, path, problems):
     return digest.hexdigest()
 
 
-def inspect_archive(source, archive_sha, plugin_sha):
-    expected = references()
+def inspect_archive(source, archive_sha, plugin_sha, version="0.4.15"):
+    expected = references(version)
     expected[BINARY] = plugin_sha
     required = {*expected, "plugin.yaml", ADMIN, MIGRATE, "plugin.d/events.yaml",
                 "plugin.d/agent_tools.yaml", "plugin.d/exposure.yaml"}
@@ -129,7 +146,7 @@ def inspect_archive(source, archive_sha, plugin_sha):
                 if name not in required or not item.isreg() or item.size == 0:
                     continue
                 required.remove(name)
-                actual = read_member(bundle, item, name, problems)
+                actual = read_member(bundle, item, name, problems, version)
                 if name in expected and actual != expected[name]:
                     problems.append("摘要不一致 " + name)
             # Consume the gzip trailer as well so a broken CRC cannot pass.
@@ -149,11 +166,12 @@ def digest_arg(value):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
+    parser.add_argument("--version", choices=("0.4.15", "0.4.16"), default="0.4.15")
     parser.add_argument("--archive-sha256", required=True, type=digest_arg)
     parser.add_argument("--plugin-sha256", required=True, type=digest_arg)
     args = parser.parse_args()
     try:
-        problems = inspect_archive(args.archive, args.archive_sha256, args.plugin_sha256)
+        problems = inspect_archive(args.archive, args.archive_sha256, args.plugin_sha256, args.version)
     except InvalidPackage as exc:
         problems = [str(exc)]
     except (OSError, EOFError, ValueError, zlib.error, tarfile.TarError):
@@ -162,7 +180,7 @@ def main():
         for issue in problems:
             print(issue, file=sys.stderr)
         return 1
-    print("0.4.15 文件和程序头预检通过。仍须核对来源、安装修订及实际运行进程。")
+    print(f"{args.version} 文件和程序头预检通过。仍须核对来源、安装修订及实际运行进程。")
     print("implementation_sha256=sha256:" + args.plugin_sha256)
     return 0
 

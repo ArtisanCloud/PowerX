@@ -54,12 +54,19 @@ func (call RoutingInvocation) body(record *models.CapabilityRecord) (map[string]
 	body := map[string]any{"contract_version": 1, "operation_uuid": call.Operation.String(), "resource_version": call.Version}
 	switch args.Role {
 	case "prepare":
-		if call.CapabilityID != spu.Prepare || args.Object != uuid.Nil || args.Original != uuid.Nil ||
+		if args.Object != uuid.Nil || args.Original != uuid.Nil ||
 			args.Evidence != uuid.Nil || len(args.Inputs) != 1 {
 			return nil, errRoutingBinding
 		}
+		if call.CapabilityID == spu.ListPrepare {
+			n, ok := spu.Limit(args.Inputs)
+			if !ok || call.Version != spu.ListVersion {
+				return nil, errRoutingBinding
+			}
+			return map[string]any{"limit": n}, nil
+		}
 		code, _ := args.Inputs["spu_code"].(string)
-		if !spu.ValidCode(code) {
+		if call.CapabilityID != spu.Prepare || !spu.ValidCode(code) {
 			return nil, errRoutingBinding
 		}
 		return map[string]any{"spu_code": code}, nil
@@ -181,8 +188,9 @@ func (d RoutingDispatcher) InvokeRoutingCapability(ctx context.Context, call Rou
 		return nil, errRoutingBinding
 	}
 	var result map[string]any
-	if op, reserved := spu.Lookup(call.CapabilityID); reserved {
-		if d.plugin == nil || call.SkillPin == "" || !op.Matches(record) || op.Role != call.Arguments.Role || op.Permission() != call.Permission ||
+	if _, reserved := spu.Lookup(call.CapabilityID); reserved {
+		op, ok := spu.LookupAt(call.CapabilityID, call.Version)
+		if !ok || d.plugin == nil || call.SkillPin == "" || !op.Matches(record) || op.Role != call.Arguments.Role || op.Permission() != call.Permission ||
 			endpoint != op.Protocol().Endpoint || len(call.Arguments.Inputs) != 1 || ServiceCredential(ctx) {
 			return nil, errRoutingBinding
 		}

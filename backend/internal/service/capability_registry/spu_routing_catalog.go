@@ -19,8 +19,8 @@ func prepareRoutingCatalog(root string, manifest *plugin_mgr.Manifest, plugin pl
 		if _, known := spu.Lookup(id); !known {
 			continue
 		}
-		if _, duplicate := index[id]; duplicate || manifest == nil || manifest.ID != spu.Plugin || manifest.Version != spu.Version ||
-			plugin.ID != spu.Plugin || plugin.Version != spu.Version || entry.Version != spu.ContractVersion ||
+		if _, duplicate := index[id]; duplicate || manifest == nil || manifest.ID != spu.Plugin || manifest.Version != plugin.Version ||
+			plugin.ID != spu.Plugin || entry.Version != spu.ContractVersion ||
 			(entry.CapabilityIDAlias != "" && entry.CapabilityIDAlias != id) {
 			return spu.ErrUnavailable
 		}
@@ -29,15 +29,19 @@ func prepareRoutingCatalog(root string, manifest *plugin_mgr.Manifest, plugin pl
 	if len(index) == 0 {
 		return nil
 	}
-	if len(index) != len(spu.Operations()) || (manifest.Endpoints.HTTPBasePath != "" && manifest.Endpoints.HTTPBasePath != spu.HTTPBase) {
+	ops := spu.PackageOperations(plugin.Version)
+	if len(index) != len(ops) || (manifest.Endpoints.HTTPBasePath != "" && manifest.Endpoints.HTTPBasePath != spu.HTTPBase) {
 		return spu.ErrUnavailable
 	}
-	assets, err := spu.VerifyAssets(root)
+	assets, err := spu.VerifyPackage(root, plugin.Version)
 	if err != nil {
 		return err
 	}
-	for _, op := range spu.Operations() {
-		i := index[op.ID]
+	for _, op := range ops {
+		i, exists := index[op.ID]
+		if !exists {
+			return spu.ErrUnavailable
+		}
 		projected, err := routingCatalogEntry(op, entries[i], assets[op.ID])
 		if err != nil {
 			return err
@@ -102,6 +106,7 @@ func routingCatalogEntry(op spu.Operation, incoming catalogCapability, descripto
 
 	binding := op.Protocol()
 	c.routingProtocol = &binding
+	c.routingContract = op.ToolVersion()
 	c.Policy = mustRawJSON(op.Policy())
 	c.Status = "published"
 	c.ToolScope = []string{op.Permission()}

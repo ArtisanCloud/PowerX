@@ -36,8 +36,9 @@ type approval struct {
 }
 
 type policy struct {
-	Schema    string     `json:"schema"`
-	Approvals []approval `json:"approvals"`
+	Schema    string         `json:"schema"`
+	Approvals []approval     `json:"approvals"`
+	Lists     []listApproval `json:"list_approvals,omitempty"`
 }
 
 var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -48,38 +49,60 @@ func (p Principal) valid() bool {
 		p.Agent != uuid.Nil && p.Installation != uuid.Nil && p.Revision != "" && imagePattern.MatchString(p.Implementation)
 }
 
-func lookupApproval(p Principal, code string, now time.Time) (approval, error) {
+func loadPolicy(p Principal) (policy, error) {
 	const max = 1 << 20
 	path := os.Getenv(ScopeFileEnv)
-	if !p.valid() || !spu.ValidCode(code) || !filepath.IsAbs(path) {
-		return approval{}, spu.ErrUnavailable
+	if !p.valid() || !filepath.IsAbs(path) {
+		return policy{}, spu.ErrUnavailable
 	}
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || info.Size() > max {
-		return approval{}, spu.ErrUnavailable
+		return policy{}, spu.ErrUnavailable
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return approval{}, spu.ErrUnavailable
+		return policy{}, spu.ErrUnavailable
 	}
 	defer file.Close()
 	opened, err := file.Stat()
 	if err != nil || !os.SameFile(info, opened) || !opened.Mode().IsRegular() || opened.Mode().Perm()&0022 != 0 {
-		return approval{}, spu.ErrUnavailable
+		return policy{}, spu.ErrUnavailable
 	}
 	raw, err := io.ReadAll(io.LimitReader(file, max+1))
 	var doc policy
 	if err != nil || len(raw) > max || utils.DecodeStrictJSON(raw, &doc) != nil ||
-		doc.Schema != "powerx.ecommerce.spu-status-grants/v1" || !spu.Match(raw, doc) {
-		return approval{}, spu.ErrUnavailable
+		!spu.Match(raw, doc) || doc.Approvals == nil ||
+		!(doc.Schema == "powerx.ecommerce.spu-status-grants/v1" && doc.Lists == nil ||
+			doc.Schema == grantsV2 && len(doc.Lists) > 0) {
+		return policy{}, spu.ErrUnavailable
 	}
-	var grant approval
 	refs := make(map[uuid.UUID]bool)
 	for _, row := range doc.Approvals {
 		if !row.valid() || row.Reference == uuid.Nil || refs[row.Reference] || !spu.ValidCode(row.Code) || row.Expires.IsZero() {
-			return approval{}, spu.ErrUnavailable
+			return policy{}, spu.ErrUnavailable
 		}
 		refs[row.Reference] = true
+	}
+	for _, row := range doc.Lists {
+		if !row.valid() || row.Reference == uuid.Nil || refs[row.Reference] || row.Expires.IsZero() ||
+			row.RevisionNumber < 1 || row.RevisionNumber >= 1<<53 {
+			return policy{}, spu.ErrUnavailable
+		}
+		if _, _, err := row.intersection(); err != nil {
+			return policy{}, err
+		}
+		refs[row.Reference] = true
+	}
+	return doc, nil
+}
+
+func lookupApproval(p Principal, code string, now time.Time) (approval, error) {
+	doc, err := loadPolicy(p)
+	if err != nil || !spu.ValidCode(code) {
+		return approval{}, spu.ErrUnavailable
+	}
+	var grant approval
+	for _, row := range doc.Approvals {
 		if row.Principal == p && row.Code == code && row.Expires.After(now) {
 			if grant.Reference != uuid.Nil {
 				return approval{}, spu.ErrUnavailable

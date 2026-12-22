@@ -126,9 +126,10 @@ func (s *PluginSkillDiscoveryService) DiscoverAndImport(ctx context.Context, in 
 		}
 		// Discovery omits the signed-off registry fields. Keep this reserved
 		// Skill on the explicit registry path, including after a restart.
-		if manifest.SkillID == spu.Skill {
-			if provider != spu.Plugin || manifest.Version != spu.Version || manifest.Executor.Capability != spu.Read ||
-				manifest.Executor.PrepareCapability != spu.Prepare || len(manifest.Executor.ActionMap) != 1 || manifest.Executor.ActionMap["lookup"] != spu.Read {
+		if manifest.SkillID == spu.Skill || manifest.SkillID == spu.ListSkill {
+			spec, ok := spu.ForSkill(manifest.SkillID, manifest.Version)
+			if !ok || provider != spu.Plugin || manifest.Executor.Capability != spec.Read ||
+				manifest.Executor.PrepareCapability != spec.Prepare || len(manifest.Executor.ActionMap) != 1 || manifest.Executor.ActionMap["lookup"] != spec.Read {
 				return nil, spu.ErrUnavailable
 			}
 			continue

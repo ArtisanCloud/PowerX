@@ -37,7 +37,7 @@ export function plannedBusinessMeta(
   const meta = businessMeta();
   const digest = "sha256:" + "a".repeat(64);
   const statuses: Record<string, string> = {
-    result: "completed", empty: "completed", spuCodeRequired: "clarify",
+    result: "completed", productList: "completed", empty: "completed", spuCodeRequired: "clarify",
     confirm: "awaiting_confirmation", approval: "awaiting_approval",
     unknown: "unknown", duplicate: "skipped",
   };
@@ -72,5 +72,29 @@ export function plannedBusinessMeta(
       presentation: { ...meta.response_envelope.presentation, reported,
         gaps: outcome === "completed" ? [] : meta.response_envelope.presentation.gaps },
     },
+  };
+}
+
+export function productMeta(total = 23, limit = 10, countOnly = false) {
+  const meta = plannedBusinessMeta([["productList", "none"]], "completed");
+  const key = "visible_goal_01";
+  const value = String(total);
+  const scope = "当前可见商品";
+  const products = {
+    total, count_only: countOnly,
+    items: Array.from({ length: countOnly ? 0 : Math.min(total, limit) }, (_, i) => ({
+      spu_code: "PX-TEST-" + (100 + i),
+      name: (["帆布包", "旅行收纳袋", "帆布笔袋"] as const)[i] ?? "商品 " + (i + 1),
+      updated_at: "2026-12-" + (20 - i) + "T13:20:21.123456789Z",
+      status: ["published", "reviewing", "draft"][i % 3]!,
+    })),
+  };
+  meta.response_envelope.presentation.reported[0] = {
+    key, scope, kind: "quantity", value, label: scope, unit: "件",
+    source: { quote: scope + " " + value + " 件", literal: value, pointer: "/" + key },
+  };
+  return {
+    ...meta,
+    business_reply: { ...meta.business_reply, items: [{ ...meta.business_reply.items[0]!, products }] },
   };
 }

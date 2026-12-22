@@ -999,7 +999,7 @@ func ParsePermissionCode(code string) (module, resource, action string, ok bool)
 func ParsePermissionCodeForPlugin(code string, pluginID string) (module, resource, action string, ok bool) {
 	code = strings.TrimSpace(code)
 	if strings.TrimSpace(pluginID) == spu.Plugin {
-		for _, op := range spu.Operations() {
+		for _, op := range spu.PackageOperations(spu.ListVersion) {
 			if code == op.Permission() {
 				module, resource, action = op.IAM()
 				return module, resource, action, true

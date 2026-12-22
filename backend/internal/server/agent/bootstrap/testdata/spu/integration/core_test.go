@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -62,6 +63,8 @@ func TestSPUStatusRealRouter(t *testing.T) {
 	var ready string
 	require.NoError(t, dec.Decode(&ready))
 	require.Equal(t, "ready", ready)
+	var lost []byte
+	var recoverRead bool
 	request := func(in plugin_mgr.PinnedHTTPRequest) ([]byte, error) {
 		err := enc.Encode(struct {
 			Path, Bearer string
@@ -81,8 +84,69 @@ func TestSPUStatusRealRouter(t *testing.T) {
 		if reply.Status != 200 {
 			return nil, errors.New("plugin rejected signed request")
 		}
+		if recoverRead && strings.HasSuffix(in.Path, "/spu-list/read") {
+			if lost == nil {
+				lost = reply.Body
+				return nil, io.ErrUnexpectedEOF
+			}
+			require.JSONEq(t, string(lost), string(reply.Body), "repeat operation must recover the original receipt")
+			recoverRead = false
+		}
 		return reply.Body, nil
 	}
+	if os.Getenv("POWERX_FIXTURE_VERSION") == spu.ListVersion {
+		const a = "00000000-0000-4000-8000-000000000101"
+		const b = "00000000-0000-4000-8000-000000000102"
+		const foreign = "00000000-0000-4000-8000-000000000103"
+		for _, tenant := range []string{tenantA, tenantB} {
+			t.Run("dual_"+tenant, func(t *testing.T) {
+				db, ctx, run, router, runtime := statusFixture(t, tenant, key, "sha256:"+os.Getenv("POWERX_FIXTURE_DIGEST"), request)
+				upgradeSPU(t, db, runtime)
+				approveList(t, runtime.principal, []string{a, b, foreign})
+				status := "草稿"
+				total := int64(2)
+				if tenant == tenantB {
+					status, total = "审核中", 1
+				}
+				queryStatus(t, ctx, router, run, runtime, "PX-DEMO-001", status, true)
+				lost, recoverRead = nil, true
+				turn, plan, result := listTurn(t, ctx, router, run, runtime, "目前我们最新的有多少个商品，给我前十个就行", "{}")
+				require.Equal(t, "routing.receipt_verified", result.Reason)
+				require.False(t, recoverRead)
+				require.NotNil(t, result.Products)
+				require.Equal(t, total, result.Products.Total)
+				require.Len(t, result.Products.Items, int(total))
+				require.Equal(t, "PX-DEMO-001", result.Products.Items[0].Code)
+				if tenant == tenantA {
+					require.Equal(t, "PX-DEMO-0010", result.Products.Items[1].Code)
+				} else {
+					require.Equal(t, "reviewing", result.Products.Items[0].Status)
+				}
+				again, err := router.Execute(ctx, turn, plan, result.Goal)
+				require.NoError(t, err)
+				require.Equal(t, result, again)
+				require.Equal(t, []string{"prepare", "inspect", "prepare", "inspect", "read", "read"}, runtime.calls)
+				_, _, count := listTurn(t, ctx, router, run, runtime, "商品一共有多少件？", "{}")
+				require.NotNil(t, count.Products)
+				require.Equal(t, total, count.Products.Total)
+				require.Empty(t, count.Products.Items)
+				require.True(t, count.Products.CountOnly)
+				_, _, top := listTurn(t, ctx, router, run, runtime, "最近更新的一个商品", "{}")
+				require.NotNil(t, top.Products)
+				require.Equal(t, total, top.Products.Total)
+				require.Len(t, top.Products.Items, 1)
+				approveList(t, runtime.principal, []string{})
+				_, _, empty := listTurn(t, ctx, router, run, runtime, "商品列表", "{}")
+				require.NotNil(t, empty.Products)
+				require.Zero(t, empty.Products.Total)
+				require.Empty(t, empty.Products.Items)
+				_, err = router.Current(ctx, turn, plan)
+				require.Error(t, err)
+			})
+		}
+		return
+	}
+	require.Contains(t, []string{"", spu.Version}, os.Getenv("POWERX_FIXTURE_VERSION"))
 	for _, tc := range []struct {
 		name, tenant, code, want string
 		text                     bool

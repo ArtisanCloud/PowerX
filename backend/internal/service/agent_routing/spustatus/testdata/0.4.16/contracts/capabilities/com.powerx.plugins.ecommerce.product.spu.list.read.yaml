@@ -1,0 +1,63 @@
+id: com.powerx.plugins.ecommerce.product.spu.list.read
+type: API
+version: 1.0.0
+status: active
+title_i18n: &title
+  zh-CN: 读取获准商品列表
+  en: Read authorized SPU list
+description_i18n: &description
+  zh-CN: 读取获准商品列表，仅供当前租户获准的服务使用。
+  en: Read authorized SPU list for authorized services in the current tenant.
+rbac:
+  resource: commerce.spu_list
+  actions: [read]
+permissions:
+  - type: api
+    permission_code: commerce.spu_list:read
+    module: commerce
+    resource: spu_list
+    action: read
+    independent: true
+    title_i18n: *title
+    description_i18n: *description
+    risk_level: low
+    data_scope: tenant
+    protocol_bindings:
+      - channel: rest
+        method: POST
+        path: /plugin/commerce/spu-list/read
+        actor_context: service_actor
+        resource_scope: tenant
+consumes:
+  - id: schema/input/com.powerx.plugins.ecommerce.product.spu.list.read.json
+    path: schema/input/com.powerx.plugins.ecommerce.product.spu.list.read.json
+    kind: input
+provides:
+  - id: schema/output/com.powerx.plugins.ecommerce.product.spu.list.read.json
+    path: schema/output/com.powerx.plugins.ecommerce.product.spu.list.read.json
+    kind: output
+metadata:
+  protocols:
+    rest:
+      - method: POST
+        path: ${POWERX_PLUGIN_HTTP_BASE:-/api/v1}/plugin/commerce/spu-list/read
+        auth_type: bearer
+        actor_context: service_actor
+        resource_scope: tenant
+annotations:
+  agent_usable: true
+  risk_level: low
+  permission_codes: ["com.powerx.plugins.ecommerce.commerce.spu_list:read"]
+policy:
+  business_routing:
+    version: 1
+    role: target
+    permission_code: com.powerx.plugins.ecommerce.commerce.spu_list:read
+    minimum: {effect: read, risk: low, confirmation: false, approval: false}
+    fields:
+      limit: {type: number, required: false}
+    inspect_capability_id: com.powerx.plugins.ecommerce.product.spu.list.inspect
+    public_values:
+      draft: 草稿
+      reviewing: 审核中
+      published: 已发布

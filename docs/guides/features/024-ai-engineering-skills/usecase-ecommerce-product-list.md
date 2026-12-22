@@ -1,0 +1,143 @@
+# 用 PowerXECommerce 查商品数量和最近更新的商品
+
+## 1. 功能背景与目标
+
+在[智能会话](https://powerx.home.test/agent/sessions)选 **PowerXECommerce**，新建会话，输入「目前我们最新的有多少个商品，给我前十个就行」。回复会先说你能查看多少件，再列出最近更新的商品。只想看数量可问「目前我们有多少个商品？」。
+
+## 2. 角色与适用范围
+
+运营人员使用获准的商品范围。Root 核对安装与成员权限，Core 维护者核对委托，电商维护者核对商品及查询回执。Home 验收只开放原成员、原智能体和一件商品，授权到期或撤回后无法继续新查。结果不能外推为全店商品数。
+
+## 3. 整体架构与模块关系
+
+```mermaid
+flowchart LR
+  A[智能会话] --> P[PowerXECommerce]
+  P --> S[按编码查状态]
+  P --> L[统计与列表]
+  S --> C[Core 校验身份与范围]
+  L --> C
+  C --> E[电商 0.4.16]
+  E --> R[核验回执后展示]
+```
+
+复用 `powerx-ecommerce`。同一智能体可持有多个 Skill。两条路由的参数、能力、对象审批和回执分别核对。新增一个 Skill 不会使成员自动获得对应权限。
+
+## 4. 核心流程
+
+```mermaid
+flowchart TD
+  Q[用户提问] --> I{问题是否支持}
+  I -->|查询最近更新或总数| A{成员、智能体与审批是否有效}
+  I -->|件数超限或其他排序| F[说明可用范围]
+  F --> Q
+  A -->|否| D[说明本次无法核实范围]
+  D -->|管理员核对后重新提问| Q
+  A -->|是| T[签发短期委托并读取]
+  T --> V{回执是否可核验}
+  V -->|否| B[说明暂时无法确认结果]
+  V -->|是| Y[展示总数及所需明细，允许零件]
+```
+
+## 5. 跨角色协作流程
+
+```mermaid
+flowchart LR
+  subgraph U[运营人员]
+    A[提出问题]
+    Z[对照商品管理页]
+  end
+  subgraph C[PowerX Core]
+    B[核对两方权限与当前安装]
+    V[校验范围版本、总数、顺序及回执]
+  end
+  subgraph P[电商插件]
+    E[校验签名和精确范围]
+    F[读取或复用原回执]
+  end
+  A -->|自然语言| B
+  B -->|限时委托| E --> F
+  F -->|只读回执| V -->|可查看的结果| Z
+```
+
+## 6. 前置条件与依赖
+
+- 该租户已启用 `com.powerx.plugins.ecommerce` 0.4.16。完整包和运行程序分别核对。该版本保留 `runtime.pin_executable: true`，两个 Skill 使用同一份后端。0.4.15 只支持旧单件合同。
+- 已有的 `PowerXECommerce` 保留原 UUID。智能体处于启用状态，用户能使用它。用户和智能体分别具备本项 `prepare`、`inspect`、`read` 权限。单件使用 `product.spu.status`，列表使用 `product.spu.list`。前缀均为上述插件 ID。
+- Core 从 `POWERX_SPU_STATUS_GRANTS_FILE` 指向的私有只读文件读取审批，缺失时拒绝。新版 `powerx.ecommerce.spu-grants/v2` 保留单件 `approvals`，列表用 `list_approvals` 指定当前主体、安装、修订、程序摘要、过期时间、范围 UUID 和正整数版本。验收时 `user_all`、`agent_all` 均为 `false`，两个 UUID 数组只放同一个获准 SPU。不可传入会话或上传到仓库。
+- 每次委托最长 10 秒。按双方获准范围求交，最多 64 个去重后的 UUID。交集显式为空可以查得零件。缺少任一方的范围、重复有效审批、修订变更或超限均不能扩大范围。双方明确获准全量才允许租户目录查询。
+
+## 7. 操作步骤
+
+### 7.1 在会话里试用
+
+1. 打开「智能体 → 智能会话」，选择 **PowerXECommerce**。若看不到它，请管理员核对当前租户、启停状态和使用权，保留原智能体。
+2. 点「新建会话」，发送开头的原问句。若只授权一件商品，应该看到一件及对应的名称、编码、状态和更新时间。按更新时间核对，不能按上架时间、销量或价格推断。
+3. 再开一个会话只问总数。没有明细属于预期。刷新后从「最近会话」打开，应看到同一结果。若内容变化或多出回执，按运行追踪核对原操作。
+4. 新建会话，问「请查询电商插件里的 SPU 商品状态」。收到追问后，在**这个会话**下一条提供完整编码，例如测试数据 `PX-DEMO-001`。实际操作请用获准的真实编码。若要求重新提问，先核对会话和当前授权。
+
+### 7.2 管理员登记与回读
+
+1. 用 `powerx-home dev status` 对照站点的 `GET /api/v1/system/product`。核对原版本、租户状态、恢复点和包摘要，经批准后按 [Core 预置包确认流程](../../../contracts/plugin-install-request-recovery.md#staged-package)升级。遇到不确定状态先回读原任务，勿重复提交。
+2. 在原租户依次处理 `com.powerx.plugins.ecommerce.spu-status-query` 和 `com.powerx.plugins.ecommerce.spu-list-query`。先把各自包内 `skills/<目录>/locales/zh-CN/skill-sync.json` 原样提交到 `POST /api/v1/admin/skills/plugin-registry/{skillId}/sync`，核对 `published` 与版本。随后分别读取准入预览。以下示例只演示已配置专用客户端的读请求。Home 验收通过已登录的本站页面调用，勿复制登录凭据。
+
+```sh
+curl --fail --silent --show-error --get \
+  --config "$APPROVED_ADMIN_CURL_CONFIG" \
+  --data-urlencode 'implementation_sha256=sha256:5970aab28de6510f2a46490c0fdd529b7ee2540494e72e88382375852c2b6c39' \
+  'https://powerx.home.test/api/v1/admin/skills/com.powerx.plugins.ecommerce.spu-list-query/routing-admission'
+```
+
+首次发布能力前，应能核对以下响应片段。
+
+```json
+{"data":{"stage":"capabilities","version":"0.4.16","agent_key":"powerx-ecommerce","skill_id":"com.powerx.plugins.ecommerce.spu-list-query"}}
+```
+
+3. 对照预览中的租户、安装、版本、权限及摘要。仅在 `capabilities`、`definition` 阶段按当次预览向同路径 PUT，正文只含 `stage`、`implementation_sha256` 和 `review_sha256`。每次重新读取，冲突时停止。保留旧单件历史，单件新工具合同用 1.0.1，列表用 1.0.0。
+4. 到 `agent_binding` 时，按[原智能体的登记和授权步骤](../../develop/ecommerce-spu-status-core.md)核对归属，向 `PATCH /api/v1/admin/agents/{uuid}?env=dev` 提交 `expectedOwnerPluginId` 和包含旧绑定、两个 Skill 的完整 `skillIds`。不要覆盖其他 Skill。核实成员与智能体各自的能力、使用权和对象范围。按批准范围启用。
+5. 用列表预览核对 `routing` 阶段的原代次、智能体和待发布摘要，再向列表准入路径 PUT。重新 GET 两组准入，均应为 `active` 且指向同一个新路由修订。若冲突，保留旧绑定，重读当前配置并排查差异。登记完成不能代替实际查询。
+
+### 7.3 开发回归
+
+从 Mac 的 Core 仓库启动 Home 定向测试，确认执行主机为 `home-pc-ubuntu`，无需另启数据库或常驻服务。
+
+```sh
+powerx-home test -- go test -race -count=1 -run 'TestSPU' ./internal/server/agent/bootstrap ./internal/service/agent_routing ./internal/service/agent_routing/spustatus
+```
+
+检查输出中的包名和结果。失败时按任务号查看隔离记录。真实准入在 Core 记录 `skill.routing_admission`，按 `trace_id`、Skill、阶段和成功标志核对。不要打印签名委托或私有审批。
+
+## 8. 预期结果与验收标准
+
+| 提问或动作 | 预期 |
+| --- | --- |
+| 目前我们最新的有多少个商品，给我前十个就行 | 可查看的总数，按更新时间从近到远列出至多十件 |
+| 目前我们有多少个商品？ | 只显示总数，历史与复制均不附带商品明细 |
+| 最近更新的 11 件商品 | 提示一次可列 1 到 10 件，保留问题供修改 |
+| 有效空范围或有效查询没有匹配商品 | 「当前可查看的商品有 0 件。」 |
+| 无审批或回执无法核验 | 说明未能核实范围或结果，不猜数量 |
+| 同会话补完整编码 | 再核对权限和单件状态，列表授权不能替代单件审批 |
+| 恢复同一操作或刷新 | 不新增商品读取，原回执可核验 |
+
+## 9. 代码实现映射
+
+| 行为 | 入口 |
+| --- | --- |
+| 两套能力和版本摘要 | [合同](../../../../backend/internal/contract/spustatus/profile.go) |
+| 预览、绑定与路由发布 | [准入](../../../../backend/internal/server/agent/bootstrap/spu_admission.go)、[合并](../../../../backend/internal/service/agent_routing/spu_publication.go) |
+| 对象范围、签名与返回值 | [交集](../../../../backend/internal/service/agent_routing/spustatus/list_scope.go)、[调用](../../../../backend/internal/service/agent_routing/spustatus/transport.go)、[回执](../../../../backend/internal/service/agent_routing/spustatus/list.go) |
+| 回复和展示 | [Core](../../../../backend/internal/server/agent/runtime/business_reply.go)、[管理端](../../../../web-admin/app/utils/agent/businessReply.ts) |
+| 回归 | [旧版升级](../../../../backend/internal/server/agent/bootstrap/spu_list_test.go)、[页面](../../../../web-admin/tests/e2e/agent-sessions/session-scope.spec.ts) |
+
+## 10. 常见问题与排障
+
+会话页显示「已连接」只表示聊天连接正常。若没有商品列表，先看本次是否要求补编码、修改件数或更换排序。管理员再核对启停状态、两条路由、当前安装摘要和临时授权期限。不要把拒绝、超时或旧记录改写成查空。
+
+## 11. 回滚与风险控制
+
+验收结束先收回商品审批，再撤销本次新增的能力、成员角色与访问权，恢复原启停状态，保留两项 Skill、原智能体、合并路由、会话和审计。遇版本或数据异常，暂停新查询，按原安装任务和恢复点恢复匹配的插件、路由及 Core 组件。不得覆盖新的业务记录。数据恢复另行评估。
+
+## 12. 变更记录
+
+2026-12-22，PowerX Core。增加电商 0.4.16 商品列表、可见总数及两项 Skill 的联合验收。

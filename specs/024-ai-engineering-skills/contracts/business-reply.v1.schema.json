@@ -18,13 +18,39 @@
         "properties": {
           "goal": { "type": "string", "pattern": "^goal_(0[1-9]|[12][0-9]|3[0-2])$" },
           "kind": { "type": "string" },
-          "next": { "type": "string" }
+          "next": { "type": "string" },
+          "products": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["total", "count_only", "items"],
+            "properties": {
+              "total": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+              "count_only": { "type": "boolean" },
+              "items": {
+                "type": "array", "maxItems": 10,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["spu_code", "name", "status", "updated_at"],
+                  "properties": {
+                    "spu_code": { "type": "string", "minLength": 1, "maxLength": 120 },
+                    "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+                    "status": { "enum": ["draft", "reviewing", "published"] },
+                    "updated_at": { "type": "string", "format": "date-time", "pattern": "Z$" }
+                  }
+                }
+              }
+            }
+          }
         },
+        "if": { "properties": { "kind": { "const": "productList" } } },
+        "then": { "required": ["products"] },
+        "else": { "not": { "required": ["products"] } },
         "oneOf": [
-          { "properties": { "kind": { "enum": ["result", "cancelled", "skipped", "blocked"] }, "next": { "const": "none" } } },
+          { "properties": { "kind": { "enum": ["result", "productList", "cancelled", "skipped", "blocked"] }, "next": { "const": "none" } } },
           { "properties": { "kind": { "enum": ["empty"] }, "next": { "const": "adjustFilters" } } },
           { "properties": { "kind": { "enum": ["unsupported"] }, "next": { "const": "rephrase" } } },
-          { "properties": { "kind": { "enum": ["noVisibleRecord", "invalidInput"] }, "next": { "const": "checkInput" } } },
+          { "properties": { "kind": { "enum": ["noVisibleRecord", "invalidInput", "productListLimit", "productListUnsupported"] }, "next": { "const": "checkInput" } } },
           { "properties": { "kind": { "enum": ["spuCodeRequired", "missingInput"] }, "next": { "const": "provideInput" } } },
           { "properties": { "kind": { "enum": ["ambiguous"] }, "next": { "const": "clarify" } } },
           { "properties": { "kind": { "enum": ["confirm"] }, "next": { "const": "confirm" } } },
@@ -33,7 +59,7 @@
           { "properties": { "kind": { "enum": ["expired"] }, "next": { "const": "restart" } } },
           { "properties": { "kind": { "enum": ["accessChanged"] }, "next": { "const": "checkAccess" } } },
           { "properties": { "kind": { "enum": ["userRequired"] }, "next": { "const": "signIn" } } },
-          { "properties": { "kind": { "enum": ["objectChanged", "precheckFailed", "unavailable"] }, "next": { "const": "review" } } },
+          { "properties": { "kind": { "enum": ["objectChanged", "precheckFailed", "unavailable", "productListUnavailable", "productListUnverified"] }, "next": { "const": "review" } } },
           { "properties": { "kind": { "enum": ["duplicate", "unknown"] }, "next": { "const": "checkReceipt" } } }
         ]
       }

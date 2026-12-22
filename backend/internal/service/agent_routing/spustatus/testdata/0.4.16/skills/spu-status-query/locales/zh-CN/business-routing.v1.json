@@ -1,0 +1,29 @@
+{
+  "api_version": "powerx.routing/v1",
+  "namespace": "com.powerx.plugins.ecommerce",
+  "revision": 1,
+  "routes": [
+    {
+      "id": "com.powerx.plugins.ecommerce.product.spu.status.lookup",
+      "category": "fact_query",
+      "description": "按一个完整 SPU 编码查询当前租户中获准商品的状态。缺少编码时请用户补充。",
+      "actions": [
+        "com.powerx.plugins.ecommerce.product.spu.status.show"
+      ],
+      "examples": [
+        "请查一下 SPU 编码 PX-DEMO-001 当前是什么状态",
+        "电商商品 PX-DEMO-002 处于什么状态"
+      ],
+      "target": {
+        "type": "capability",
+        "id": "com.powerx.plugins.ecommerce.product.spu.status.read"
+      },
+      "policy": {
+        "effect": "read",
+        "risk": "low",
+        "confirmation": false,
+        "approval": false
+      }
+    }
+  ]
+}

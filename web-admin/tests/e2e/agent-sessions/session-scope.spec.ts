@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { test, expect } from "@playwright/test";
-import { businessMeta, plannedBusinessMeta } from "../../support/agentBusinessReply";
+import { businessMeta, plannedBusinessMeta, productMeta } from "../../support/agentBusinessReply";
 
 for (const viewport of [
   { width: 1440, height: 1000 },
@@ -29,6 +29,7 @@ for (const viewport of [
       baseURL,
       viewport,
       locale: "zh-CN",
+      timezoneId: "Asia/Shanghai",
       storageState: {
         cookies: [],
         origins: [
@@ -62,13 +63,22 @@ for (const viewport of [
       ["result", "none", "草稿"], ["spuCodeRequired", "provideInput"], ["unknown", "checkReceipt"],
     ], "partial");
     const latestAt = new Date().toISOString();
+    const products = productMeta(23, 10);
+    const longName = "超长商品名" + "ABCDE".repeat(45) + "<img src=x>";
+    products.business_reply.items[0]!.products.items[9]!.name = longName;
     const turns = [
-      { question: "目前我们最新的有多少个商品，给我前十个就行", meta: unavailable,
+      { question: "帮我查一下尚未接入的资料", meta: unavailable,
         reply: "这次请求没有执行，我还无法确认结果。你可以先到对应的业务页面查看。" },
       { question: "查一下这件商品的状态", meta: plannedBusinessMeta([["spuCodeRequired", "provideInput"]], "needs_input"),
         reply: "请提供完整的 SPU 编码，我再帮你查商品状态。" },
       { question: "PX-DEMO-0010", meta: plannedBusinessMeta([["result", "none", "已发布"]], "completed"),
         reply: "已发布" },
+      { question: "目前我们最新的有多少个商品，给我前十个就行", meta: products,
+        reply: "你目前可以查看 23 件商品。" },
+      { question: "只要总数", meta: productMeta(12, 1, true), reply: "你目前可以查看 12 件商品。" },
+      { question: "有哪些商品？", meta: productMeta(0), reply: "当前可查看的商品有 0 件。" },
+      { question: "前 12 件", meta: plannedBusinessMeta([["productListLimit", "checkInput"]]),
+        reply: "一次可以列出 1 到 10 件商品。请告诉我你想看几件。" },
     ].map(({ question, meta, reply }, i) => {
       const common = { sessionId: 101, agentId: 8, createdAt: new Date().toISOString() };
       const user = { ...common, id: 215 + i * 2, role: "user", content: question, meta: {} };
@@ -500,9 +510,9 @@ for (const viewport of [
         await expect(workspace.getByText(/执行过程|已完成分析|已核验完成|原文报告值|复制追踪信息|目标 1 ·/)).toHaveCount(0);
         await expect(draft).toBeEnabled();
         expect(submitted).toBe(1);
-        // Opening an older turn can leave the last reply below the scroll area.
-        const jump = workspace.getByRole("button", { name: /回到底部|条新消息/ });
-        if (await jump.isVisible()) await jump.click();
+        // History opens at a prior turn. The jump button may already be
+        // leaving the DOM if the live reply brought us to the bottom.
+        if (phase === "history") await answer.evaluate(el => el.scrollIntoView({ block: "center" }));
         await expect(answer).toBeInViewport({ ratio: 0.99 });
         const rect = await answer.boundingBox();
         expect(rect!.x + rect!.width).toBeLessThanOrEqual(viewport.width + 2);
@@ -510,18 +520,49 @@ for (const viewport of [
       }
       // Exercise the same-session prompt and answer on both viewport sizes.
       // The browser receives only mocked SSE. The Go adapter test verifies the read count.
+      // A product row can also say "已发布". Match the standalone reply,
+      // so listing four published products doesn't look like four replays.
+      const turnReply = (content: string) => content === "已发布"
+        ? page.locator("article", { hasText: /^已发布$/ })
+        : page.getByText(content, { exact: true });
+      const checkList = async (phase: string) => {
+        const article = workspace.locator("article").filter({ hasText: turns[3]!.assistant.content });
+        await expect(article.locator("li")).toHaveCount(10);
+        await expect(article.locator("li").last()).toContainText(longName);
+        await expect(article.locator("img, a")).toHaveCount(0);
+        await expect(article.getByText("以下 10 件按最近更新时间排列。")).toBeVisible();
+        await expect(article.locator("time").first()).toHaveText("更新于 2026-12-20 21:20");
+        if (phase === "live") {
+          await expect(article.getByText(turns[3]!.assistant.content, { exact: true })).toBeInViewport();
+        } else {
+          await article.getByText("帆布包", { exact: true }).scrollIntoViewIfNeeded();
+        }
+        await expect(article.getByText("帆布包", { exact: true })).toBeInViewport();
+        const result = await article.evaluate(el => ({
+          width: el.clientWidth, scroll: el.scrollWidth, right: el.getBoundingClientRect().right,
+        }));
+        expect(result.scroll).toBeLessThanOrEqual(result.width + 1);
+        expect(result.right).toBeLessThanOrEqual(viewport.width + 2);
+        await page.screenshot({ path: info.outputPath(`products-${phase}-${viewport.width}.png`) });
+        if (phase === "live") {
+          await workspace.getByRole("button", { name: /回到底部|条新消息/ }).click();
+          await expect(article.locator("time").last()).toBeInViewport();
+        }
+      };
       for (const { user, assistant } of turns.slice(1)) {
         await draft.fill(user.content);
         await draft.press("Control+Enter");
-        await expect(workspace.getByText(assistant.content, { exact: true })).toBeVisible();
+        await expect(turnReply(assistant.content)).toBeVisible();
+        if (assistant === turns[3]!.assistant) await checkList("live");
         await expect(draft).toBeEnabled();
       }
       await page.reload();
       await openPersonal();
       for (const { assistant } of turns) {
-        await expect(workspace.getByText(assistant.content, { exact: true })).toHaveCount(1);
+        await expect(turnReply(assistant.content)).toHaveCount(1);
       }
-      const last = workspace.getByText(turns[2]!.assistant.content, { exact: true });
+      await checkList("history");
+      const last = turnReply(turns[2]!.assistant.content);
       await last.scrollIntoViewIfNeeded();
       await expect(last).toBeInViewport();
       await page.evaluate(() => {
@@ -530,11 +571,15 @@ for (const viewport of [
         });
       });
       const row = workspace.locator("div.group").filter({
-        has: page.getByText(turns[2]!.assistant.content, { exact: true }),
+        has: turnReply(turns[2]!.assistant.content),
       });
       await row.hover();
       await row.getByRole("button", { name: "复制", exact: true }).click();
       await expect(page.locator("body")).toHaveAttribute("data-copied", turns[2]!.assistant.content);
+      const listRow = workspace.locator("div.group").filter({ hasText: turns[3]!.assistant.content });
+      await listRow.hover();
+      await listRow.getByRole("button", { name: "复制", exact: true }).click();
+      await expect(page.locator("body")).toHaveAttribute("data-copied", /23 件商品.*10 件.*帆布包.*PX-TEST-109/s);
       await expect(workspace.getByText(/执行过程|已核验完成|复制追踪信息/)).toHaveCount(0);
       const retry = workspace.getByRole("button", { name: "重试", exact: true });
       await expect(retry).toHaveCount(1);
@@ -543,7 +588,7 @@ for (const viewport of [
       }).getByRole("button", { name: "重试", exact: true })).toHaveCount(1);
       for (const { assistant } of turns) {
         const message = workspace.locator("div.group").filter({
-          has: page.getByText(assistant.content, { exact: true }),
+          has: turnReply(assistant.content),
         });
         await expect(message).toHaveCount(1);
         await expect(message.getByRole("button", { name: "重试", exact: true })).toHaveCount(0);

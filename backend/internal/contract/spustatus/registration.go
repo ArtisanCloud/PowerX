@@ -10,7 +10,7 @@ import (
 // Registered requires one active, non-fallback, local adapter for the tenant.
 // The router's actual selection is checked separately at dispatch.
 func (o Operation) Registered(reg model.CapabilityRegistration, tenant string, now time.Time) bool {
-	if reg.ID == 0 || reg.DeletedAt.Valid || reg.TenantUUID != tenant || reg.CapabilityID != o.ID || reg.ContractRef != ContractVersion ||
+	if reg.ID == 0 || reg.DeletedAt.Valid || reg.TenantUUID != tenant || reg.CapabilityID != o.ID || reg.ContractRef != o.ToolVersion() ||
 		reg.Status != "published" || reg.PublishedAt == nil || reg.PublishedAt.IsZero() || reg.PublishedAt.After(now) ||
 		reg.FallbackPlanID != nil || len(reg.Adapters) != 1 {
 		return false

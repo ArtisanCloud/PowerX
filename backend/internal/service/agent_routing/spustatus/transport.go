@@ -3,7 +3,11 @@ package spustatus
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"net"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 
@@ -17,7 +21,8 @@ import (
 // Request is constructed only after the catalog, tenant adapter and operation
 // binding have been checked. No URL, identity assertion or headers are inputs.
 type Request struct {
-	ID, Code, ObjectVersion          string
+	ID, Version, Code, ObjectVersion string
+	Limit                            int
 	Tenant, Agent, Operation, Object uuid.UUID
 }
 
@@ -39,7 +44,14 @@ func NewForwarder(issuer, secret string) *Forwarder {
 }
 
 func (r Request) body() ([]byte, error) {
-	if r.Operation == uuid.Nil || r.Tenant == uuid.Nil || r.Agent == uuid.Nil || !spu.ValidCode(r.Code) {
+	profile, ok := spu.ForOperation(r.ID, r.Version)
+	if !ok || r.Operation == uuid.Nil || r.Tenant == uuid.Nil || r.Agent == uuid.Nil {
+		return nil, spu.ErrUnavailable
+	}
+	if profile.Read == spu.ListRead {
+		return r.listBody()
+	}
+	if r.Limit != 0 || !spu.ValidCode(r.Code) {
 		return nil, spu.ErrUnavailable
 	}
 	input := map[string]string{"spu_code": r.Code}
@@ -53,28 +65,39 @@ func (r Request) body() ([]byte, error) {
 	if r.ID == spu.Prepare {
 		return json.Marshal(input)
 	}
-	body := map[string]any{"contract_version": 1, "operation_uuid": r.Operation, "resource_version": spu.Version, "inputs": input}
+	body := map[string]any{"contract_version": 1, "operation_uuid": r.Operation, "resource_version": r.Version, "inputs": input}
 	if r.ID == spu.Read {
 		body["object_uuid"], body["object_version"] = r.Object, r.ObjectVersion
 	}
 	return json.Marshal(body)
 }
 
-func (r Request) authorize(ctx context.Context, recheck Recheck) (Access, approval, error) {
+func (r Request) authorize(ctx context.Context, recheck Recheck) (Access, delegation, error) {
 	live, err := recheck(ctx)
 	if err != nil || live.Runtime == nil || live.Tenant != r.Tenant || live.Agent != r.Agent ||
-		live.Proof.PluginID != spu.Plugin || live.Proof.Version != spu.Version || live.Proof.Generation == "" ||
+		live.Proof.PluginID != spu.Plugin || live.Proof.Version != r.Version || live.Proof.Generation == "" ||
 		live.Proof.ImplementationSHA256 != live.Implementation {
-		return Access{}, approval{}, spu.ErrUnavailable
+		return Access{}, delegation{}, spu.ErrUnavailable
+	}
+	profile, ok := spu.ForOperation(r.ID, r.Version)
+	if !ok {
+		return Access{}, delegation{}, spu.ErrUnavailable
+	}
+	if profile.Read == spu.ListRead {
+		grant, err := lookupList(live.Principal, time.Now())
+		if err != nil || r.ID == spu.ListRead && (grant.Reference != r.Object || grant.Version != r.ObjectVersion) {
+			return Access{}, delegation{}, spu.ErrUnavailable
+		}
+		return live, grant, nil
 	}
 	grant, err := lookupApproval(live.Principal, r.Code, time.Now())
-	return live, grant, err
+	return live, delegation{approval: grant}, err
 }
 
 // CheckDisclosure performs no plugin call. Use it before replaying a stored
 // projection so a former grant cannot be reused to retrieve its value.
 func (r Request) CheckDisclosure(ctx context.Context, recheck Recheck) error {
-	if recheck == nil || ctx.Err() != nil || r.ID != spu.Read {
+	if recheck == nil || ctx.Err() != nil || !spu.IsTarget(r.ID) {
 		return spu.ErrUnavailable
 	}
 	_, _, err := r.authorize(ctx, recheck)
@@ -84,7 +107,7 @@ func (r Request) CheckDisclosure(ctx context.Context, recheck Recheck) error {
 // Invoke keeps the service JWT entirely inside the pinned transport. The
 // authorization decision is short-lived and checked again before disclosure.
 func (f *Forwarder) Invoke(ctx context.Context, r Request, recheck Recheck) (map[string]any, error) {
-	op, ok := spu.Lookup(r.ID)
+	op, ok := spu.LookupAt(r.ID, r.Version)
 	if !ok || f == nil || f.issuer == "" || len(f.key) == 0 || recheck == nil || ctx.Err() != nil {
 		return nil, spu.ErrUnavailable
 	}
@@ -109,16 +132,25 @@ func (f *Forwarder) Invoke(ctx context.Context, r Request, recheck Recheck) (map
 		return nil, spu.ErrUnavailable
 	}
 	claims := jwt.MapClaims{
-		"iss": f.issuer, "sub": "powerx:business-routing", "aud": []string{"plugin:" + spu.Plugin},
+		"iss": f.issuer, "sub": subject, "aud": []string{"plugin:" + spu.Plugin},
 		"tid": grant.Tenant.String(), "plats": []string{"service"}, "iat": now.Unix(), "exp": expiry.Unix(),
 		"permission_codes": []string{op.LocalPermission},
 	}
-	if op.ID != spu.Prepare {
-		claims["business_routing"] = map[string]any{
+	if op.Role != "prepare" {
+		proof := map[string]any{
 			"agent_key": spu.AgentKey, "agent_uuid": grant.Agent.String(), "user_uuid": grant.User.String(),
 			"capability_id": op.ID, "operation_uuid": r.Operation.String(), "body_sha256": spu.Digest(body),
-			"granted_spu_code": grant.Code, "user_allowed": true, "agent_allowed": true,
+			"user_allowed": true, "agent_allowed": true,
 		}
+		if grant.Kind == "" {
+			proof["granted_spu_code"] = grant.Code
+		} else {
+			proof["tenant_uuid"] = grant.Tenant.String()
+			proof["scope_uuid"], proof["scope_revision"] = grant.Reference.String(), grant.RevisionNumber
+			proof["scope_kind"], proof["granted_spu_uuids"] = grant.Kind, grant.IDs
+			proof["user_all"], proof["agent_all"] = grant.Kind == "tenant", grant.Kind == "tenant"
+		}
+		claims["business_routing"] = proof
 	}
 	bearer, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(f.key)
 	if err != nil {
@@ -126,16 +158,36 @@ func (f *Forwarder) Invoke(ctx context.Context, r Request, recheck Recheck) (map
 	}
 	send, cancel := context.WithDeadline(ctx, expiry)
 	defer cancel()
-	raw, err := live.Runtime.InvokePinnedHTTP(send, live.Proof, plugin_mgr.PinnedHTTPRequest{
+	input := plugin_mgr.PinnedHTTPRequest{
 		Method: http.MethodPost, Path: spu.HTTPBase + op.Path(), Body: body,
 		Headers: map[string]string{"Authorization": "Bearer " + bearer},
-	})
-	if err != nil || len(raw) > 4096 || send.Err() != nil {
+	}
+	stillAllowed := func() bool {
+		again, latest, err := r.authorize(send, recheck)
+		return err == nil && reflect.DeepEqual(latest, grant) && again.Proof == live.Proof &&
+			send.Err() == nil && time.Now().Before(expiry)
+	}
+	raw, err := live.Runtime.InvokePinnedHTTP(send, live.Proof, input)
+	// Only this pinned, read-only operation guarantees same-operation
+	// replay. A truncated/lost response gets one recovery attempt within
+	// the original deadline. Do not retry an HTTP rejection or bad receipt.
+	var network net.Error
+	if r.ID == spu.ListRead && send.Err() == nil &&
+		(errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) || errors.As(err, &network)) && stillAllowed() {
+		raw, err = live.Runtime.InvokePinnedHTTP(send, live.Proof, input)
+	}
+	maxResult := 4096
+	if r.ID == spu.ListRead {
+		maxResult = 32 << 10
+	}
+	if err != nil || len(raw) > maxResult || send.Err() != nil {
 		return nil, spu.ErrUnavailable
 	}
-	again, latest, err := r.authorize(send, recheck)
-	if err != nil || latest != grant || again.Proof != live.Proof || send.Err() != nil || !time.Now().Before(expiry) {
+	if !stillAllowed() {
 		return nil, spu.ErrUnavailable
+	}
+	if grant.Kind != "" {
+		return r.listResult(raw, grant)
 	}
 	return r.result(raw)
 }

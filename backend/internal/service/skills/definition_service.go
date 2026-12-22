@@ -244,7 +244,7 @@ func (s *DefinitionService) PublishCurrentRevision(ctx context.Context, in Publi
 		return nil, nil, fmt.Errorf("skill.definition_decode_failed: %w", err)
 	}
 	check := DependencyCheckInput{TenantUUID: in.TenantUUID, Stage: DependencyPublish, Definition: definition}
-	if nestedManifestMap(definition, "executor")["capability_id"] == spu.Read {
+	if target, _ := nestedManifestMap(definition, "executor")["capability_id"].(string); spu.IsTarget(target) {
 		draft, err := s.repo.GetDraft(ctx, in.TenantUUID, in.DraftUUID)
 		if err != nil {
 			return nil, nil, err

@@ -96,6 +96,11 @@ export function businessReplyKey(meta: Record<string, any>): string | undefined 
 // companion and localizes the approved message, without dispatching actions.
 const nextSteps: Record<string, string> = {
   result: "none",
+  productList: "none",
+  productListLimit: "checkInput",
+  productListUnsupported: "checkInput",
+  productListUnavailable: "review",
+  productListUnverified: "review",
   empty: "adjustFilters",
   unavailable: "review",
   unsupported: "rephrase",
@@ -136,7 +141,74 @@ function hasFailure(meta: Record<string, any>) {
     ["failed", "cancelled"].includes(meta.status);
 }
 
-function businessLines(meta: Record<string, any>, reply: any, t: (key: string) => string) {
+type Translate = (key: string, params?: Record<string, string | number>) => string;
+type ProductRow = {
+  name: string;
+  code: string;
+  status: string;
+  updated: string;
+  timeLabel: string;
+};
+type ProductList = { title: string; subtitle: string; rows: ProductRow[] };
+type BusinessView = { text: string; list?: ProductList };
+
+function validProductText(value: unknown, limit: number): value is string {
+  return typeof value === "string" && value.length <= limit * 2 && !!value.trim() &&
+    Array.from(value).length <= limit &&
+    !/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029\ufffd]/u.test(value);
+}
+
+// Match the UTC RFC3339Nano wire format. JS dates truncate sub-millisecond
+// digits, so retain the whole fraction when checking order.
+function updateKey(value: unknown) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{0,8}[1-9])?Z$/.test(value) ||
+      value === "0001-01-01T00:00:00Z") return;
+  const stamp = value.slice(0, 19);
+  const date = new Date(stamp + "Z");
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 19) !== stamp) return;
+  return stamp + value.slice(20, -1).padEnd(9, "0");
+}
+
+const productStatus = {
+  draft: "productDraft", reviewing: "productReviewing", published: "productPublished",
+};
+
+function productView(page: any, t: Translate): BusinessView | undefined {
+  if (!exactFields(page, ["total", "count_only", "items"]) || !Number.isSafeInteger(page.total) ||
+      page.total < 0 || typeof page.count_only !== "boolean" || !Array.isArray(page.items) ||
+      page.items.length > Math.min(10, page.total) ||
+      (page.items.length === 0) !== (page.count_only || page.total === 0)) return;
+  const prefix = "agent.chat.businessReply.";
+  if (!page.total) return { text: t(prefix + "productEmpty") };
+  const title = t(prefix + "productTotal", { total: page.total });
+  if (page.count_only) return { text: title };
+  const subtitle = t(prefix + "productLatest", { shown: page.items.length });
+  const rows: ProductRow[] = [];
+  let previous = "";
+  const local = new Intl.DateTimeFormat("sv-SE", {
+    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  });
+  for (const item of page.items) {
+    if (!exactFields(item, ["name", "spu_code", "status", "updated_at"]) ||
+        !validProductText(item.name, 255) || !validProductText(item.spu_code, 120) ||
+        item.spu_code.trim() !== item.spu_code || typeof item.status !== "string" ||
+        !Object.prototype.hasOwnProperty.call(productStatus, item.status)) return;
+    const stamp = updateKey(item.updated_at);
+    if (!stamp || (previous && stamp > previous)) return;
+    previous = stamp;
+    const time = local.format(new Date(stamp.slice(0, 19) + "Z"));
+    rows.push({
+      name: item.name, code: item.spu_code, updated: item.updated_at,
+      status: t(prefix + productStatus[item.status as keyof typeof productStatus]),
+      timeLabel: t(prefix + "productUpdated", { time }),
+    });
+  }
+  const text = [title + " " + subtitle, ...rows.map((row, i) =>
+    `${i + 1}. ${row.name} (${row.code}) · ${row.status} · ${row.timeLabel}`)].join("\n");
+  return { text, list: { title, subtitle, rows } };
+}
+
+function businessLines(meta: Record<string, any>, reply: any, t: Translate): BusinessView | undefined {
   const envelope = meta.responseEnvelope ?? meta.response_envelope;
   if (hasFailure(meta) || !isAgentResponseEnvelope(envelope) ||
       envelope.schema !== "powerx.agent.response/v4" || envelope.kind !== "analysis" ||
@@ -164,22 +236,30 @@ function businessLines(meta: Record<string, any>, reply: any, t: (key: string) =
     if (barrier.status !== "completed" || barrier.reason_code !== "routing.reply." + reply.outcome) return;
   } else if (meta.response_plan?.reason !== "routing." + reply.outcome) return;
   const lines: string[] = [];
+  let list: ProductList | undefined;
   let finished = 0;
   for (const [i, item] of reply.items.entries()) {
     const record = p.reported[i];
     const goal = "goal_" + String(i + 1).padStart(2, "0");
-    if (!exactFields(item, ["goal", "kind", "next"]) || item.goal !== goal ||
+    const isList = item?.kind === "productList";
+    const keys = isList ? ["goal", "kind", "next", "products"] : ["goal", "kind", "next"];
+    if (!exactFields(item, keys) || item.goal !== goal ||
         typeof item.kind !== "string" || !Object.prototype.hasOwnProperty.call(nextSteps, item.kind) ||
         item.next !== nextSteps[item.kind]) return;
-    const verified = item.kind === "result" || item.kind === "empty";
+    const page = isList ? productView(item.products, t) : undefined;
+    if (isList && !page) return;
+    if (page && reply.items.length === 1) list = page.list;
+    const verified = isList || item.kind === "result" || item.kind === "empty";
     if (verified) finished++;
-    const count = verified ? "1" : "0";
-    if (!record || record.key !== "verified_" + goal || record.scope !== "已核验完成" ||
-        record.unit !== "项" || record.kind !== "quantity" || record.value !== count ||
+    const count = isList ? String(item.products.total) : verified ? "1" : "0";
+    const scope = isList ? "当前可见商品" : "已核验完成";
+    const unit = isList ? "件" : "项";
+    if (!record || record.key !== (isList ? "visible_" : "verified_") + goal || record.scope !== scope ||
+        record.unit !== unit || record.kind !== "quantity" || record.value !== count ||
         record.source?.literal !== count || record.source.pointer !== "/" + record.key ||
-        record.source.quote !== "已核验完成 " + count + " 项" ||
+        record.source.quote !== [scope, count, unit].join(" ") || (isList && record.label !== scope) ||
         typeof record.label !== "string" || !record.label.trim()) return;
-    const line = item.kind === "result" ? record.label : t("agent.chat.businessReply." + item.kind);
+    const line = page?.text ?? (item.kind === "result" ? record.label : t("agent.chat.businessReply." + item.kind));
     lines.push(reply.items.length === 1 ? line : `${i + 1}. ${line}`);
   }
   // A request for input cannot hide an uncertain operation.
@@ -187,21 +267,25 @@ function businessLines(meta: Record<string, any>, reply: any, t: (key: string) =
   const has = (...values: string[]) => kinds.some(kind => values.includes(kind));
   let expected = "blocked";
   if (finished) {
-    expected = kinds.every(kind => ["result", "empty", "skipped"].includes(kind))
+    expected = kinds.every(kind => ["result", "productList", "empty", "skipped"].includes(kind))
       ? "completed" : "partial";
-  } else if (has("unknown", "busy", "duplicate")) expected = "unknown";
+  } else if (has("unknown", "busy", "duplicate", "productListUnverified")) expected = "unknown";
   else if (has("confirm", "ambiguous", "missingInput", "spuCodeRequired")) expected = "needs_input";
   else if (has("approval")) expected = "awaiting_approval";
   if (reply.outcome !== expected) return;
-  return lines.join("\n");
+  return { text: lines.join("\n"), list };
 }
 
-export function renderBusinessReply(meta: Record<string, any>, t: (key: string) => string) {
+export function businessReplyView(meta: Record<string, any>, t: Translate): BusinessView | undefined {
   if (!meta || typeof meta !== "object") return;
   if ("businessReply" in meta || "business_reply" in meta)
     return businessLines(meta, meta.businessReply ?? meta.business_reply, t);
   // Only legacy history lacks the v1 companion. A malformed new reply must
   // never be silently downgraded to the old guess based on a single task.
   const key = businessReplyKey(meta);
-  return key ? t(key) : undefined;
+  return key ? { text: t(key) } : undefined;
+}
+
+export function renderBusinessReply(meta: Record<string, any>, t: Translate) {
+  return businessReplyView(meta, t)?.text;
 }

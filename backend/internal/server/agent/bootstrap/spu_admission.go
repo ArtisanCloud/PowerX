@@ -34,8 +34,9 @@ import (
 )
 
 // StatusAdmission 仅接入 Core 已审核的版本。没有授予权限、修改 Agent、
-// 上传路由、指定任意路径或替换已有版本的入口。
+// 上传路由或指定任意路径的入口。仅允许从已审核的 0.4.15 单件合同升级。
 type StatusAdmission struct {
+	SkillID  string
 	DB       *gorm.DB
 	Registry *routing.Registry
 	Media    *mediamgr.MediaManager
@@ -74,12 +75,16 @@ type StatusChange struct {
 
 type statusPlan struct {
 	StatusReview
-	scope    routing.Scope
-	source   routing.Source
-	catalog  *catalog.SPURegistration
-	member   string
-	files    map[string][]byte
-	manifest map[string]any
+	spec        spu.Profile
+	root        string
+	previous    *skillmodel.SkillDefinitionDraft
+	publication *routing.SPUPublication
+	scope       routing.Scope
+	source      routing.Source
+	catalog     *catalog.SPURegistration
+	member      string
+	files       map[string][]byte
+	manifest    map[string]any
 }
 
 func validDigest(value string) bool {
@@ -109,45 +114,51 @@ func (s StatusAdmission) plan(ctx context.Context, image string) (*statusPlan, e
 	}
 	tenant := reqctx.GetTenantUUID(ctx)
 	db := s.DB.WithContext(ctx)
+	skillID := s.SkillID
+	if skillID == "" {
+		skillID = spu.Skill
+	}
 	p := &statusPlan{StatusReview: StatusReview{Tenant: tenant, Env: reqctx.GetEnv(ctx), Implementation: image,
-		Plugin: spu.Plugin, Version: spu.Version, Skill: spu.Skill, AgentKey: spu.AgentKey, Checksum: spu.SkillChecksum,
+		Plugin: spu.Plugin, Skill: skillID, AgentKey: spu.AgentKey,
 		Capabilities: make(map[string]uuid.UUID)}, member: member.UUID.String()}
 	p.scope = routing.Scope{Tenant: uuid.MustParse(tenant), Env: p.Env}
 	plugin, err := (routingDirectory{}).active(ctx, db, p.scope, spu.Plugin)
+	spec, known := spu.ForSkill(p.Skill, plugin.Version)
 	var installed install.Installation
-	if err != nil || plugin.Version != spu.Version || !plugin.Runtime.PinExecutable || plugin.Endpoints.HTTPBasePath != spu.HTTPBase ||
+	if err != nil || !known || plugin.Version == spu.ListVersion && image != spu.ListImage || !plugin.Runtime.PinExecutable || plugin.Endpoints.HTTPBasePath != spu.HTTPBase ||
 		db.Select("uuid", "version", "installed_revision").Where("tenant_uuid = ? AND plugin_id = ? AND status = ?", tenant, spu.Plugin, "succeeded").
 			Order("id DESC").Take(&installed).Error != nil || installed.UUID == uuid.Nil ||
-		installed.Version != spu.Version || installed.InstalledRevision != plugin.Revision {
+		installed.Version != spec.Version || installed.InstalledRevision != plugin.Revision {
 		return nil, routing.ErrDependency
 	}
+	p.spec, p.Version, p.Checksum, p.root = spec, spec.Version, spec.Checksum(), plugin.Paths.Root
 	runtime, ok := plugin_mgr.CurrentPluginManager().(plugin_mgr.PinnedHTTPRuntime)
 	if !ok {
 		return nil, routing.ErrDependency
 	}
-	proof, err := runtime.PinHTTP(ctx, spu.Plugin, spu.Version, image)
-	if err != nil || proof.Generation == "" || proof.ImplementationSHA256 != image || proof.PluginID != spu.Plugin || proof.Version != spu.Version {
+	proof, err := runtime.PinHTTP(ctx, spu.Plugin, spec.Version, image)
+	if err != nil || proof.Generation == "" || proof.ImplementationSHA256 != image || proof.PluginID != spu.Plugin || proof.Version != spec.Version {
 		return nil, routing.ErrDependency
 	}
 	p.Installation, p.Revision = installed.UUID, installed.InstalledRevision
 	p.source = routing.Source{Kind: "plugin", Namespace: spu.Plugin, ID: p.Installation}
-	p.catalog, err = catalog.ReviewSPURegistration(plugin.Paths.Root)
+	p.catalog, err = catalog.ReviewSPUSkill(plugin.Paths.Root, p.Skill, p.Version)
 	if err != nil {
 		return nil, routing.ErrDependency
 	}
-	p.files, err = spu.ReviewedSkillFiles(plugin.Paths.Root)
+	p.files, err = spec.ReviewedSkillFiles(plugin.Paths.Root)
 	if err != nil {
 		return nil, routing.ErrDependency
 	}
-	record, err := skillrepo.NewSkillRegistryRepository(db).GetLatestPublished(ctx, spu.Skill)
+	record, err := skillrepo.NewSkillRegistryRepository(db).GetLatestPublished(ctx, spec.Skill)
 	if err != nil || record.UUID == uuid.Nil || record.Source != skillmodel.SkillSourcePlugin || record.PublishedAt == nil ||
-		record.PublishedAt.After(time.Now()) || !spu.RegistryManifest(record.Version, record.BundleURI, record.Checksum, record.ManifestJSON) ||
+		record.PublishedAt.After(time.Now()) || !record.IsLatestPublished || !spec.RegistryManifest(record.Version, record.BundleURI, record.Checksum, record.ManifestJSON) ||
 		json.Unmarshal(record.ManifestJSON, &p.manifest) != nil {
 		return nil, routing.ErrDependency
 	}
 	pins := []any{p.member, member.UserUUID, plugin.ActivationID, proof.Generation, record.UUID, record.Checksum}
-	registered := 0
-	for _, op := range spu.Operations() {
+	registered, upgrades := 0, 0
+	for _, op := range spec.Operations() {
 		permission, err := catalog.SPUPermission(ctx, db, op)
 		if err != nil {
 			return nil, routing.ErrDependency
@@ -162,8 +173,16 @@ func (s StatusAdmission) plan(ctx context.Context, image string) (*statusPlan, e
 		if errors.Is(capErr, gorm.ErrRecordNotFound) && errors.Is(regErr, gorm.ErrRecordNotFound) {
 			continue
 		}
-		if capErr != nil || !op.Matches(&cap) {
+		if capErr != nil {
 			return nil, routing.ErrConflict
+		}
+		if !op.Matches(&cap) {
+			previous, ok := spu.LookupAt(op.ID, spu.Version)
+			if p.Version != spu.ListVersion || !ok || !previous.Matches(&cap) || regErr != nil {
+				return nil, routing.ErrConflict
+			}
+			upgrades++
+			op = previous
 		}
 		hash, err := catalog.RoutingBindingDigest(&cap)
 		if err != nil {
@@ -181,9 +200,11 @@ func (s StatusAdmission) plan(ctx context.Context, image string) (*statusPlan, e
 		registered++
 	}
 	switch {
-	case registered == 0 && (len(p.Capabilities) == 0 || len(p.Capabilities) == len(spu.Operations())):
+	case upgrades > 0 && upgrades != len(spec.Operations()):
+		return nil, routing.ErrConflict
+	case upgrades == len(spec.Operations()), registered == 0 && (len(p.Capabilities) == 0 || len(p.Capabilities) == len(spec.Operations())):
 		p.Stage = "capabilities"
-	case registered == len(spu.Operations()):
+	case registered == len(spec.Operations()):
 		if err := s.stage(ctx, db, p); err != nil {
 			return nil, err
 		}
@@ -200,11 +221,11 @@ func (s StatusAdmission) plan(ctx context.Context, image string) (*statusPlan, e
 
 func (s StatusAdmission) stage(ctx context.Context, db *gorm.DB, p *statusPlan) error {
 	defs := skillrepo.NewSkillDefinitionRepository(db)
-	draft, err := defs.GetDraftBySkillID(ctx, p.Tenant, spu.Skill)
+	draft, err := defs.GetDraftBySkillID(ctx, p.Tenant, p.Skill)
 	if errors.Is(err, skillrepo.ErrSkillDefinitionDraftNotFound) {
 		var count int64
 		if err := db.Model(&capmodel.CapabilityContract{}).Where("tenant_uuid = ? AND capability_key = ? AND version = ?",
-			p.Tenant, spu.Read, spu.ContractVersion).Count(&count).Error; err != nil || count != 0 {
+			p.Tenant, p.spec.Read, p.spec.Operations()[2].ToolVersion()).Count(&count).Error; err != nil || count != 0 {
 			return routing.ErrConflict
 		}
 		p.Stage = "definition"
@@ -214,13 +235,24 @@ func (s StatusAdmission) stage(ctx context.Context, db *gorm.DB, p *statusPlan) 
 		return routing.ErrConflict
 	}
 	rev, err := defs.GetCurrentRevision(ctx, p.Tenant, draft.UUID.String())
-	if err != nil || draft.CurrentRevisionUUID != rev.UUID.String() || rev.Status != skillmodel.SkillDefinitionRevisionStatusPublished ||
-		rev.PublishedChecksum != spu.SkillChecksum {
+	if err != nil || draft.CurrentRevisionUUID != rev.UUID.String() || rev.Status != skillmodel.SkillDefinitionRevisionStatusPublished {
 		return routing.ErrConflict
 	}
 	tool, err := spu.ParseDefinition(rev.DefinitionJSON)
-	if err != nil || tool.Binding.ImplementationSHA256 != p.Implementation ||
-		tool.Binding.CapabilityUUID != p.Capabilities[spu.Read].String() {
+	if err != nil || tool.ToolKey != p.spec.Read || tool.Binding.CapabilityUUID != p.Capabilities[p.spec.Read].String() {
+		return routing.ErrConflict
+	}
+	source, err := defs.GetPackageSource(ctx, p.Tenant, draft.PackageSourceUUID)
+	if err != nil || source.SourceKind != skillmodel.SkillPackageSourceExternalImport ||
+		source.Checksum != rev.PublishedChecksum || source.ArtifactURI != rev.PublishedArtifactURI {
+		return routing.ErrConflict
+	}
+	if p.Version == spu.ListVersion && p.Skill == spu.Skill && tool.Binding.ProviderVersion == spu.Version &&
+		rev.PublishedChecksum == spu.SkillChecksum {
+		p.previous, p.Stage, p.Definition = draft, "definition", rev.UUID.String()
+		return nil
+	}
+	if tool.Binding.ProviderVersion != p.Version || tool.Binding.ImplementationSHA256 != p.Implementation || rev.PublishedChecksum != p.Checksum {
 		return routing.ErrConflict
 	}
 	uri, err := s.skillObject(ctx, p, false)
@@ -245,12 +277,35 @@ func (s StatusAdmission) stage(ctx context.Context, db *gorm.DB, p *statusPlan) 
 	if ag.Status != agentmodel.AgentStatusActive {
 		return nil
 	}
-	if _, err := skills.CheckSPUStatusSkill(ctx, db, ag); err != nil {
+	if _, err := skills.CheckSPUSkill(ctx, db, ag, p.spec); err != nil {
 		return nil
 	}
-	active, err := s.Registry.ReviewInitialPublication(ctx, p.scope, p.source, p.files[spu.RoutingPath])
-	if err != nil {
-		return err
+	var active routing.Activation
+	if p.Version == spu.ListVersion {
+		status, _ := spu.ForSkill(spu.Skill, p.Version)
+		list, _ := spu.ForSkill(spu.ListSkill, p.Version)
+		other := list
+		if p.Skill == spu.ListSkill {
+			other = status
+		}
+		if _, err := skills.CheckSPUSkill(ctx, db, ag, other); err != nil {
+			return nil
+		}
+		files, err := other.ReviewedSkillFiles(p.root)
+		if err != nil {
+			return routing.ErrDependency
+		}
+		p.files[other.RoutingPath()] = files[other.RoutingPath()]
+		p.publication, err = s.Registry.ReviewSPUPublication(ctx, p.scope, p.source, p.files[status.RoutingPath()], p.files[list.RoutingPath()])
+		if err != nil {
+			return err
+		}
+		active = p.publication.Activation
+	} else {
+		active, err = s.Registry.ReviewInitialPublication(ctx, p.scope, p.source, p.files[p.spec.RoutingPath()])
+		if err != nil {
+			return err
+		}
 	}
 	p.Stage, p.Generation, p.RouteDigest = "routing", active.Generation, active.Digest
 	if active.Revision != uuid.Nil {
@@ -301,14 +356,19 @@ func (s StatusAdmission) Apply(ctx context.Context, change StatusChange) (Status
 			return StatusReview{}, err
 		}
 		svc := capability.NewContractService(s.DB, contract.NewValidator(contract.ValidatorOptions{}), s.Audit)
-		err = svc.PublishInitialSPUStatus(ctx, func(tx *gorm.DB, published *capability.Contract) error {
+		err = svc.PublishSPU(ctx, p.Skill, p.Version, func(tx *gorm.DB, published *capability.Contract) error {
 			return p.publishSkill(ctx, tx, published.ContractUUID, uri)
 		})
 		if err != nil {
 			return StatusReview{}, err
 		}
 	case "routing":
-		result, err := s.Registry.Publish(ctx, p.scope, p.source, p.Generation, p.files[spu.RoutingPath])
+		var result routing.Activation
+		if p.publication != nil {
+			result, err = s.Registry.PublishSPU(ctx, p.publication)
+		} else {
+			result, err = s.Registry.Publish(ctx, p.scope, p.source, p.Generation, p.files[p.spec.RoutingPath()])
+		}
 		if err != nil {
 			return StatusReview{}, err
 		}
@@ -327,28 +387,33 @@ func (p *statusPlan) publishSkill(ctx context.Context, tx *gorm.DB, contractID, 
 	description, _ := p.manifest["description"].(string)
 	source, err := svc.CreatePackageSource(ctx, skills.CreatePackageSourceInput{
 		TenantUUID: p.Tenant, SourceKind: skillmodel.SkillPackageSourceExternalImport, ArtifactURI: uri, SourceRef: p.Revision,
-		Checksum: spu.SkillChecksum, ContentType: "text/markdown", CreatedByMemberUUID: p.member,
+		Checksum: p.Checksum, ContentType: "text/markdown", CreatedByMemberUUID: p.member,
 		StandardManifest: map[string]any{"name": title, "description": description},
 	})
 	if err != nil {
 		return err
 	}
-	draft, _, err := svc.CreateDraft(ctx, skills.CreateDefinitionDraftInput{
-		TenantUUID: p.Tenant, AuthorMemberUUID: p.member, PackageSourceUUID: source.UUID.String(), SourceKind: source.SourceKind,
-		SkillID: spu.Skill, DisplayNameI18n: map[string]string{"zh-CN": title}, DescriptionI18n: map[string]string{"zh-CN": description},
-		InitialDraftStatus: skillmodel.SkillDefinitionDraftStatusInstructionOnly,
-		Definition:         map[string]any{"schema": skills.SkillDefinitionSchemaV2, "executor": map[string]any{"type": "instruction_only"}},
-	})
+	draft := p.previous
+	if draft != nil {
+		err = skillrepo.NewSkillDefinitionRepository(tx).ChangePublishedSource(ctx, draft, source)
+	} else {
+		draft, _, err = svc.CreateDraft(ctx, skills.CreateDefinitionDraftInput{
+			TenantUUID: p.Tenant, AuthorMemberUUID: p.member, PackageSourceUUID: source.UUID.String(), SourceKind: source.SourceKind,
+			SkillID: p.Skill, DisplayNameI18n: map[string]string{"zh-CN": title}, DescriptionI18n: map[string]string{"zh-CN": description},
+			InitialDraftStatus: skillmodel.SkillDefinitionDraftStatusInstructionOnly,
+			Definition:         map[string]any{"schema": skills.SkillDefinitionSchemaV2, "executor": map[string]any{"type": "instruction_only"}},
+		})
+	}
 	if err != nil {
 		return err
 	}
-	definition := spu.Definition(spu.Tool(p.Capabilities[spu.Read].String(), contractID, p.Implementation))
-	_, _, err = svc.AppendRevision(ctx, p.Tenant, draft.UUID.String(), p.member, definition, "绑定已审核的商品状态路由", "")
+	definition := spu.Definition(p.spec.Tool(p.Capabilities[p.spec.Read].String(), contractID, p.Implementation))
+	_, _, err = svc.AppendRevision(ctx, p.Tenant, draft.UUID.String(), p.member, definition, "绑定已审核的电商只读路由", "")
 	if err != nil {
 		return err
 	}
 	_, _, err = svc.PublishCurrentRevision(ctx, skills.PublishDefinitionInput{TenantUUID: p.Tenant, UpdatedByMemberUUID: p.member,
-		DraftUUID: draft.UUID.String(), ArtifactURI: source.ArtifactURI, Checksum: spu.SkillChecksum})
+		DraftUUID: draft.UUID.String(), ArtifactURI: source.ArtifactURI, Checksum: p.Checksum})
 	return err
 }
 
@@ -358,7 +423,7 @@ func (s StatusAdmission) skillObject(ctx context.Context, p *statusPlan, create 
 	if err != nil {
 		return "", routing.ErrDependency
 	}
-	key := "skill-packages/" + p.Tenant + "/" + spu.Skill + "/" + spu.SkillSHA256 + "/SKILL.md"
+	key := "skill-packages/" + p.Tenant + "/" + p.Skill + "/" + p.spec.SkillSHA256 + "/SKILL.md"
 	uri, bucket := "local://"+key, ""
 	switch name {
 	case "local":
@@ -371,7 +436,7 @@ func (s StatusAdmission) skillObject(ctx context.Context, p *statusPlan, create 
 	default:
 		return "", routing.ErrDependency
 	}
-	expected := p.files[spu.SkillPath+"SKILL.md"]
+	expected := p.files[p.spec.Path+"SKILL.md"]
 	input := media.GetObjectInput{Bucket: bucket, ObjectKey: key}
 	obj, err := s.Media.Get(ctx, name, input)
 	if create && errors.Is(err, media.ErrNotFound) {

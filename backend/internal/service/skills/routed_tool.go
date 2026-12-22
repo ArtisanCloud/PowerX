@@ -19,8 +19,9 @@ import (
 
 func (p *pluginToolRuntime) checkRouted(ctx context.Context, in DependencyCheckInput, tool ToolDependencyV2, snap *skillrepo.ToolCapabilitySnapshot) error {
 	fail := func() error { return dependencyError(in, "skill.tool_protocol_unavailable", tool.DependencyKey, nil) }
-	op, ok := spu.Lookup(tool.ToolKey)
-	if !ok || op.ID != spu.Read || snap == nil || !op.Matches(&snap.Record) || !op.Registered(snap.Registration, in.TenantUUID, time.Now()) ||
+	spec, known := spu.ForOperation(tool.ToolKey, tool.Binding.ProviderVersion)
+	op, ok := spu.LookupAt(tool.ToolKey, tool.Binding.ProviderVersion)
+	if !known || !ok || op.ID != spec.Read || snap == nil || !op.Matches(&snap.Record) || !op.Registered(snap.Registration, in.TenantUUID, time.Now()) ||
 		!snap.Contract.ToolGrantRequired || snap.Contract.SecurityScope != op.Permission() || len(snap.Contract.IOSchemas) != 2 ||
 		len(snap.Contract.TransportProfiles) != 1 || p == nil || p.plugins == nil {
 		return fail()
@@ -41,12 +42,15 @@ func (p *pluginToolRuntime) checkRouted(ctx context.Context, in DependencyCheckI
 		return fail()
 	}
 	plugin, err := manager.Get(ctx, spu.Plugin)
-	if err != nil || plugin.ID != spu.Plugin || plugin.Version != spu.Version || plugin.State != plugin_mgr.StateEnabled ||
+	if err != nil || plugin.ID != spu.Plugin || plugin.Version != spec.Version || plugin.State != plugin_mgr.StateEnabled ||
 		plugin.Revision == "" || plugin.ActivationID == "" || !plugin.Runtime.PinExecutable ||
 		plugin.Endpoints.HTTPBasePath != spu.HTTPBase || plugin.Paths.Root == "" {
 		return fail()
 	}
-	if _, err := spu.VerifyAssets(plugin.Paths.Root); err != nil || spu.VerifySkill(plugin.Paths.Root) != nil {
+	if _, err := spu.VerifyPackage(plugin.Paths.Root, plugin.Version); err != nil {
+		return fail()
+	}
+	if _, err := spec.ReviewedSkillFiles(plugin.Paths.Root); err != nil {
 		return fail()
 	}
 	proof, err := runtime.PinHTTP(ctx, plugin.ID, plugin.Version, tool.Binding.ImplementationSHA256)
@@ -72,6 +76,11 @@ type RoutedSkill struct {
 // definition. Only the business router can consume this kind of dependency.
 // It never launches a tool and never derives an auxiliary grant from read.
 func CheckSPUStatusSkill(ctx context.Context, db *gorm.DB, ag *agentmodel.Agent) (RoutedSkill, error) {
+	spec, _ := spu.ForSkill(spu.Skill, spu.Version)
+	return CheckSPUSkill(ctx, db, ag, spec)
+}
+
+func CheckSPUSkill(ctx context.Context, db *gorm.DB, ag *agentmodel.Agent, spec spu.Profile) (RoutedSkill, error) {
 	fail := func() (RoutedSkill, error) { return RoutedSkill{}, spu.ErrUnavailable }
 	if db == nil || ag == nil || ag.ID == 0 || ag.UUID == uuid.Nil || ag.Key != spu.AgentKey || ag.Status != agentmodel.AgentStatusActive ||
 		!ag.ManagedByPlugin || ag.OwnerPluginID == nil || *ag.OwnerPluginID != spu.Plugin || ag.TenantUUID == nil ||
@@ -81,14 +90,14 @@ func CheckSPUStatusSkill(ctx context.Context, db *gorm.DB, ag *agentmodel.Agent)
 	tenant := *ag.TenantUUID
 	links, err := agentrepo.NewAgentSkillBindingRepository(db).ListByAgent(ctx, ag.Env, &tenant, ag.ID)
 	if err != nil || !slices.ContainsFunc(links, func(link agentmodel.AgentSkillBinding) bool {
-		return link.SkillID == spu.Skill && link.Enabled
+		return link.SkillID == spec.Skill && link.Enabled
 	}) {
 		return fail()
 	}
-	record, err := skillrepo.NewSkillRegistryRepository(db).GetLatestPublished(ctx, spu.Skill)
-	if err != nil || record.UUID == uuid.Nil || record.Version != spu.Version || record.Source != skillmodel.SkillSourcePlugin ||
+	record, err := skillrepo.NewSkillRegistryRepository(db).GetLatestPublished(ctx, spec.Skill)
+	if err != nil || record.UUID == uuid.Nil || record.Version != spec.Version || record.Source != skillmodel.SkillSourcePlugin ||
 		record.PublishedAt == nil || record.PublishedAt.After(time.Now()) || !record.IsLatestPublished ||
-		!spu.RegistryManifest(record.Version, record.BundleURI, record.Checksum, record.ManifestJSON) {
+		!spec.RegistryManifest(record.Version, record.BundleURI, record.Checksum, record.ManifestJSON) {
 		return fail()
 	}
 	var manifest struct {
@@ -96,29 +105,29 @@ func CheckSPUStatusSkill(ctx context.Context, db *gorm.DB, ag *agentmodel.Agent)
 		Capability string `json:"capability"`
 	}
 	if json.Unmarshal(record.ManifestJSON, &manifest) != nil || ValidatePluginSkillManifest(manifest.PluginSkillManifest) != nil ||
-		manifest.SkillID != spu.Skill || manifest.Provider != spu.Plugin || manifest.Version != spu.Version || manifest.Capability != spu.Read ||
-		manifest.Executor.Type != "capability" || manifest.Executor.Capability != spu.Read || manifest.Executor.PrepareCapability != spu.Prepare ||
-		(len(manifest.ActionCapabilities) != 0 && (len(manifest.ActionCapabilities) != 1 || manifest.ActionCapabilities["lookup"] != spu.Read)) ||
-		manifest.Executor.Method != "" || manifest.Executor.Path != "" || len(manifest.Executor.ActionMap) != 1 || manifest.Executor.ActionMap["lookup"] != spu.Read {
+		manifest.SkillID != spec.Skill || manifest.Provider != spu.Plugin || manifest.Version != spec.Version || manifest.Capability != spec.Read ||
+		manifest.Executor.Type != "capability" || manifest.Executor.Capability != spec.Read || manifest.Executor.PrepareCapability != spec.Prepare ||
+		(len(manifest.ActionCapabilities) != 0 && (len(manifest.ActionCapabilities) != 1 || manifest.ActionCapabilities["lookup"] != spec.Read)) ||
+		manifest.Executor.Method != "" || manifest.Executor.Path != "" || len(manifest.Executor.ActionMap) != 1 || manifest.Executor.ActionMap["lookup"] != spec.Read {
 		return fail()
 	}
 	repo := skillrepo.NewSkillDefinitionRepository(db)
-	draft, err := repo.GetDraftBySkillID(ctx, tenant, spu.Skill)
+	draft, err := repo.GetDraftBySkillID(ctx, tenant, spec.Skill)
 	if err != nil || draft.Status != skillmodel.SkillDefinitionDraftStatusPublished || draft.CurrentRevisionUUID == "" {
 		return fail()
 	}
 	rev, err := repo.GetCurrentRevision(ctx, tenant, draft.UUID.String())
 	if err != nil || rev.DraftUUID != draft.UUID.String() || rev.UUID.String() != draft.CurrentRevisionUUID ||
-		rev.Status != skillmodel.SkillDefinitionRevisionStatusPublished || rev.PublishedChecksum != spu.SkillChecksum || requireObjectURI(rev.PublishedArtifactURI) != nil {
+		rev.Status != skillmodel.SkillDefinitionRevisionStatusPublished || rev.PublishedChecksum != spec.Checksum() || requireObjectURI(rev.PublishedArtifactURI) != nil {
 		return fail()
 	}
 	source, err := repo.GetPackageSource(ctx, tenant, draft.PackageSourceUUID)
-	if err != nil || source.SourceKind != skillmodel.SkillPackageSourceExternalImport || source.Checksum != spu.SkillChecksum ||
+	if err != nil || source.SourceKind != skillmodel.SkillPackageSourceExternalImport || source.Checksum != spec.Checksum() ||
 		source.ArtifactURI != rev.PublishedArtifactURI {
 		return fail()
 	}
 	tool, err := spu.ParseDefinition(rev.DefinitionJSON)
-	if err != nil {
+	if err != nil || tool.ToolKey != spec.Read || tool.Binding.ProviderVersion != spec.Version {
 		return fail()
 	}
 	var definition map[string]any

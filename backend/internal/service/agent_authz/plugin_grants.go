@@ -147,8 +147,9 @@ func (s *Service) pluginSkillGrants(ctx context.Context, ag *agentmodel.Agent) (
 			return nil, ErrCapabilityNotGrantable
 		}
 		if _, reserved := spu.Lookup(tool.ToolKey); reserved {
-			if _, err := spu.ParseDefinition(rev.DefinitionJSON); err != nil || pluginOwner(ag) != spu.Plugin ||
-				ag.Key != spu.AgentKey || link.SkillID != spu.Skill || rev.PublishedChecksum != spu.SkillChecksum {
+			spec, known := spu.ForOperation(tool.ToolKey, tool.Binding.ProviderVersion)
+			if _, err := spu.ParseDefinition(rev.DefinitionJSON); err != nil || !known || pluginOwner(ag) != spu.Plugin ||
+				ag.Key != spu.AgentKey || link.SkillID != spec.Skill || rev.PublishedChecksum != spec.Checksum() {
 				return nil, ErrCapabilityNotGrantable
 			}
 		}
@@ -157,7 +158,7 @@ func (s *Service) pluginSkillGrants(ctx context.Context, ag *agentmodel.Agent) (
 			return nil, err
 		}
 		rec, contract, reg := snap.Record, snap.Contract, snap.Registration
-		if op, reserved := spu.Lookup(tool.ToolKey); reserved && !op.Matches(&rec) {
+		if op, reserved := spu.LookupAt(tool.ToolKey, tool.Binding.ProviderVersion); reserved && !op.Matches(&rec) {
 			return nil, ErrCapabilityNotGrantable
 		}
 		if rec.PluginID != pluginOwner(ag) {

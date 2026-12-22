@@ -234,6 +234,9 @@ func (b *businessExecution) invoke(ctx context.Context, taskID string) (*aschema
 	} else if err := b.updateState(ctx, p); err != nil {
 		return nil, err
 	}
+	// The reply step rereads the authorized projection. Progress, traces
+	// and intermediate task artifacts need no product data.
+	p.Products = nil
 	return &aschema.ExecutionResult{Success: true, StepID: taskID,
 		Data: flowschema.Result{"routing": p}, Metadata: flowschema.Result{"task_id": taskID}}, nil
 }
@@ -283,6 +286,7 @@ func (b *businessExecution) sync(ctx context.Context, sink EventSink, tr *traceR
 		}
 		for _, event := range events {
 			cursor = event.Cursor
+			event.Products = nil
 			attrs := map[string]any{"task_id": event.Goal, "status": event.Status, "reason_code": event.Reason, "result": event, "node_kind": "business_routing", "node_ref": event.Goal}
 			switch event.Status {
 			case "denied", "blocked":

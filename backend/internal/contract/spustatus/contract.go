@@ -1,5 +1,5 @@
-// Package spustatus contains the Core-reviewed adapter for the first
-// PowerXECommerce skill. A plugin cannot select a transport or sign a grant.
+// Package spustatus contains the Core-reviewed adapter for the
+// PowerXECommerce read-only skills. A plugin cannot select a transport or sign a grant.
 package spustatus
 
 import (
@@ -39,7 +39,7 @@ const (
 var ErrUnavailable = errors.New("routing.spu_status_unavailable")
 
 type Operation struct {
-	ID, Role, LocalPermission             string
+	ID, Role, LocalPermission, Version    string
 	DescriptorHash, InputHash, OutputHash string
 }
 
@@ -47,28 +47,28 @@ type Operation struct {
 // grant codes or a replacement set of digests from a plugin catalog.
 func Operations() [3]Operation {
 	return [3]Operation{
-		{Prepare, "prepare", "commerce.spu_status_preparation:read",
+		{Prepare, "prepare", "commerce.spu_status_preparation:read", Version,
 			"7386ead411cf4a0b90c270326a7029141410fca71e48a4409651701e7c1f62b5",
 			"ae13e1a2f602846ffd0b82bcc08d0af5ea67f8f9a73bb0f83c89c03769c79a7c",
 			"1164f9f89b4f8858000dd27203d5d06f688036371cf83fcb1b0495d524e26da3"},
-		{Inspect, "inspect", "commerce.spu_status_inspection:read",
+		{Inspect, "inspect", "commerce.spu_status_inspection:read", Version,
 			"2d8b8bf9d3dc0e42bac449e177d66686bcd0acc1ade17d40f27756cb55e30f99",
 			"7aafea319071ea1a67d45d6bfe92c5f58bd704a764db9d409e2484910d24fddf",
 			"a24952fec17d7e2578a098e00d215c24434220d44fbd1b3951fa13563a66b580"},
-		{Read, "target", "commerce.spu_status:read",
+		{Read, "target", "commerce.spu_status:read", Version,
 			"08bc516d8683a19730f94da5b5538be4687f67738594d71d505e29c97c4630ca",
 			"8fa377fab0bcf1e91a3be1891182e33e1adbe0990a30beffbcea12a927e6e6ec",
 			"75be04bddbf6870c2e9186109b6cd3f9a9d661ef495683e14e0ff3eadae4856b"},
 	}
 }
 
+// Lookup identifies reserved IDs and their permissions, independently of
+// installation. Dispatch and publication must use LookupAt.
 func Lookup(id string) (Operation, bool) {
-	for _, op := range Operations() {
-		if op.ID == id {
-			return op, true
-		}
+	if id == ListPrepare || id == ListInspect || id == ListRead {
+		return LookupAt(id, ListVersion)
 	}
-	return Operation{}, false
+	return LookupAt(id, Version)
 }
 
 func (o Operation) Permission() string { return Plugin + "." + o.LocalPermission }
@@ -82,6 +82,9 @@ func (o Operation) IAM() (module, resource, action string) {
 }
 
 func (o Operation) Path() string {
+	if strings.HasPrefix(o.ID, ListPrefix) {
+		return "/plugin/commerce/spu-list/" + strings.TrimPrefix(o.ID, ListPrefix)
+	}
 	return "/plugin/commerce/spu-status/" + strings.TrimPrefix(o.ID, Prefix)
 }
 func (o Operation) Descriptor() string       { return "contracts/capabilities/" + o.ID + ".yaml" }
@@ -95,6 +98,13 @@ func (o Operation) Policy() map[string]any {
 		"version": 1, "role": o.Role, "permission_code": o.Permission(),
 		"minimum": map[string]any{"effect": "read", "risk": "low", "confirmation": false, "approval": false},
 		"fields":  map[string]any{"spu_code": map[string]any{"type": "string", "required": true}},
+	}
+	if strings.HasPrefix(o.ID, ListPrefix) {
+		route["fields"] = map[string]any{"limit": map[string]any{"type": "number", "required": false}}
+		if o.ID == ListRead {
+			route["inspect_capability_id"] = ListInspect
+			route["public_values"] = map[string]string{"spu_list": "商品列表"}
+		}
 	}
 	if o.ID == Read {
 		route["inspect_capability_id"] = Inspect
@@ -111,13 +121,21 @@ func Digest(raw []byte) string {
 // Assets are read through one confined root. Read bounded files once, and
 // decode the very bytes checked here even if a deployment changes on disk.
 func VerifyAssets(dir string) (map[string][]byte, error) {
+	return VerifyPackage(dir, Version)
+}
+
+func VerifyPackage(dir, version string) (map[string][]byte, error) {
+	ops := PackageOperations(version)
+	if len(ops) == 0 {
+		return nil, ErrUnavailable
+	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, ErrUnavailable
 	}
 	defer root.Close()
-	out := make(map[string][]byte, 3)
-	for _, op := range Operations() {
+	out := make(map[string][]byte, len(ops))
+	for _, op := range ops {
 		for path, hash := range map[string]string{op.Descriptor(): op.DescriptorHash, op.Schema("input"): op.InputHash, op.Schema("output"): op.OutputHash} {
 			raw, err := readAsset(root, path)
 			if err != nil || Digest(raw) != hash {
@@ -154,7 +172,7 @@ func Match(raw []byte, expected any) bool {
 }
 
 func (o Operation) Matches(record *model.CapabilityRecord) bool {
-	if record == nil || record.DeletedAt.Valid || record.UUID == uuid.Nil || record.PluginID != Plugin || record.PluginVersion != Version ||
+	if record == nil || record.DeletedAt.Valid || record.UUID == uuid.Nil || record.PluginID != Plugin || record.PluginVersion != o.Version ||
 		record.CapabilityID != o.ID || record.Status != "published" || record.CapabilitiesHash == "" || record.ProtocolHash == "" ||
 		!Match(record.Protocols, []model.ProtocolBinding{o.Protocol()}) || !Match(record.Policy, o.Policy()) {
 		return false

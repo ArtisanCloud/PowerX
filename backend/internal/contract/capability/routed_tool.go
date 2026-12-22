@@ -8,10 +8,20 @@ import (
 // SPUStatusDraft is a typed input to the normal contract service. A
 // core_internal profile cannot be opted into by a generic plugin.
 func SPUStatusDraft(tenant string) CapabilityContractDraft {
-	tool := spu.Tool("", "", "")
+	spec, _ := spu.ForSkill(spu.Skill, spu.Version)
+	return SPUDraft(tenant, spec)
+}
+
+// SPUDraft pins the immutable V5 schema for the selected installation.
+func SPUDraft(tenant string, spec spu.Profile) CapabilityContractDraft {
+	title, code := "读取获准商品状态", "SPU_STATUS_UNAVAILABLE"
+	if spec.Read == spu.ListRead {
+		title, code = "读取获准商品列表", "SPU_LIST_UNAVAILABLE"
+	}
+	tool := spec.Tool("", "", "")
 	return CapabilityContractDraft{
-		TenantUUID: tenant, CapabilityKey: spu.Read, Version: spu.ContractVersion, ProviderID: spu.Plugin,
-		DisplayName: "读取获准商品状态", SecurityScope: tool.Permission.Code, ToolGrantRequired: true,
+		TenantUUID: tenant, CapabilityKey: spec.Read, Version: tool.Version, ProviderID: spu.Plugin,
+		DisplayName: title, SecurityScope: tool.Permission.Code, ToolGrantRequired: true,
 		IOSchemas: []IOSchemaDescriptor{
 			{Direction: "input", Format: "json_schema", SchemaURI: tool.InputSchema.ID, SchemaHash: tool.InputSchema.SHA256},
 			{Direction: "output", Format: "json_schema", SchemaURI: tool.OutputSchema.ID, SchemaHash: tool.OutputSchema.SHA256},
@@ -19,17 +29,25 @@ func SPUStatusDraft(tenant string) CapabilityContractDraft {
 		TransportPreferences: []TransportPreference{{Transport: "core_internal", Mode: "only"}},
 		TransportProfiles:    []TransportProfile{{Transport: "core_internal", Mode: "only", TimeoutMillis: 10000}},
 		ErrorTaxonomy: []ErrorTaxonomyEntry{{
-			Namespace: spu.Plugin, Category: "routing", Code: "SPU_STATUS_UNAVAILABLE", Severity: "ERROR", Stage: "invoke",
+			Namespace: spu.Plugin, Category: "routing", Code: code, Severity: "ERROR", Stage: "invoke",
 		}},
 	}
 }
 
 func routedToolContract(d *CapabilityContractDraft) (handled, valid bool) {
-	if d.CapabilityKey != spu.Read {
+	if !spu.IsTarget(d.CapabilityKey) {
 		return false, false
 	}
 	tid, err := uuid.Parse(d.TenantUUID)
-	want := SPUStatusDraft(d.TenantUUID)
+	version := spu.Version
+	if d.CapabilityKey == spu.ListRead || d.Version == spu.StatusToolVersion {
+		version = spu.ListVersion
+	}
+	spec, ok := spu.ForOperation(d.CapabilityKey, version)
+	if !ok {
+		return true, false
+	}
+	want := SPUDraft(d.TenantUUID, spec)
 	if err != nil || tid == uuid.Nil || tid.String() != d.TenantUUID || d.ProviderID != want.ProviderID ||
 		d.Version != want.Version || d.SecurityScope != want.SecurityScope || !d.ToolGrantRequired ||
 		len(d.TransportPreferences) != 1 || d.TransportPreferences[0] != want.TransportPreferences[0] ||

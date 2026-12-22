@@ -42,21 +42,22 @@ func newStatusDispatcher(db *gorm.DB) *statusDispatcher {
 // Only a tenant-bound, published V5 target can carry these three capabilities.
 // Lock the registrations and the complete skill revision into the route,
 // including the auxiliary capability that is not a standalone skill tool.
-func (d routingDirectory) bindSPUStatus(ctx context.Context, tx *gorm.DB, scope routing.Scope, src routing.Source, res *routing.Resource) error {
-	if _, service := routing.Principal(ctx); service || catalog.ServiceCredential(ctx) || reqctx.AuthenticatedAPIKeyHash(ctx) != "" ||
-		src.Kind != "plugin" || src.Namespace != spu.Plugin || src.ID == uuid.Nil || res.Inspector.ID != spu.Inspect {
+func (d routingDirectory) bindSPUSkill(ctx context.Context, tx *gorm.DB, scope routing.Scope, src routing.Source, res *routing.Resource) error {
+	spec, ok := spu.ForOperation(res.Target.ID, res.Binding.Version)
+	if _, service := routing.Principal(ctx); !ok || spec.Read != res.Target.ID || service || catalog.ServiceCredential(ctx) || reqctx.AuthenticatedAPIKeyHash(ctx) != "" ||
+		src.Kind != "plugin" || src.Namespace != spu.Plugin || src.ID == uuid.Nil || res.Inspector.ID != spec.Inspect || res.Inspector.Version != spec.Version {
 		return routing.ErrDenied
 	}
 	ag, err := repo.NewServiceSessionRepository(tx).Agent(ctx, scope.Tenant, scope.Agent)
 	if err != nil || ag.Env != scope.Env {
 		return routing.ErrDenied
 	}
-	skill, err := skills.CheckSPUStatusSkill(ctx, tx, ag)
+	skill, err := skills.CheckSPUSkill(ctx, tx, ag, spec)
 	if err != nil {
 		return routing.ErrDependency
 	}
-	prepare, meta, err := d.binding(ctx, tx, scope, src, spu.Prepare)
-	if err != nil || meta.Role != "prepare" || prepare.Installation != res.Installation || res.Inspector.Installation != res.Installation {
+	prepare, meta, err := d.binding(ctx, tx, scope, src, spec.Prepare)
+	if err != nil || meta.Role != "prepare" || prepare.Binding.Version != spec.Version || prepare.Installation != res.Installation || res.Inspector.Installation != res.Installation {
 		return routing.ErrDependency
 	}
 	ref := resourceRef(prepare)
@@ -64,7 +65,7 @@ func (d routingDirectory) bindSPUStatus(ctx context.Context, tx *gorm.DB, scope 
 	res.Preparer = &ref
 	res.Activation += "/prepare/" + prepare.Activation
 	var versions []any
-	for _, op := range spu.Operations() {
+	for _, op := range spec.Operations() {
 		var reg capmodel.CapabilityRegistration
 		if tx.WithContext(ctx).Where("tenant_uuid = ? AND capability_id = ?", scope.Tenant.String(), op.ID).
 			Order("version DESC").Preload("Adapters").First(&reg).Error != nil || !op.Registered(reg, scope.Tenant.String(), time.Now()) {
@@ -86,10 +87,26 @@ func (d *statusDispatcher) invoke(ctx context.Context, call catalog.RoutingInvoc
 	if d == nil || d.forwarder == nil || len(call.Arguments.Inputs) != 1 {
 		return nil, routing.ErrDenied
 	}
-	code, _ := call.Arguments.Inputs["spu_code"].(string)
-	req := adapter.Request{ID: call.CapabilityID, Tenant: call.Tenant, Agent: call.Agent, Code: code,
-		Operation: call.Operation, Object: call.Arguments.Object, ObjectVersion: call.Arguments.ObjectVersion}
+	req, ok := spuRequest(call)
+	if !ok {
+		return nil, routing.ErrDenied
+	}
 	return d.forwarder.Invoke(ctx, req, d.recheck(call))
+}
+
+func spuRequest(call catalog.RoutingInvocation) (adapter.Request, bool) {
+	spec, ok := spu.ForOperation(call.CapabilityID, call.Version)
+	if !ok || len(call.Arguments.Inputs) != 1 {
+		return adapter.Request{}, false
+	}
+	req := adapter.Request{ID: call.CapabilityID, Version: call.Version, Tenant: call.Tenant, Agent: call.Agent,
+		Operation: call.Operation, Object: call.Arguments.Object, ObjectVersion: call.Arguments.ObjectVersion}
+	if spec.Read == spu.ListRead {
+		req.Limit, ok = spu.Limit(call.Arguments.Inputs)
+	} else {
+		req.Code, ok = call.Arguments.Inputs["spu_code"].(string)
+	}
+	return req, ok
 }
 
 // 身份只取自宿主认证上下文。复核真实成员、用户、租户和管理员状态，拒绝支持会话。
@@ -118,7 +135,7 @@ func statusMember(ctx context.Context, db *gorm.DB, admin bool) (iam.Member, err
 }
 
 // 数字 ID 的常规鉴权之外，按当前角色有效期、UUID、插件归属及 allow 再核对三项权限。
-func liveStatusPermissions(ctx context.Context, db *gorm.DB, scope routing.Scope, member string) bool {
+func liveStatusPermissions(ctx context.Context, db *gorm.DB, scope routing.Scope, member string, spec spu.Profile) bool {
 	tenant, id := scope.Tenant.String(), reqctx.GetMemberID(ctx)
 	roles, err := iamrepo.NewPluginIdentityRepository(db).RoleUUIDs(ctx, tenant, member, id, time.Now())
 	if err != nil {
@@ -131,7 +148,7 @@ func liveStatusPermissions(ctx context.Context, db *gorm.DB, scope routing.Scope
 		return false
 	}
 	permissions := iamrepo.NewPermissionRepository(db)
-	for _, op := range spu.Operations() {
+	for _, op := range spec.Operations() {
 		if _, err := catalog.SPUPermission(ctx, db, op); err != nil {
 			return false
 		}
@@ -155,13 +172,14 @@ func (d *statusDispatcher) recheck(call catalog.RoutingInvocation) adapter.Reche
 		ctx = reqctx.WithIsRoot(ctx, false)
 		db := d.db.WithContext(ctx)
 		scope := routing.Scope{Tenant: call.Tenant, Agent: call.Agent, Env: reqctx.GetEnv(ctx)}
+		spec, known := spu.ForOperation(call.CapabilityID, call.Version)
 		member, err := statusMember(ctx, db, false)
-		if err != nil || !liveStatusPermissions(ctx, db, scope, member.UUID.String()) {
+		if !known || err != nil || !liveStatusPermissions(ctx, db, scope, member.UUID.String(), spec) {
 			return fail()
 		}
 		var installed install.Installation
 		if db.Select("uuid", "version", "installed_revision").Where("tenant_uuid = ? AND plugin_id = ? AND status = ?",
-			scope.Tenant.String(), spu.Plugin, "succeeded").Order("id DESC").Take(&installed).Error != nil || installed.Version != spu.Version {
+			scope.Tenant.String(), spu.Plugin, "succeeded").Order("id DESC").Take(&installed).Error != nil || installed.Version != spec.Version {
 			return fail()
 		}
 		src := routing.Source{Kind: "plugin", Namespace: spu.Plugin, ID: installed.UUID}
@@ -169,15 +187,15 @@ func (d *statusDispatcher) recheck(call catalog.RoutingInvocation) adapter.Reche
 		if _, err := dir.Authorize(ctx, db, scope, src, routing.Use); err != nil {
 			return fail()
 		}
-		res, err := dir.Resolve(ctx, db, scope, src, r.Target{Type: "capability", ID: spu.Read}, spu.Version)
+		res, err := dir.Resolve(ctx, db, scope, src, r.Target{Type: "capability", ID: spec.Read}, spec.Version)
 		if err != nil || res.SkillPin == "" || call.SkillPin != res.SkillPin || res.Installation != installed.InstalledRevision || res.Preparer == nil {
 			return fail()
 		}
 		ref := resourceRef(res)
 		switch call.CapabilityID {
-		case spu.Prepare:
+		case spec.Prepare:
 			ref = *res.Preparer
-		case spu.Inspect:
+		case spec.Inspect:
 			ref = res.Inspector
 		}
 		if ref.ID != call.CapabilityID || ref.UUID != call.Capability || ref.PermissionCode != call.Permission || ref.BindingDigest != call.BindingDigest {
@@ -187,7 +205,7 @@ func (d *statusDispatcher) recheck(call catalog.RoutingInvocation) adapter.Reche
 		if !ok {
 			return fail()
 		}
-		proof, err := runtime.PinHTTP(ctx, spu.Plugin, spu.Version, res.ImplementationSHA256)
+		proof, err := runtime.PinHTTP(ctx, spu.Plugin, spec.Version, res.ImplementationSHA256)
 		if err != nil {
 			return fail()
 		}
@@ -201,13 +219,17 @@ func (d *statusDispatcher) recheck(call catalog.RoutingInvocation) adapter.Reche
 // CheckDisclosure only consults current authorization and installation data.
 func (h routingHost) CheckDisclosure(ctx context.Context, c routing.Call) error {
 	ref := resourceRef(c.Resource)
-	if h.status == nil || ref.ID != spu.Read || ref.SkillPin == "" || len(c.Inputs) != 1 {
+	if h.status == nil || !spu.IsTarget(ref.ID) || ref.SkillPin == "" || len(c.Inputs) != 1 {
 		return routing.ErrDenied
 	}
-	code, _ := c.Inputs["spu_code"].(string)
-	req := adapter.Request{ID: ref.ID, Tenant: c.Run.Tenant, Agent: c.Run.Agent, Code: code}
-	return req.CheckDisclosure(ctx, h.status.recheck(catalog.RoutingInvocation{
+	call := catalog.RoutingInvocation{
 		Tenant: c.Run.Tenant, Agent: c.Run.Agent, Run: c.Run.ID, Capability: ref.UUID, CapabilityID: ref.ID,
-		Permission: ref.PermissionCode, BindingDigest: ref.BindingDigest, SkillPin: ref.SkillPin,
-	}))
+		Permission: ref.PermissionCode, BindingDigest: ref.BindingDigest, SkillPin: ref.SkillPin, Version: ref.Version,
+		Arguments: catalog.RoutingArguments{Inputs: c.Inputs, Object: c.Object.ID, ObjectVersion: c.Object.Version},
+	}
+	req, ok := spuRequest(call)
+	if !ok {
+		return routing.ErrDenied
+	}
+	return req.CheckDisclosure(ctx, h.status.recheck(call))
 }

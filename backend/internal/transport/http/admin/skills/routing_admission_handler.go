@@ -36,7 +36,8 @@ func registerRoutingAdmission(group *gin.RouterGroup, deps *shared.Deps) {
 func serveRoutingAdmission(c *gin.Context, svc bootstrap.StatusAdmission) {
 	c.Header("Cache-Control", "no-store")
 	ctx := c.Request.Context()
-	if c.Param("skillId") != spu.Skill {
+	svc.SkillID = c.Param("skillId")
+	if svc.SkillID != spu.Skill && svc.SkillID != spu.ListSkill {
 		dto.ResponseError(c, http.StatusNotFound, "skill.routing_admission_unknown", nil)
 		return
 	}
@@ -61,7 +62,7 @@ func serveRoutingAdmission(c *gin.Context, svc bootstrap.StatusAdmission) {
 		}
 		review, err = svc.Apply(ctx, change)
 		logger.InfoF(ctx, "skill.routing_admission trace_id=%s tenant=%s member=%s skill=%s stage=%s success=%t",
-			reqctx.GetTraceID(ctx), reqctx.GetTenantUUID(ctx), reqctx.GetMemberUUID(ctx), spu.Skill, change.Stage, err == nil)
+			reqctx.GetTraceID(ctx), reqctx.GetTenantUUID(ctx), reqctx.GetMemberUUID(ctx), svc.SkillID, change.Stage, err == nil)
 	default:
 		bad()
 		return

@@ -56,6 +56,7 @@ type Object struct {
 }
 
 type Call struct {
+	CountOnly bool
 	Run       Run
 	Goal      string
 	Resource  Resource
@@ -70,6 +71,7 @@ type Receipt struct {
 	// Value is a registered public code, never the raw provider response.
 	Value     string
 	Condition *bool
+	Products  *r.Products `json:"products,omitempty"`
 }
 
 // EmptyResult is opt-in. A read adapter must declare it in PublicValues and
@@ -159,6 +161,7 @@ type option struct {
 }
 
 type goal struct {
+	CountOnly   bool   `json:",omitempty"`
 	ResumeRoute string `json:",omitempty"`
 	SkillPin    string `json:",omitempty"`
 	Activation  string `json:",omitempty"`

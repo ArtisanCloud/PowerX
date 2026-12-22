@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	spu "github.com/ArtisanCloud/PowerX/internal/contract/spustatus"
 	eventbus "github.com/ArtisanCloud/PowerX/internal/event_bus"
 	registryservice "github.com/ArtisanCloud/PowerX/internal/service/capability_registry/registry"
 	"github.com/ArtisanCloud/PowerX/pkg/cache"
@@ -289,7 +290,16 @@ func (w *SyncWorker) syncCapability(ctx context.Context, artifactPath, root stri
 		return syncErr
 	}
 
+	var prior *models.CapabilityRecord
 	if existing, err := w.recordRepo.GetByCapabilityID(ctx, capabilityID); err == nil {
+		if capability.routingProtocol != nil {
+			op, ok := spu.LookupAt(capabilityID, existing.PluginVersion)
+			if !ok || !op.Matches(existing) {
+				syncErr = spu.ErrUnavailable
+				return syncErr
+			}
+			prior = existing
+		}
 		if updateErr := w.jobRepo.UpdateFields(ctx, job.UUID, map[string]interface{}{
 			"hash_before": existing.CapabilitiesHash,
 		}); updateErr != nil {
@@ -310,6 +320,10 @@ func (w *SyncWorker) syncCapability(ctx context.Context, artifactPath, root stri
 	if err != nil {
 		syncErr = err
 		return syncErr
+	}
+	if prior != nil {
+		// Existing agent grants and published revisions reference this UUID.
+		record.UUID = prior.UUID
 	}
 	saved, err := w.recordRepo.Upsert(ctx, record)
 	if err != nil {
@@ -946,6 +960,9 @@ func (w *SyncWorker) syncCapabilityRegistration(ctx context.Context, pluginID st
 		RoutingPolicy: registryservice.RoutingPolicy{
 			Strategy: "weighted_round_robin",
 		},
+	}
+	if capability.routingProtocol != nil {
+		payload.ContractRef = capability.routingContract
 	}
 	if err == nil {
 		payload.Version = latest.Version
@@ -1744,6 +1761,7 @@ type pluginMetadata struct {
 
 type catalogCapability struct {
 	routingProtocol         *models.ProtocolBinding
+	routingContract         string
 	declaredPermissionsOnly bool
 	ID                      string                        `json:"id"`
 	CapabilityIDAlias       string                        `json:"capability_id"`

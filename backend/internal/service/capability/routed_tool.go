@@ -16,6 +16,14 @@ import (
 // PublishInitialSPUStatus 首次接入时将固定工具合同与租户定义放在同一事务。
 // 不更新已有合同。回调失败时不发送发布事件，保留管理员原有的草稿及绑定。
 func (s *ContractService) PublishInitialSPUStatus(ctx context.Context, bind func(*gorm.DB, *Contract) error) error {
+	return s.PublishSPU(ctx, spu.Skill, spu.Version, bind)
+}
+
+func (s *ContractService) PublishSPU(ctx context.Context, skill, version string, bind func(*gorm.DB, *Contract) error) error {
+	spec, ok := spu.ForSkill(skill, version)
+	if !ok {
+		return ErrValidation
+	}
 	tenant := reqctx.GetTenantUUID(ctx)
 	if s == nil || s.db == nil || s.validator == nil || !reqctx.IsRoot(ctx) || tenant == "" || bind == nil {
 		return ErrValidation
@@ -23,8 +31,8 @@ func (s *ContractService) PublishInitialSPUStatus(ctx context.Context, bind func
 	var afterCommit func() error
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		service := NewContractService(tx, s.validator, s.audit)
-		c := contract.SPUStatusDraft(tenant)
-		if _, err := service.contractRepo.FindByKeyVersion(ctx, tenant, spu.Read, c.Version, false); !errors.Is(err, gorm.ErrRecordNotFound) {
+		c := contract.SPUDraft(tenant, spec)
+		if _, err := service.contractRepo.FindByKeyVersion(ctx, tenant, spec.Read, c.Version, false); !errors.Is(err, gorm.ErrRecordNotFound) {
 			if err == nil {
 				return gorm.ErrDuplicatedKey
 			}

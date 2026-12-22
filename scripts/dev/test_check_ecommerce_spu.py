@@ -36,7 +36,7 @@ class PackageCheck(unittest.TestCase):
         self.files.update({p: b"test" for p in self.manifest["catalogs"].values()})
         self.files.update({checker.BINARY: HEADER, checker.MIGRATE: HEADER, checker.ADMIN: b"test"})
 
-    def verify(self, extra=None, sha=None, plugin=SHA):
+    def verify(self, extra=None, sha=None, plugin=SHA, version="0.4.15"):
         self.files.setdefault("plugin.yaml", yaml.safe_dump(self.manifest).encode())
         with tarfile.open(self.path, "w:gz") as out:
             parent = tarfile.TarInfo("payload/")
@@ -49,14 +49,32 @@ class PackageCheck(unittest.TestCase):
             if extra:
                 out.addfile(extra)
         before = self.path.read_bytes()
-        with patch.dict(checker.CATALOGS, {key: sha256(b"test").hexdigest() for key in checker.CATALOGS}):
-            result = checker.inspect_archive(self.path, sha or sha256(before).hexdigest(), plugin)
+        catalogs = checker.LIST_CATALOGS if version == "0.4.16" else checker.CATALOGS
+        with patch.dict(catalogs, {key: sha256(b"test").hexdigest() for key in catalogs}):
+            result = checker.inspect_archive(self.path, sha or sha256(before).hexdigest(), plugin, version)
         self.assertEqual(before, self.path.read_bytes())
         self.assertEqual([self.path], list(self.path.parent.iterdir()))
         return result
 
     def test_dist_layout(self):
         self.assertEqual([], self.verify())
+
+    def test_list_and_status_profiles_are_pinned_together(self):
+        version = "0.4.16"
+        self.manifest["version"] = version
+        fixture = checker.FIXTURE.parent / version
+        for path in checker.references(version):
+            if path not in checker.LIST_CATALOGS and not path.endswith("/agent-draft.json"):
+                self.files[path] = (fixture / path).read_bytes()
+        self.assertEqual([], self.verify(version=version))
+        self.assertIn("plugin.yaml 需核对 version", self.verify())
+        status = f"contracts/schema/input/{checker.PLUGIN}.product.spu.status.read.json"
+        self.files[status] = (checker.FIXTURE / status).read_bytes()
+        listing = "skills/spu-list-query/locales/zh-CN/business-routing.v1.json"
+        del self.files[listing]
+        self.assertCountEqual(["摘要不一致 " + status, "缺少或为空 " + listing], self.verify(version=version))
+        with self.assertRaisesRegex(ValueError, "版本"):
+            checker.references("0.4.17")
 
     def test_plugin_draft_without_pin(self):
         del self.manifest["runtime"]["pin_executable"]

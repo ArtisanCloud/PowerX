@@ -7,6 +7,8 @@ import (
 	"slices"
 	"time"
 
+	spu "github.com/ArtisanCloud/PowerX/internal/contract/spustatus"
+	r "github.com/ArtisanCloud/PowerX/pkg/corex/agent/routing"
 	m "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/agent"
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -17,11 +19,12 @@ import (
 // Projection is the complete public allowlist. In particular, an approval,
 // provider text, task parameters, object UUIDs and private evidence stay out.
 type Projection struct {
-	Goal    string `json:"goal"`
-	Status  string `json:"status"`
-	Reason  string `json:"reason"`
-	Value   string `json:"value,omitempty"`
-	Version uint64 `json:"version"`
+	Products *r.Products `json:"products,omitempty"`
+	Goal     string      `json:"goal"`
+	Status   string      `json:"status"`
+	Reason   string      `json:"reason"`
+	Value    string      `json:"value,omitempty"`
+	Version  uint64      `json:"version"`
 }
 
 type Event struct {
@@ -39,7 +42,7 @@ func project(task *m.RoutingTask) Projection {
 	if task.Status == "completed" {
 		var result storedReceipt
 		if json.Unmarshal(task.Receipt, &result) == nil {
-			p.Value = result.Public
+			p.Value, p.Products = result.Public, result.Receipt.Products
 		}
 	}
 	return p
@@ -146,7 +149,7 @@ func (o *Router) read(ctx context.Context, run Run, id uuid.UUID) (*m.RoutingPla
 // a new execution or a fresh model decision. Public legacy receipts retain
 // their original behavior. A failed check never returns the stored value.
 func (o *Router) replay(ctx context.Context, run Run, goals []goal, p Projection) (Projection, error) {
-	if p.Value == "" {
+	if p.Value == "" && p.Products == nil {
 		return p, nil
 	}
 	i := slices.IndexFunc(goals, func(g goal) bool { return g.ID == p.Goal })
@@ -154,6 +157,12 @@ func (o *Router) replay(ctx context.Context, run Run, goals []goal, p Projection
 		return Projection{}, ErrDenied
 	}
 	g := goals[i]
+	if p.Products != nil {
+		if g.SkillPin == "" || g.Decision.Target == nil || g.Decision.Target.ID != spu.ListRead ||
+			g.CountOnly != p.Products.CountOnly || !p.Products.Valid() || p.Status != "completed" {
+			return Projection{}, ErrDenied
+		}
+	}
 	if g.SkillPin == "" {
 		return p, nil
 	}

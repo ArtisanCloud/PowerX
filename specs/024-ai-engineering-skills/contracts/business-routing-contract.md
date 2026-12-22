@@ -165,7 +165,7 @@ routes:
 
 ### 输出和兼容性
 
-- `schema`、`outcome`、`source_digest` 和 `items` 必填。每项只有顺序编号 `goal`、结果类别 `kind` 和建议 `next`。严格校验取值配对和顺序，最多 32 项。建议只用于展示。说明不携带可执行动作、自由文本、输入、原始错误、对象标识或凭据。
+- `schema`、`outcome`、`source_digest` 和 `items` 必填。每项包含顺序编号 `goal`、结果类别 `kind` 和建议 `next`。仅经核验的 `productList` 另含下文限定的 `products`。严格校验取值配对和顺序，最多 32 项。建议只用于展示。建议不携带可执行动作、自由文本、输入、原始错误、对象标识或凭据。
 - 校验来源摘要与 V4 的 `source_digest` 一致。已核验目标的计数为 1，其他为 0。这些计数只供校验，不能当作记录数。后台执行先验证原产物，再根据目标重建并校验回复。恢复或回读不会再次选路和调用插件。
 - 管理端 SSE 的 `final.data.business_reply` 与助手消息 `meta.business_reply` 对应。原有 `content`、`response_envelope`、运行追踪及业务成功标志继续可用。插件会话沿用原有输出与访问控制。未新增 HTTP、Proto、权限、表或列。
 - 旧消费者可忽略附加说明。新消费者只对缺少该字段的旧消息按受限规则解释已有证据。无法确认的旧记录保留原报告或中性描述。新字段无效时不可套用旧猜测规则。无需回填历史、重发请求或重装插件。
@@ -175,3 +175,11 @@ routes:
 [只读补参](../../../backend/internal/service/agent_routing/clarification.go)仅用于单目标、静态、无需确认或审批的只读路由。Core 在原私有计划内保存可选的路由引用。只读取同一租户、环境、会话、主体、智能体最近的上一份计划，校验原计划、任务摘要和期限，再核对当前版本、启用状态、字段与授权。仅接收一个格式正确的值，例如完整的数字混合 SPU 编码，或显式的 `spu_code=ABC`。命中后创建新查询，重新进行对象检查，绝不继承原授权或原回执。
 
 旧计划缺少引用、跨会话、过期、有歧义或出现新意图时不能接续旧操作。按原有流程处理新请求，受保护检查失败则阻断。详见[插件接入规则](../../../docs/guides/develop/agent-business-routing.md#business-replies)和[页面验收](../../../docs/guides/features/024-ai-engineering-skills/usecase-business-replies.md)。
+
+<a id="spu-list"></a>
+### 0.4.16 商品范围与回复
+
+- `powerx-ecommerce` 沿用原 UUID。单件与列表分别同步 0.4.16 的 Skill、三个固定操作与程序摘要。新单件读取工具绑定 1.0.1，保留旧绑定历史。列表读取绑定 1.0.0。按当前修订合并路由，保留其它条目。校验冲突时不替换旧路由。
+- Core 用当前个人、成员、租户、智能体、环境、安装修订和程序摘要查找唯一有效审批。列表的双方显式集合求交后排序去重，上限 64 个 SPU UUID，超限拒绝。单方全量时取另一方集合。只有双方都明确获准全量才使用租户目录。空集合与缺失审批含义不同。范围、修订和请求体纳入短期委托，不能由模型、插件或聊天参数指定。
+- `kind=productList` 必须有 `next=none` 和 `products`。后者只有 `total`、`count_only`、`items`。前者为授权范围内非负安全整数。只问总数或确实为零时明细必须是 `[]`。其余情况按更新时间降序输出 1 到 10 条，不能超过总数。每条仅含 `spu_code`、`name`、`status` 和 UTC 的 `updated_at`。状态限定为 `draft`、`reviewing` 和 `published`。前端把字段按纯文本展示，禁止交给 Markdown 解释。其它结果类别不得附带商品投影。
+- 列表件数或排序不合规分别返回 `productListLimit` 和 `productListUnsupported`。未取得有效范围或结果无法核验时，分别说明 `productListUnavailable`、`productListUnverified`，不得报零。历史、实时和复制使用同一核验结果。原 V4 证据计数仍表示目标数。参考[商品列表验收指南](../../../docs/guides/features/024-ai-engineering-skills/usecase-ecommerce-product-list.md)。

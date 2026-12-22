@@ -137,8 +137,9 @@ func (d routingDirectory) binding(ctx context.Context, tx *gorm.DB, scope routin
 		meta.Version != 1 || meta.Permission == "" || !slices.Contains([]string{"target", "resolver", "inspect", "evidence", "receipt", "prepare"}, meta.Role) {
 		return fail()
 	}
-	if op, reserved := spu.Lookup(id); reserved {
-		if source.Kind != "plugin" || source.Namespace != spu.Plugin || !op.Matches(&rec) || meta.Role != op.Role {
+	if _, reserved := spu.Lookup(id); reserved {
+		op, known := spu.LookupAt(id, rec.PluginVersion)
+		if !known || source.Kind != "plugin" || source.Namespace != spu.Plugin || !op.Matches(&rec) || meta.Role != op.Role {
 			return fail()
 		}
 	} else if meta.Role == "prepare" {
@@ -278,8 +279,8 @@ func (d routingDirectory) Resolve(ctx context.Context, tx *gorm.DB, scope routin
 			resource.Activation += "/" + aux.role + "/" + bound.Activation
 		}
 	}
-	if target.ID == spu.Read {
-		if err := d.bindSPUStatus(ctx, tx, scope, source, &resource); err != nil {
+	if spu.IsTarget(target.ID) {
+		if err := d.bindSPUSkill(ctx, tx, scope, source, &resource); err != nil {
 			return routing.Resource{}, routing.ErrDependency
 		}
 	}

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import MessageItem from "~/components/agent/MessageItem.vue";
 import { businessReplyKey, renderBusinessReply } from "~/utils/agent/businessReply";
 import { normalizeHistoryMessageMeta } from "~/utils/agent/historyMessageMeta";
-import { businessMeta, plannedBusinessMeta } from "../../support/agentBusinessReply";
+import { businessMeta, plannedBusinessMeta, productMeta } from "../../support/agentBusinessReply";
 import zh from "../../../i18n/locales/zh.json";
 import en from "../../../i18n/locales/en.json";
 import ja from "../../../i18n/locales/ja.json";
@@ -13,7 +13,8 @@ import ko from "../../../i18n/locales/ko.json";
 vi.mock("#imports", () => ({
   useI18n: () => ({
     locale: { value: "zh" },
-    t: (key: string) => key.split(".").reduce((v, k) => v[k], zh as any),
+    t: (key: string, args?: Record<string, number | string>) =>
+      key.split(".").reduce((v, k) => v[k], zh as any).replace(/\{(\w+)\}/g, (_: string, k: string) => String(args?.[k])),
   }),
 }));
 vi.mock("~/stores/user", () => ({ useUserStore: () => ({ isRoot: true }) }));
@@ -124,6 +125,10 @@ describe("Core business reply v1", () => {
   const translate = (key: string) => key.split(".").reduce((v, k) => v[k], zh as any);
 
   it.each([
+    ["productListLimit", "checkInput", "blocked", "1 到 10 件"],
+    ["productListUnsupported", "checkInput", "blocked", "最近更新"],
+    ["productListUnavailable", "review", "blocked", "无法核实"],
+    ["productListUnverified", "review", "unknown", "没能核实这次商品查询"],
     ["empty", "adjustFilters", "completed", "没有找到符合这些条件的记录"],
     ["unavailable", "review", "blocked", "请求没有执行"],
     ["noVisibleRecord", "checkInput", "blocked", "没法确认这条记录"],
@@ -200,5 +205,85 @@ describe("Core business reply v1", () => {
         } },
       })),
     ]) expect(renderBusinessReply({ ...meta, ...bad }, translate)).toBeUndefined();
+  });
+});
+
+describe("verified product lists", () => {
+  function translate(key: string, args?: Record<string, number | string>) {
+    return key.split(".").reduce((v, k) => v[k], zh as any)
+      .replace(/\{(\w+)\}/g, (_: string, k: string) => String(args?.[k]));
+  }
+
+  it.each([[23, 10], [23, 3], [3, 10], [1, 1], [0, 10]])("summarizes %i visible products, limit %i", (total, limit) => {
+    const meta = productMeta(total, limit);
+    const reply = renderBusinessReply(meta, translate)!;
+    expect(reply).toContain(total + " 件");
+    expect(reply.match(/PX-TEST-/g)?.length ?? 0).toBe(Math.min(total, limit));
+    expect(reply).not.toMatch(/执行过程|原文报告|已核验|目标|管理员|商品管理页|undefined/);
+    expect(renderBusinessReply(normalizeHistoryMessageMeta(meta), translate)).toBe(reply);
+    if (!total) expect(reply).toBe(zh.agent.chat.businessReply.productEmpty);
+    for (const locale of [zh, en, ja, ko]) {
+      const t = (key: string) => key.split(".").reduce((v, k) => v[k], locale as any);
+      expect(renderBusinessReply(meta, t)).not.toMatch(/undefined|agent\.chat/);
+    }
+  });
+
+  it("never shows any item for a count or calls an unavailable query empty", () => {
+    expect(renderBusinessReply(productMeta(23, 1, true), translate)).toBe("你目前可以查看 23 件商品。");
+    const denied = plannedBusinessMeta([["productListUnavailable", "review"]]);
+    expect(renderBusinessReply(denied, translate)).not.toMatch(/0 件|可查看的商品有|PX-TEST-/);
+  });
+
+  it("rejects invalid totals, shapes, order, scope and untrusted fields", () => {
+    const meta = productMeta(23, 2);
+    const reply = meta.business_reply;
+    const item = reply.items[0]!;
+    const page = item.products;
+    const first = page.items[0]!;
+    for (const change of [
+      { total: 22 }, { total: -1 }, { count_only: true }, { items: null }, { items: [] },
+      { items: Array(11).fill(first) }, { items: [null] }, { scope_uuid: "private" },
+      { items: page.items.slice().reverse() },
+      { items: [{ ...first, updated_at: "2026-12-20T13:20:21.123456788Z" }, first] },
+      ...[{ name: "X\nY" }, { name: "x".repeat(256) }, { status: "completed" }, { status: "constructor" },
+          { spu_code: " A" }, { spu_code: "\u202e" }, { updated_at: "2026-02-30T12:34:56Z" },
+          { updated_at: "not a date" }, { html: "<b>hi</b>" }].map(bad => ({ items: [{ ...first, ...bad }] })),
+    ]) {
+      const bad = { ...reply, items: [{ ...item, products: { ...page, ...change } }] };
+      expect(renderBusinessReply({ ...meta, business_reply: bad }, translate)).toBeUndefined();
+    }
+    meta.response_envelope.presentation.reported[0]!.scope = "整个租户";
+    expect(renderBusinessReply(meta, translate)).toBeUndefined();
+  });
+
+  it("renders untrusted names as text, copies the same facts and clears the old page on change", async () => {
+    vi.stubGlobal("ref", ref);
+    vi.stubGlobal("readonly", readonly);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const meta = productMeta(23, 3);
+    const name = "<think>hidden</think> [gift](https://invalid.test) <img src=x>";
+    meta.business_reply.items[0]!.products.items[0]!.name = name;
+    const message = { id: "67", role: "assistant" as const, content: "private", timestamp: new Date(), done: true, metadata: meta };
+    const view = mount(MessageItem, { props: { message },
+      global: { stubs: { UButton: { template: "<button><slot /></button>" }, UIcon: true } } });
+    const article = view.get("article");
+    expect(article.get("p").text()).toBe("你目前可以查看 23 件商品。");
+    expect(article.findAll("li")).toHaveLength(3);
+    expect(article.get("time").attributes("datetime")).toBe("2026-12-20T13:20:21.123456789Z");
+    expect(article.text()).toContain(name);
+    expect(article.text()).toContain("审核中");
+    expect(article.findAll("a, img, think, script")).toHaveLength(0);
+    expect(view.text()).not.toMatch(/private|重试|已核验完成|执行过程/);
+    await view.findAll("button").find(b => b.text() === "复制")!.trigger("click");
+    expect(writeText).toHaveBeenCalledWith(renderBusinessReply(meta, translate));
+    await view.setProps({ message: { ...message, metadata: productMeta(0) } });
+    expect(view.findAll("li")).toHaveLength(0);
+    expect(view.get("article").text()).toBe(zh.agent.chat.businessReply.productEmpty);
+    meta.business_reply.items[0]!.products.total = 22;
+    await view.setProps({ message: { ...message, metadata: meta } });
+    expect(view.text()).toContain(zh.agent.response.evidenceUnavailable);
+    expect(view.text()).not.toContain(name);
+    view.unmount();
   });
 });

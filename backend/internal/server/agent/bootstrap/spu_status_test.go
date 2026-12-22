@@ -51,10 +51,13 @@ const (
 // registry, routing and signing services below use their real implementations.
 type statusRuntime struct {
 	plugin_mgr.Manager
-	plugin  plugin_mgr.Plugin
-	image   string
-	request func(plugin_mgr.PinnedHTTPRequest) ([]byte, error)
-	calls   []string
+	admin     context.Context
+	admission StatusAdmission
+	principal adapter.Principal
+	plugin    plugin_mgr.Plugin
+	image     string
+	request   func(plugin_mgr.PinnedHTTPRequest) ([]byte, error)
+	calls     []string
 }
 
 func (s *statusRuntime) Get(_ context.Context, id string) (plugin_mgr.Plugin, error) {
@@ -130,21 +133,29 @@ func statusAsset(t *testing.T, name string) []byte {
 
 func syncStatusSkill(t *testing.T, ctx context.Context, db *gorm.DB) {
 	t.Helper()
+	spec, _ := spu.ForSkill(spu.Skill, spu.Version)
+	syncSPUSkill(t, ctx, db, spec, statusRoot)
+}
+
+func syncSPUSkill(t *testing.T, ctx context.Context, db *gorm.DB, spec spu.Profile, dir string) {
+	t.Helper()
 	member := reqctx.GetMemberUUID(ctx)
+	data, err := os.ReadFile(filepath.Join(dir, spec.SyncPath()))
+	require.NoError(t, err)
 	var manifest map[string]any
-	require.NoError(t, json.Unmarshal(statusAsset(t, spu.SkillSyncPath), &manifest))
+	require.NoError(t, json.Unmarshal(data, &manifest))
 	for _, name := range []string{"response_guidance", "action_optional_args", "slot_mapping", "pending_task_policy", "state_contract", "result_presentation", "output_schema", "prompt_spec"} {
 		manifest[name] = map[string]any{}
 	}
 	manifest["plugin_skill_id"], manifest["source"], manifest["sync_source"] = "", "plugin", "plugin_registry"
-	manifest["action_capabilities"] = map[string]string{"lookup": spu.Read}
+	manifest["action_capabilities"] = map[string]string{"lookup": spec.Read}
 	raw, err := json.Marshal(manifest)
 	require.NoError(t, err)
-	require.Equal(t, spu.RegistryChecksum, "sha256:"+spu.Digest(raw))
+	require.Equal(t, spec.RegistryChecksum, "sha256:"+spu.Digest(raw))
 	importer := skills.NewImportService(skillrepo.NewSkillRegistryRepository(db), nil).
 		WithCapabilityBindingRepository(skillrepo.NewSkillCapabilityBindingRepository(db))
-	_, err = importer.ImportPluginPublished(ctx, skills.ImportRequest{SkillID: spu.Skill, Version: spu.Version,
-		Source: "plugin", BundleURI: "plugin-registry://" + spu.Plugin + "/" + spu.Skill + "/" + spu.Version, Checksum: "sha256:" + spu.Digest(raw),
+	_, err = importer.ImportPluginPublished(ctx, skills.ImportRequest{SkillID: spec.Skill, Version: spec.Version,
+		Source: "plugin", BundleURI: "plugin-registry://" + spu.Plugin + "/" + spec.Skill + "/" + spec.Version, Checksum: "sha256:" + spu.Digest(raw),
 		Manifest: raw, ImportType: skills.ImportTypeUpload, Operator: member}, "plugin registry sync")
 	require.NoError(t, err)
 }
@@ -229,6 +240,20 @@ func grantStatusFixture(t *testing.T, ctx context.Context, db *gorm.DB, p adapte
 	}
 }
 
+func installSPUPermissions(t *testing.T, db *gorm.DB, ops [3]spu.Operation) {
+	t.Helper()
+	for _, op := range ops {
+		module, resource, action := op.IAM()
+		meta, err := json.Marshal(map[string]any{
+			"type": "api", "permission": op.LocalPermission, "independent": true, "plugin_id": spu.Plugin,
+			"protocol_bindings": []any{map[string]string{"channel": "rest", "method": "POST", "path": op.Path(), "actor_context": "service_actor", "resource_scope": "tenant"}},
+		})
+		require.NoError(t, err)
+		require.NoError(t, db.Create(&iam.Permission{PermissionUUID: uuid.New(), Module: module, Resource: resource, Action: action,
+			Source: "plugin:" + spu.Plugin, Effect: "allow", Meta: meta, Status: iam.PermissionStatusActive}).Error)
+	}
+}
+
 func statusFixture(t *testing.T, tenant, key, image string, request func(plugin_mgr.PinnedHTTPRequest) ([]byte, error)) (*gorm.DB, context.Context, routing.Run, *routing.Router, *statusRuntime) {
 	t.Helper()
 	db := statusDB(t)
@@ -266,16 +291,7 @@ func statusFixture(t *testing.T, tenant, key, image string, request func(plugin_
 	})
 	// Installation owns the permission declarations. Admission must leave
 	// their identifiers, metadata and the tenant's role grants untouched.
-	for _, op := range spu.Operations() {
-		module, resource, action := op.IAM()
-		meta, err := json.Marshal(map[string]any{
-			"type": "api", "permission": op.LocalPermission, "independent": true, "plugin_id": spu.Plugin,
-			"protocol_bindings": []any{map[string]string{"channel": "rest", "method": "POST", "path": op.Path(), "actor_context": "service_actor", "resource_scope": "tenant"}},
-		})
-		require.NoError(t, err)
-		require.NoError(t, db.Create(&iam.Permission{PermissionUUID: uuid.New(), Module: module, Resource: resource, Action: action,
-			Source: "plugin:" + spu.Plugin, Effect: "allow", Meta: meta, Status: iam.PermissionStatusActive}).Error)
-	}
+	installSPUPermissions(t, db, spu.Operations())
 	syncStatusSkill(t, admin, db)
 	var entries []any
 	for _, code := range []string{"PX-DEMO-001", "PX-DEMO-0010"} {
@@ -404,14 +420,23 @@ func statusFixture(t *testing.T, tenant, key, image string, request func(plugin_
 	require.Equal(t, review.RouteDigest, active.RouteDigest)
 	_, err = admission.Apply(admin, change)
 	require.ErrorIs(t, err, routing.ErrConflict)
+	runtime.admin, runtime.admission, runtime.principal = admin, admission, p
 	return db, ctx, run, router, runtime
 }
 
 func queryStatus(t *testing.T, ctx context.Context, router *routing.Router, run routing.Run, runtime *statusRuntime, code, want string, text bool) (uuid.UUID, string) {
 	t.Helper()
 	choose := func(_ context.Context, _ string, candidates []routing.Candidate) ([]byte, error) {
-		require.Len(t, candidates, 1)
-		return []byte(fmt.Sprintf(`{"goals":[{"routes":[%q],"inputs":{"spu_code":%q}}]}`, candidates[0].ID, code)), nil
+		var ids []string
+		for _, c := range candidates {
+			ids = append(ids, c.ID)
+		}
+		if runtime.plugin.Version == spu.ListVersion {
+			require.ElementsMatch(t, []string{spu.Route, spu.ListRoute}, ids)
+		} else {
+			require.Equal(t, []string{spu.Route}, ids)
+		}
+		return []byte(fmt.Sprintf(`{"goals":[{"routes":[%q],"inputs":{"spu_code":%q}}]}`, spu.Route, code)), nil
 	}
 	req := routing.Request{Action: &routing.Action{ID: spu.Action, Inputs: map[string]any{"spu_code": code}}}
 	if text {

@@ -46,6 +46,7 @@ func TestCoreSPUWire(t *testing.T) {
 		}
 		switch item.Path {
 		case "/api/v1/plugin/commerce/spu-status/prepare", "/api/v1/plugin/commerce/spu-status/inspect", "/api/v1/plugin/commerce/spu-status/read":
+		case "/api/v1/plugin/commerce/spu-list/prepare", "/api/v1/plugin/commerce/spu-list/inspect", "/api/v1/plugin/commerce/spu-list/read":
 		default:
 			t.Fatal("unexpected operation")
 		}

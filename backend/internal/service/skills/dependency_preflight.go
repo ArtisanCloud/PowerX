@@ -201,9 +201,11 @@ func (s *DependencyService) Check(ctx context.Context, in DependencyCheckInput) 
 	}
 	// A service_actor is never a substitute for the current admin user.
 	// Only the reviewed route has an independent dispatch and object check.
-	if typ == "capability" && requirements.Tools[0].ToolKey == spu.Read {
+	if typ == "capability" && spu.IsTarget(requirements.Tools[0].ToolKey) {
+		tool := requirements.Tools[0]
+		spec, ok := spu.ForOperation(tool.ToolKey, tool.Binding.ProviderVersion)
 		raw, err := json.Marshal(in.Definition)
-		if err != nil || in.skillID != spu.Skill || in.checksum != spu.SkillChecksum ||
+		if err != nil || !ok || in.skillID != spec.Skill || in.checksum != spec.Checksum() ||
 			(in.Stage == DependencyExecute && !in.routed) {
 			return fail("skill.tool_dependency_denied")
 		}

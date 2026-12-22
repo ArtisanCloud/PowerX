@@ -12,7 +12,7 @@ import AgentMarkdown from "~/components/agent/AgentMarkdown.vue";
 import AgentTraceReportModal from "~/components/agent/trace/AgentTraceReportModal.vue";
 import type { AgentTraceQuery } from "~/composables/api/types/agentTrace";
 import { MESSAGE_TYPES } from "~/types/message";
-import { awaitingBusinessReply, renderBusinessReply } from "~/utils/agent/businessReply";
+import { awaitingBusinessReply, businessReplyView } from "~/utils/agent/businessReply";
 import { isAgentResponseEnvelope, renderAgentResponseEnvelope } from "~/utils/agent/responseEnvelope";
 
 declare global {
@@ -54,10 +54,12 @@ const canRegenerateFromThisUserMessage = computed(() => {
 const messageMeta = computed(() =>
   (props.message as any).meta ?? props.message.metadata ?? {},
 );
-const businessReply = computed(() => {
+const businessView = computed(() => {
   if (props.message.role !== "assistant") return;
-  return renderBusinessReply(messageMeta.value, t);
+  return businessReplyView(messageMeta.value, (key, params) => params ? t(key, params) : t(key));
 });
+const businessReply = computed(() => businessView.value?.text);
+const productList = computed(() => businessView.value?.list);
 const showErrorActions = computed(() => props.message.isError && !businessReply.value);
 
 // 原始完整文本
@@ -68,6 +70,9 @@ const normalizedRawContent = computed(() => {
     return t("agent.response.evidenceUnavailable");
   if (meta.failureStage || meta.failure_stage) return t("agent.response.executionFailed");
   const envelope = meta.responseEnvelope ?? meta.response_envelope;
+  if (Array.isArray(envelope?.presentation?.reported) &&
+      envelope.presentation.reported.some((row: any) => typeof row?.key === "string" && row.key.startsWith("visible_goal_")))
+    return t("agent.response.evidenceUnavailable");
   if (isAgentResponseEnvelope(envelope)) return renderAgentResponseEnvelope(envelope, t, {
     labels: meta.responseLabels ?? meta.response_labels, locale: locale.value,
   });
@@ -292,7 +297,7 @@ const activeThinkNonEmpty = computed(() => {
 
 // 只有“原文中存在非空 <think> 段”才允许显示（仍遵循你之前的约束：以原文标签为准）
 const showThink = computed(
-  () => completedThinkBlocks.value.length > 0 || shouldShowActiveThink.value
+  () => !businessReply.value && (completedThinkBlocks.value.length > 0 || shouldShowActiveThink.value)
 );
 
 const processMeta = computed(() => {
@@ -714,6 +719,7 @@ const formatMissingFields = (fields: any[]) =>
 
 // ====== 主体渲染内容（纯主内容，剥离 think；流式时走打字机）======
 const processedContent = computed<MessageContent[]>(() => {
+  if (businessReply.value) return [{ type: MESSAGE_TYPES.TEXT, data: { text: businessReply.value } }];
   const usingTyping =
     props.message.role === "assistant" &&
     !(props.message as any).isError &&
@@ -1084,13 +1090,29 @@ const downloadFile = (url: string, downloadUrl?: string) => {
         <!-- 主体（正文） -->
         <div class="space-y-3">
           <template v-for="(content, index) in processedContent" :key="index">
-            <!-- 文本（保持原样式容器，只把插值改成 v-html） -->
+            <!-- Business values are always plain text, including product names. -->
             <div
               v-if="content.type === MESSAGE_TYPES.TEXT"
               class="prose prose-sm max-w-none dark:prose-invert text-sm leading-6 prose-p:my-2 prose-ul:my-2 prose-ol:my-2 prose-li:my-1 prose-headings:mt-4 prose-headings:mb-2 prose-blockquote:my-3 prose-hr:my-4 prose-a:underline prose-a:underline-offset-4 prose-a:text-blue-600 hover:prose-a:text-blue-500 dark:prose-a:text-blue-400 dark:hover:prose-a:text-blue-300"
             >
+              <article v-if="productList" data-product-list class="not-prose max-w-2xl [overflow-wrap:anywhere]">
+                <p class="font-medium">{{ productList.title }}</p>
+                <p class="text-sm text-gray-600 dark:text-gray-300">{{ productList.subtitle }}</p>
+                <ol class="mt-2 list-decimal divide-y divide-gray-200 pl-6 marker:text-gray-500 dark:divide-gray-700 dark:marker:text-gray-400">
+                  <li v-for="(row, i) in productList.rows" :key="i" class="py-2 pl-1">
+                    <div class="flex items-baseline justify-between gap-2">
+                      <bdi class="min-w-0 font-medium">{{ row.name }}</bdi>
+                      <span class="shrink-0 text-sm">{{ row.status }}</span>
+                    </div>
+                    <div class="flex flex-wrap gap-x-3 text-xs leading-5 text-gray-600 dark:text-gray-300">
+                      <bdi class="min-w-0 font-mono">{{ row.code }}</bdi>
+                      <time :datetime="row.updated" :title="row.updated">{{ row.timeLabel }}</time>
+                    </div>
+                  </li>
+                </ol>
+              </article>
               <article
-                v-if="businessReply"
+                v-else-if="businessReply"
                 class="whitespace-pre-wrap break-words"
               >{{ businessReply }}</article>
               <AgentMarkdown

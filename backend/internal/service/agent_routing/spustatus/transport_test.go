@@ -50,7 +50,7 @@ func TestSPUStatusDelegationBindsOnlyFinalBytes(t *testing.T) {
 	obj := uuid.New()
 	version := strings.Repeat("b", 64)
 	for _, op := range spu.Operations() {
-		r := Request{ID: op.ID, Tenant: a.Tenant, Agent: a.Agent, Operation: uuid.New(), Code: a.Code}
+		r := Request{Version: spu.Version, ID: op.ID, Tenant: a.Tenant, Agent: a.Agent, Operation: uuid.New(), Code: a.Code}
 		if op.ID == spu.Read {
 			r.Object, r.ObjectVersion = obj, version
 		}
@@ -108,7 +108,7 @@ func TestSPUStatusDelegationBindsOnlyFinalBytes(t *testing.T) {
 func TestSPUStatusScopeAndRevocation(t *testing.T) {
 	live, a, path := testScope(t)
 	f := NewForwarder("test-issuer", uuid.NewString())
-	r := Request{ID: spu.Read, Tenant: a.Tenant, Agent: a.Agent, Code: a.Code, Object: uuid.New(), Operation: uuid.New(), ObjectVersion: strings.Repeat("a", 64)}
+	r := Request{Version: spu.Version, ID: spu.Read, Tenant: a.Tenant, Agent: a.Agent, Code: a.Code, Object: uuid.New(), Operation: uuid.New(), ObjectVersion: strings.Repeat("a", 64)}
 	var sent int
 	live.Runtime = transportFunc(func(in plugin_mgr.PinnedHTTPRequest) ([]byte, error) {
 		sent++
@@ -149,7 +149,7 @@ func TestSPUStatusScopeAndRevocation(t *testing.T) {
 }
 
 func TestSPUStatusNoForwardedDecisionOrMalformedResponse(t *testing.T) {
-	r := Request{ID: spu.Prepare, Code: "PX-DEMO-001"}
+	r := Request{Version: spu.Version, ID: spu.Prepare, Code: "PX-DEMO-001"}
 	for _, raw := range []string{
 		`{"ready_to_execute":true,"capability_request":{"capability_id":"other","payload":{"spu_code":"PX-DEMO-001"}}}`,
 		`{"ready_to_execute":true,"ready_to_execute":false}`,
@@ -159,7 +159,7 @@ func TestSPUStatusNoForwardedDecisionOrMalformedResponse(t *testing.T) {
 		require.Nil(t, out)
 		require.Error(t, err)
 	}
-	r = Request{ID: spu.Read, Tenant: uuid.New(), Operation: uuid.New(), Object: uuid.New()}
+	r = Request{Version: spu.Version, ID: spu.Read, Tenant: uuid.New(), Operation: uuid.New(), Object: uuid.New()}
 	for key, bad := range map[string]any{"operation_uuid": uuid.New(), "tenant_uuid": uuid.New(), "object_uuid": uuid.New(), "receipt_uuid": uuid.Nil, "status": "draft", "value": "other", "token": "forbidden"} {
 		response := map[string]any{"tenant_uuid": r.Tenant, "operation_uuid": r.Operation, "object_uuid": r.Object, "receipt_uuid": uuid.New(), "status": "completed", "value": "draft"}
 		response[key] = bad

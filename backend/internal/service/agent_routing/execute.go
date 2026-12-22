@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"time"
 
+	spu "github.com/ArtisanCloud/PowerX/internal/contract/spustatus"
 	r "github.com/ArtisanCloud/PowerX/pkg/corex/agent/routing"
 	m "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/agent"
 	"github.com/google/uuid"
@@ -253,7 +254,7 @@ func (o *Router) Execute(ctx context.Context, run Run, planID uuid.UUID, goalID 
 	if !dispatch {
 		return o.replay(ctx, run, goals, project(task))
 	}
-	call := Call{Run: run, Goal: g.ID, Resource: res, Inputs: g.Inputs, Object: g.Object, Operation: *task.Operation}
+	call := Call{Run: run, Goal: g.ID, Resource: res, Inputs: g.Inputs, Object: g.Object, Operation: *task.Operation, CountOnly: g.CountOnly}
 	receipt, invokeErr := o.host.Invoke(ctx, call)
 	return o.finish(ctx, task, call, receipt, invokeErr)
 }
@@ -281,6 +282,20 @@ func (o *Router) finishLocal(ctx context.Context, task *m.RoutingTask, status, r
 func (o *Router) finish(ctx context.Context, task *m.RoutingTask, call Call, receipt Receipt, invokeErr error) (Projection, error) {
 	status, reason := "unknown", "reconciliation_required"
 	display, ok := call.Resource.PublicValues[receipt.Value]
+	if call.Resource.Target.ID == spu.ListRead {
+		reason = "spu_list_unverified"
+		limit, valid := spu.Limit(call.Inputs)
+		page := receipt.Products
+		if !ok || !valid || call.Resource.SkillPin == "" || receipt.Value != "spu_list" || page == nil || !page.Valid() ||
+			page.CountOnly || receipt.Condition != nil || int64(len(page.Items)) != min(page.Total, int64(limit)) {
+			ok = false
+		} else if call.CountOnly {
+			// Discard details before persisting the first receipt or event.
+			receipt.Products = &r.Products{Total: page.Total, CountOnly: true, Items: []r.Product{}}
+		}
+	} else if receipt.Products != nil {
+		ok = false
+	}
 	empty := receipt.Value == EmptyResult
 	if empty && call.Resource.Binding.Policy.Effect != "read" {
 		ok = false

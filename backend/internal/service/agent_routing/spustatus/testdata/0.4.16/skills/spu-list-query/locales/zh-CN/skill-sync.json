@@ -1,0 +1,39 @@
+{
+  "skill_id": "com.powerx.plugins.ecommerce.spu-list-query",
+  "provider": "com.powerx.plugins.ecommerce",
+  "version": "0.4.16",
+  "title": "商品列表查询",
+  "description": "统计当前获准查看的商品总数，按最近更新时间列出前 1 至 10 件。无需商品编码。单件状态、按创建时间或上架时间排序、销量排名均不适用。",
+  "capability": "com.powerx.plugins.ecommerce.product.spu.list.read",
+  "intent_examples": [
+    "目前我们有多少个商品？",
+    "给我最近更新的十个商品。",
+    "目前我们最新的有多少个商品，给我前十个就行。",
+    "商品一共有多少件，列出最近更新的十件",
+    "最近更新的 3 个商品"
+  ],
+  "input_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10,
+        "default": 10
+      }
+    }
+  },
+  "action_required_args": {
+    "lookup": []
+  },
+  "executor": {
+    "type": "capability",
+    "capability": "com.powerx.plugins.ecommerce.product.spu.list.read",
+    "prepare_capability": "com.powerx.plugins.ecommerce.product.spu.list.prepare",
+    "action_map": {
+      "lookup": "com.powerx.plugins.ecommerce.product.spu.list.read"
+    }
+  }
+}

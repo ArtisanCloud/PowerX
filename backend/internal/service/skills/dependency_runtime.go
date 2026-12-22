@@ -78,7 +78,7 @@ func NewRuntimeToolService() *evidence.ToolService {
 func runtimeToolAuthorizer(agents *agentauthz.Service, rbac *iamsvc.RBACService) ToolAuthorizer {
 	return func(ctx context.Context, in DependencyCheckInput, tool ToolDependencyV2, snapshot *skillrepo.ToolCapabilitySnapshot) error {
 		// 不从 Skill payload/context map 读取 root、用户或 member；缺失受信任身份即拒绝。
-		routed := in.routed && tool.ToolKey == spu.Read && tool.Permission.Actor == "service_actor" &&
+		routed := in.routed && spu.IsTarget(tool.ToolKey) && tool.Permission.Actor == "service_actor" &&
 			reqctx.AuthenticatedAPIKeyHash(ctx) == "" && reqctx.GetSubject(ctx) != "service_actor"
 		if reqctx.GetTenantUUID(ctx) != in.TenantUUID || reqctx.GetUserUUID(ctx) == "" || (reqctx.GetMemberID(ctx) == 0 && !reqctx.IsRoot(ctx)) ||
 			(tool.Permission.Actor != "admin_user" && !routed) {

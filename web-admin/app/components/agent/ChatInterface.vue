@@ -99,8 +99,22 @@ function calcIsAtBottom(): boolean {
   return scrollTop + clientHeight >= scrollHeight - DISTANCE_TOLERANCE;
 }
 
-function scrollToBottom(opts: { force?: boolean; smooth?: boolean } = {}) {
-  if (!opts.force && !isAtBottom.value) return;
+let followReply = false;
+function stopFollowingReply() {
+  followReply = false;
+}
+watch(currentSessionIdText, stopFollowingReply);
+function scrollToBottom(opts: { force?: boolean; smooth?: boolean; incoming?: boolean } = {}) {
+  if (!opts.force && !opts.incoming && !isAtBottom.value) return;
+  // Keep the total and the first product in view on a long incoming reply.
+  // An explicit jump to the bottom still reaches the last row.
+  const box = messagesContainer.value;
+  const last = box?.querySelector<HTMLElement>("[data-message-list] > :last-child");
+  if (!opts.force && box && last?.querySelector("[data-product-list]") && last.offsetHeight > box.clientHeight) {
+    box.scrollTop += last.getBoundingClientRect().top - box.getBoundingClientRect().top;
+    unreadCount.value = 0;
+    return;
+  }
   bottomSentinel.value?.scrollIntoView({
     block: "end",
     behavior: opts.smooth ? "smooth" : "auto",
@@ -182,6 +196,24 @@ watch(
 
 // 看“最后一条”是否变化（内容长度 & isStreaming）
 const lastMessage = computed(() => messages.value.at(-1));
+
+// The bottom sentinel can leave the viewport between the user's question
+// and the final event. Follow the new answer unless the reader moved away.
+watch(
+  () => {
+    const last = lastMessage.value;
+    if (last?.role !== "assistant") return;
+    const meta = (last as any).meta ?? last.metadata;
+    return meta?.businessReply ?? meta?.business_reply;
+  },
+  (reply) => {
+    if (reply && followReply) {
+      followReply = false;
+      scrollToBottom({ incoming: true });
+    }
+  },
+  { flush: "post" }
+);
 
 watch(
   () => ({
@@ -298,6 +330,7 @@ function sendMessage() {
     !props.canSendMessage
   )
     return;
+  followReply = true;
   emit("send-message", content);
   messageInput.value = "";
   if (inputRef.value) {
@@ -497,6 +530,10 @@ function onSendClick() {
       ref="messagesContainer"
       class="relative flex-1 min-h-0 overflow-y-auto"
       @scroll="handleScroll"
+      @wheel.passive="stopFollowingReply"
+      @touchstart.passive="stopFollowingReply"
+      @pointerdown="stopFollowingReply"
+      @keydown="stopFollowingReply"
     >
       <!-- 空状态 -->
       <div
@@ -523,7 +560,7 @@ function onSendClick() {
 
       <!-- 消息项 -->
       <div v-else class="max-w-4xl mx-auto px-4 py-6">
-        <div class="space-y-6">
+        <div data-message-list class="space-y-6">
           <MessageItem
             :read-only="readOnly"
             v-for="message in messages"

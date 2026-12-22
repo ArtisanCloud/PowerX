@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 
 	aschema "github.com/ArtisanCloud/PowerX/internal/server/agent/schemas"
@@ -26,11 +27,44 @@ type BusinessGuidance struct {
 	Text string
 }
 
+// The fallback is plain text for API consumers. The admin client renders
+// the same typed fields as localized text. No product data goes to a model.
+func productSummary(page contract.Products) string {
+	if page.Total == 0 {
+		return "当前可查看的商品有 0 件。"
+	}
+	head := fmt.Sprintf("你目前可以查看 %d 件商品。", page.Total)
+	if page.CountOnly {
+		return head
+	}
+	lines := []string{head + fmt.Sprintf("以下 %d 件按最近更新时间排列。", len(page.Items))}
+	statuses := map[string]string{"draft": "草稿", "reviewing": "审核中", "published": "已发布"}
+	for i, item := range page.Items {
+		lines = append(lines, fmt.Sprintf("%d. %s（%s） · %s · %s UTC", i+1, item.Name, item.Code, statuses[item.Status],
+			strings.Replace(item.Updated[:19], "T", " ", 1)))
+	}
+	return strings.Join(lines, "\n")
+}
+
 func businessGuidance(state routing.Projection) BusinessGuidance {
 	item := func(kind, next, text string) BusinessGuidance {
 		return BusinessGuidance{BusinessReplyItem: contract.BusinessReplyItem{Goal: state.Goal, Kind: kind, Next: next}, Text: text}
 	}
+	if page := state.Products; page != nil {
+		if state.Status != "completed" || state.Reason != "routing.receipt_verified" || state.Value != "商品列表" || !page.Valid() {
+			return BusinessGuidance{}
+		}
+		line := item("productList", "none", productSummary(*page))
+		line.Products = page
+		return line
+	}
 	switch state.Status + "/" + state.Reason {
+	case "blocked/routing.spu_list_limit":
+		return item("productListLimit", "checkInput", "一次可以列出 1 到 10 件商品。请告诉我你想看几件。")
+	case "blocked/routing.spu_list_unsupported":
+		return item("productListUnsupported", "checkInput", "我目前能统计你可以查看的商品总数，并按最近更新时间列出前 10 件。你可以问“最近更新的 3 件商品有哪些？”")
+	case "blocked/routing.spu_list_unavailable":
+		return item("productListUnavailable", "review", "我暂时无法核实你可以查看的商品范围，所以这次没能查到数量和列表。你可以先到商品管理页查看。")
 	case "completed/routing.receipt_verified":
 		return item("result", "none", state.Value)
 	case "completed/routing.empty_result":
@@ -71,6 +105,8 @@ func businessGuidance(state routing.Projection) BusinessGuidance {
 		return item("skipped", "none", "执行条件没有满足，已跳过这一步。")
 	case "skipped/routing.operation_exists":
 		return item("duplicate", "checkReceipt", "相同的操作已经提交过了。请先查看原来的回执，不要重复提交。")
+	case "unknown/routing.spu_list_unverified":
+		return item("productListUnverified", "review", "我没能核实这次商品查询的结果。请稍后再查，或到商品管理页查看。")
 	case "unknown/routing.reconciliation_required":
 		return item("unknown", "checkReceipt", "我还无法确认这项操作是否完成。请先核对执行记录，不要重复提交。")
 	case "executing/routing.invocation_started":
@@ -134,17 +170,33 @@ func businessReply(ctx context.Context, run routing.Run, states []routing.Projec
 		}
 		lines = append(lines, line)
 		view.Items = append(view.Items, item.BusinessReplyItem)
-		// The quantity counts verified goals, never records. Bind the
-		// guidance and public text to the same evidence source digest.
+		// Only a validated page can attest a product count. Other quantities
+		// count completed goals, never rows returned by a tool.
 		literal := "0"
 		if state.Status == "completed" {
 			literal = "1"
 		}
-		text := "已核验完成 " + literal + " 项"
-		key := "verified_" + state.Goal
-		payload[key] = text + "\n" + item.Kind + "\n" + item.Next + "\n" + item.Text
+		unit, scope, key := "项", "已核验完成", "verified_"+state.Goal
+		if item.Products != nil {
+			unit, scope, key = "件", "当前可见商品", "visible_"+state.Goal
+			literal = strconv.FormatInt(item.Products.Total, 10)
+		}
+		text := scope + " " + literal + " " + unit
+		label := item.Text
+		fact := text + "\n" + item.Kind + "\n" + item.Next + "\n" + item.Text
+		if item.Products != nil {
+			// Legacy report renderers handle markdown. Keep untrusted names
+			// exclusively in the typed projection and plain-text response.
+			label = scope
+			data, err := json.Marshal(item.Products)
+			if err != nil {
+				return nil, err
+			}
+			fact += "\n" + string(data)
+		}
+		payload[key] = fact
 		sources = append(sources, "/"+key)
-		draft.Data = append(draft.Data, evidence.DraftDatum{Key: key, Label: item.Text, Unit: "项", Scope: "已核验完成", Kind: "quantity",
+		draft.Data = append(draft.Data, evidence.DraftDatum{Key: key, Label: label, Unit: unit, Scope: scope, Kind: "quantity",
 			Source: evidence.Source{Pointer: "/" + key, Quote: text, Literal: literal}})
 	}
 	if outcome != "completed" {
@@ -165,10 +217,14 @@ func businessReply(ctx context.Context, run routing.Run, states []routing.Projec
 	if _, err := contract.DecodeBusinessReply(raw); err != nil {
 		return nil, err
 	}
+	summary := append([]routing.Projection(nil), states...)
+	for i := range summary {
+		summary[i].Products = nil
+	}
 	return &aschema.ExecutionResult{Success: true, StepID: routeReplyID,
 		Data: flowschema.Result{"content": strings.Join(lines, "\n"), "response_envelope": envelope, "business_reply": view, "routing": states},
 		Metadata: flowschema.Result{"outcome": outcome, "task_id": routeReplyID, "durable_response_verified": true,
-			"response_plan": plan.ToDebugEvent(), "routing": states}}, nil
+			"response_plan": plan.ToDebugEvent(), "routing": summary}}, nil
 }
 
 // Worker artifacts are decoded into maps, losing the planner's Go types.
