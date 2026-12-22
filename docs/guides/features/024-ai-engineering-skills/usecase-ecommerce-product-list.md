@@ -8,7 +8,7 @@
 
 运营人员使用获准的商品范围。Root 核对安装与成员权限，Core 维护者核对委托，电商维护者核对商品及查询回执。统计只覆盖你能查看的商品，不能据此推断全店商品数。
 
-**日常使用只需选智能体、发消息。** 首次启用时，管理员已经把获准成员和可查商品配置好。换会话、刷新页面或第二天再查都不需要重新开通。若管理员撤权或更换了插件安装版本，原设置会停止生效。上次的一小时限制只用于[临时验收](../../../../specs/024-ai-engineering-skills/ecommerce-spu-list-acceptance.md)。
+**日常使用只需选智能体、发消息。** 首次启用时，管理员已经把获准成员和可查商品配置好。换会话、刷新页面或第二天再查都不需要重新开通。若管理员撤权或更换了插件安装版本，原设置会停止生效。[Home 已为原成员保留一件商品的只读查询](../../../../specs/024-ai-engineering-skills/ecommerce-spu-list-acceptance.md#spu-defaults)。一小时限制仅适用于[之前的临时验收](../../../../specs/024-ai-engineering-skills/ecommerce-spu-list-acceptance.md#temporary-acceptance)。
 
 ## 3. 整体架构与模块关系
 
@@ -107,7 +107,7 @@ curl --fail --silent --show-error --get \
 已有两项技能和已发布路由时，从这里开始。用户在聊天时无需操作这些设置。
 
 1. 核对原成员在电商后台能查看商品。Core 维护者把[已批准的有限范围](../../../../specs/024-ai-engineering-skills/contracts/business-routing-contract.md#spu-defaults)放入该环境的私有只读配置。保留同一个 PowerXECommerce。勿把商品编号、成员信息或配置文件发给模型。
-2. 在「智能体管理」编辑原智能体，勾选启用并保存。也可以在已登录的 Root 管理会话调用 `POST /api/v1/admin/agents/{uuid}/enable?env=dev`。若此前已停用某项权限，需要管理员明确批准这次恢复，启用操作会尊重已有的撤权记录。
+2. 在「智能体管理」编辑原智能体，勾选启用并保存。也可以在已登录的 Root 管理会话调用 `POST /api/v1/admin/agents/{uuid}/enable?env=dev`。若此前已撤权，先核对批准范围。管理员需明确恢复对应成员和智能体的已撤权限，启用操作不会覆盖撤权记录。
 3. Core 核对两项技能、路由和安装版本，为指定成员配置查询角色与访问权，补齐智能体缺少的只读权限。任何一步失败均回退本次保存。先按提示核对成员、商品范围或原授权，再重新启用。
 4. 用原成员按第 7.1 节新建会话。核对总数、列表、状态。再开一个会话直接查总数，确认没有重复配置。成功后保留获准的日常设置。
 
@@ -116,7 +116,7 @@ curl --fail --silent --show-error --get \
 从 Mac 的 Core 仓库启动 Home 定向测试，确认执行主机为 `home-pc-ubuntu`，无需另启数据库或常驻服务。
 
 ```sh
-powerx-home test -- -race -run 'TestSPU|TestBusinessReadClarification|TestBusinessLiteralOnly' ./internal/server/agent/bootstrap ./internal/service/agent_routing ./internal/service/agent_routing/spustatus ./internal/transport/http/admin/agent
+powerx-home test -- -race -vet=all -run 'TestSPU|TestBusinessReadClarification|TestBusinessLiteralOnly|TestMemberWritesKeepOneTransactionAndDoNotRetainClosedRepositories' ./internal/server/agent/bootstrap ./internal/service/agent_routing ./internal/service/agent_routing/spustatus ./internal/transport/http/admin/agent ./internal/service/iam
 ```
 
 检查输出中的包名和结果。失败时按任务号查看隔离记录。真实准入在 Core 记录 `skill.routing_admission`，按 `trace_id`、Skill、阶段和成功标志核对。不要打印签名委托或私有审批。
