@@ -1813,6 +1813,7 @@
       "waiting": {
         "DATABASE_MAINTENANCE_SPACE_INSUFFICIENT": "等待磁盘空间恢复，PowerX 会在维护窗口内自动重检。",
         "DATABASE_MAINTENANCE_BUDGET_UNAVAILABLE": "暂时无法读取空间预算。PowerX 会在维护窗口内重新检查空间和任务预留。",
+        "DATABASE_MAINTENANCE_ROOT_CHECK_UNAVAILABLE": "暂时无法核验提交人的 Root 权限，缩容已暂停。PowerX 会在维护窗口内自动复查，确认权限后再继续。",
         "DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET": "等待 WAL 压力缓解，PowerX 会在维护窗口内自动重检。",
         "DATABASE_MAINTENANCE_LOCK_TIMEOUT": "等待表锁释放，PowerX 会在维护窗口内自动重试。",
         "DATABASE_MAINTENANCE_INCREMENTAL_LONG_TRANSACTION": "等待长事务结束，PowerX 会在维护窗口内自动重检。"
@@ -1884,6 +1885,7 @@
         "DATABASE_MAINTENANCE_DELIVERY_LEASE_LOST": "任务执行租约已失效，结果需核对，不会自动重做。",
         "DATABASE_MAINTENANCE_LEASE_UNCONFIRMED": "空间预留无法确认，维护已停止，请核对原任务。",
         "DATABASE_MAINTENANCE_BUDGET_UNAVAILABLE": "无法读取空间预算，维护已停止。",
+        "DATABASE_MAINTENANCE_ROOT_CHECK_UNAVAILABLE": "本次未能核验提交人的 Root 权限。",
         "DATABASE_MAINTENANCE_UNAVAILABLE": "维护运行环境未就绪，请检查当前版本、部署身份及治理配置。",
         "DATABASE_MAINTENANCE_WORKER_UNAVAILABLE": "维护执行器未运行，当前不能启动任务。",
         "DATABASE_MAINTENANCE_OBSERVATION_UNAVAILABLE": "无法读取数据库维护观测，请检查连接及权限。",

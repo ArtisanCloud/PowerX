@@ -1526,6 +1526,7 @@
       "waiting": {
         "DATABASE_MAINTENANCE_SPACE_INSUFFICIENT": "디스크 여유 공간이 확보되면 유지 관리 시간 내에 자동으로 다시 확인합니다.",
         "DATABASE_MAINTENANCE_BUDGET_UNAVAILABLE": "스토리지 예산을 일시적으로 읽을 수 없습니다. 유지 관리 시간 내에 여유 공간과 예약을 다시 확인합니다.",
+        "DATABASE_MAINTENANCE_ROOT_CHECK_UNAVAILABLE": "요청자의 Root 권한을 확인할 수 없어 공간 회수를 일시 중지했습니다. 유지 관리 시간에 자동으로 다시 확인하고 권한이 확인되면 재개합니다.",
         "DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET": "WAL 부하가 낮아지면 유지 관리 시간 내에 자동으로 다시 확인합니다.",
         "DATABASE_MAINTENANCE_LOCK_TIMEOUT": "테이블 잠금이 해제되기를 기다리는 중입니다. PowerX가 유지보수 시간 내에 자동으로 다시 시도합니다.",
         "DATABASE_MAINTENANCE_INCREMENTAL_LONG_TRANSACTION": "장기 트랜잭션이 종료되기를 기다리는 중입니다. PowerX가 유지보수 시간 내에 다시 확인합니다."
@@ -1597,6 +1598,7 @@
         "DATABASE_MAINTENANCE_DELIVERY_LEASE_LOST": "The task delivery lease was lost. Reconcile the result; SQL will not replay automatically.",
         "DATABASE_MAINTENANCE_LEASE_UNCONFIRMED": "The space reservation cannot be confirmed. Maintenance stopped; reconcile the original task.",
         "DATABASE_MAINTENANCE_BUDGET_UNAVAILABLE": "The space budget is unavailable; maintenance stopped.",
+        "DATABASE_MAINTENANCE_ROOT_CHECK_UNAVAILABLE": "요청자의 Root 권한을 확인하지 못했습니다.",
         "DATABASE_MAINTENANCE_UNAVAILABLE": "Maintenance runtime is unavailable. Check the release, installation identity and governance configuration.",
         "DATABASE_MAINTENANCE_WORKER_UNAVAILABLE": "The maintenance worker is not running; tasks cannot start.",
         "DATABASE_MAINTENANCE_OBSERVATION_UNAVAILABLE": "Maintenance observation is unavailable. Check the connection and permissions.",

@@ -1,4 +1,8 @@
 import { beforeEach, expect, it, vi } from 'vitest';
+import { mount } from '@vue/test-utils';
+import { createI18n } from 'vue-i18n';
+import zh from '../../../i18n/locales/zh.json';
+import RunDetails from '~/components/monitor/storage/DatabaseMaintenanceRunDetails.vue';
 import { decodeDatabaseMaintenanceRun, decodeDatabaseMaintenanceStatus, decodeMaintenanceSnapshot, useStorageDatabaseMaintenanceService } from '~/composables/api/services/storageDatabaseMaintenanceService';
 import { clearMaintenanceIntent, readMaintenanceIntent, saveMaintenanceIntent, type MaintenanceIntent } from '~/utils/database-maintenance-intent';
 import { maintenanceRun, maintenanceScope, maintenanceSnapshot } from './database-maintenance-fixture';
@@ -40,13 +44,37 @@ it('preserves a measured WAL stop and accepts the historical receipt format', ()
   expect(() => decodeDatabaseMaintenanceRun({ ...run, wal_stop: { ...stop, observed_bytes: stop.limit_bytes - 1 } })).toThrow();
   expect(() => decodeDatabaseMaintenanceRun({ ...run, wal_stop: { ...stop, metric: 'wal_quiet_interval_bytes' } })).toThrow();
 });
-it('shows budget read failures as a wait inside the approved window', () => {
+it.each(['DATABASE_MAINTENANCE_BUDGET_UNAVAILABLE', 'DATABASE_MAINTENANCE_ROOT_CHECK_UNAVAILABLE'])('accepts %s only while waiting inside an approved window', (code) => {
   const run = maintenanceRun('running');
-  const wait = { code: 'DATABASE_MAINTENANCE_BUDGET_UNAVAILABLE' };
+  const wait = { code };
   const scheduled = { ...run, mode: 'incremental', tables: ['capability-event-publications'],
     window_minutes: 60, window_ends_at: new Date(Date.parse(run.at) + 3_600_000).toISOString() };
   expect(decodeDatabaseMaintenanceRun({ ...scheduled, wait }).wait).toEqual(wait);
+  expect(() => decodeDatabaseMaintenanceRun({ ...run, wait })).toThrow('DATABASE_MAINTENANCE_RESPONSE_INVALID');
+  expect(() => decodeDatabaseMaintenanceRun({ ...scheduled, wait: { code: 'DATABASE_MAINTENANCE_ROOT_REVOKED' } })).toThrow('DATABASE_MAINTENANCE_RESPONSE_INVALID');
   expect(() => decodeDatabaseMaintenanceRun({ ...scheduled, state: 'cancelled', wait })).toThrow('DATABASE_MAINTENANCE_RESPONSE_INVALID');
+});
+it('shows a cancellable Root recheck and removes the wait message when the run resumes', async () => {
+  const base = maintenanceRun('running');
+  const run = decodeDatabaseMaintenanceRun({ ...base, mode: 'incremental', tables: ['capability-event-publications'],
+    window_minutes: 60, window_ends_at: new Date(Date.parse(base.at) + 3_600_000).toISOString(),
+    wait: { code: 'DATABASE_MAINTENANCE_ROOT_CHECK_UNAVAILABLE' } });
+  const wrapper = mount(RunDetails, { props: { run }, global: {
+    plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh } })],
+    stubs: { UButton: { template: '<button><slot /></button>' }, UAlert: true },
+  } });
+  try {
+    expect(wrapper.get('[role="status"]').text()).toContain('自动复查');
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="maintenance-cancel-run"]').text()).toContain('取消');
+    await wrapper.setProps({ run: { ...run, wait: undefined } });
+    expect(wrapper.find('[role="status"]').exists()).toBe(false);
+    await wrapper.setProps({ run: { ...run, state: 'cancelled', wait: undefined, problem: 'DATABASE_MAINTENANCE_ROOT_REVOKED' } });
+    expect(wrapper.get('[role="alert"]').text()).toContain('Root 身份已失效');
+    expect(wrapper.find('[data-testid="maintenance-cancel-run"]').exists()).toBe(false);
+  } finally {
+    wrapper.unmount();
+  }
 });
 it('validates batch timings, retries and the failed slice even with no bytes reclaimed', () => {
   const run = { ...maintenanceRun('failed'), problem: 'DATABASE_MAINTENANCE_INCREMENTAL_NO_RECLAIM', mode: 'incremental', tables: ['capability-event-publications'] };

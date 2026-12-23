@@ -1526,6 +1526,7 @@
       "waiting": {
         "DATABASE_MAINTENANCE_SPACE_INSUFFICIENT": "空き容量の回復待ちです。メンテナンス時間枠内に自動で再確認します。",
         "DATABASE_MAINTENANCE_BUDGET_UNAVAILABLE": "ストレージ予算を一時的に読み取れません。メンテナンス時間枠内に空き容量と予約を再確認します。",
+        "DATABASE_MAINTENANCE_ROOT_CHECK_UNAVAILABLE": "申請者の Root 権限を確認できないため、縮小を一時停止しました。メンテナンス時間内に自動で再確認し、権限を確認できた場合に再開します。",
         "DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET": "WAL 負荷の低下待ちです。メンテナンス時間枠内に自動で再確認します。",
         "DATABASE_MAINTENANCE_LOCK_TIMEOUT": "テーブルロックの解除を待っています。PowerX はメンテナンス時間内に自動で再試行します。",
         "DATABASE_MAINTENANCE_INCREMENTAL_LONG_TRANSACTION": "長時間のトランザクションが完了するまで待機しています。PowerX はメンテナンス時間内に再確認します。"
@@ -1597,6 +1598,7 @@
         "DATABASE_MAINTENANCE_DELIVERY_LEASE_LOST": "The task delivery lease was lost. Reconcile the result; SQL will not replay automatically.",
         "DATABASE_MAINTENANCE_LEASE_UNCONFIRMED": "The space reservation cannot be confirmed. Maintenance stopped; reconcile the original task.",
         "DATABASE_MAINTENANCE_BUDGET_UNAVAILABLE": "The space budget is unavailable; maintenance stopped.",
+        "DATABASE_MAINTENANCE_ROOT_CHECK_UNAVAILABLE": "申請者の Root 権限を確認できませんでした。",
         "DATABASE_MAINTENANCE_UNAVAILABLE": "Maintenance runtime is unavailable. Check the release, installation identity and governance configuration.",
         "DATABASE_MAINTENANCE_WORKER_UNAVAILABLE": "The maintenance worker is not running; tasks cannot start.",
         "DATABASE_MAINTENANCE_OBSERVATION_UNAVAILABLE": "Maintenance observation is unavailable. Check the connection and permissions.",
