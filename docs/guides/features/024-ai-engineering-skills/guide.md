@@ -4,7 +4,7 @@
 
 | 验收场景 | 适用角色 | 验收口径 |
 | --- | --- | --- |
-| [PowerXECommerce 会话测试](ecommerce-home-steps.html#chat-list) · [文字版](checklist-ecommerce-home.md) | Home 智能会话用户 | 4 个基础会话与 2 个选测会话。逐条对照输入和回复，按需查看图解 |
+| [PowerXECommerce 会话测试](ecommerce-home-steps.html#chat-list) · [文字版](checklist-ecommerce-home.md) | Home 智能会话用户 | 一个会话连问 3 条就能查列表、补编码、核对状态。继续对话可覆盖 6 个测试点 |
 | [单智能体报告](#page-test) | 报告验收人、QA | 核对 V5 报告内容、替换材料、历史与追踪 |
 | [Home 电商商品状态查询](usecase-ecommerce-product-status.md#check-now) | 智能会话用户、Root、插件与 Core 开发者 | 先查托管智能体，再对照商品状态、插件回执、越权拒绝与重放。无需创建本页的报告验收智能体 |
 | [统计可见商品与最近更新的十件](usecase-ecommerce-product-list.md) | 智能会话用户、Root、Core 与电商维护者 | 复用同一智能体，验证授权范围、列表、只查总数、单品与空结果 |
@@ -273,7 +273,7 @@ go -C backend test ./internal/server/agent ./internal/server/agent/runtime
 
 | 日期 | 变更 / 证据 |
 | --- | --- |
-| 2026-12-23 | 增加商品查询图解和 6 个会话的输入与预期。按会话区分已实测场景和选测场景，刷新回看单独检查。 |
+| 2026-12-23 | 把 6 个商品查询测试点串成一个会话。前 3 条验证补码，完整 9 条覆盖改问和恢复，刷新后回看同一条记录。 |
 | 2026-12-21 | Home 管理端 `dev-c41801307716-467c8e05` 将旧版记录移至只读窗口。桌面和窄屏均验证了搜索、关闭返回、焦点和草稿保留。登录态另核对了 PowerXECommerce 的空记录。见[本次验收](#session-history-home-check)。 |
 | 2026-10-15 | 建立单 Agent V5 页面指南，区分团队任务、原始/替换材料、业务缺口、Trace 和刷新；依据 [T205 真实验收记录](../../../../specs/024-ai-engineering-skills/evidence-acceptance.md)及当前页面/DTO编写 |
 
