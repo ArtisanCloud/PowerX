@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>第一次查商品 · PowerXECommerce 分步图解</title>
+<style>
+:root {
+  --ink:#152c32; --muted:#516568; --teal:#006854; --line:#d7e2df;
+  --wash:#e3f5ee; --gold:#ffcf70; --dark:#1f2938;
+  font:16px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft Yahei",sans-serif;
+  color:var(--ink); background:#f4f7f5;
+}
+* {box-sizing:border-box}
+body,figure,p,h1 {margin:0}
+body {max-width:982px; margin:auto; padding:clamp(12px,4vw,42px)}
+[hidden] {display:none!important}
+a {color:var(--teal); text-underline-offset:4px}
+button,select,textarea {font:inherit; color:inherit}
+button,summary,select {cursor:pointer}
+button,.open {min-height:44px; background:white; border:1px solid #b9c9c6; border-radius:10px; padding:9px 16px; font-weight:600}
+button:hover {background:#f2f8f6}
+:focus-visible {outline:3px solid #bb6109; outline-offset:3px}
+header,.actions,.topline,.row,.wide {display:flex; gap:12px; align-items:center}
+header,.topline,.wide {justify-content:space-between}
+header {margin-bottom:24px; flex-wrap:wrap}
+header b {font-size:18px; letter-spacing:-.4px}
+header b span {color:var(--teal)}
+header a,summary,.topline,.note,.hint,figcaption,footer {font-size:14px}
+main {display:grid; grid-template-columns:202px minmax(0,1fr); gap:26px; align-items:start}
+aside {padding:12px 0}
+aside p {font-size:14px; color:var(--muted); margin:0 0 12px 12px}
+nav {display:grid; gap:6px}
+nav button {display:flex; gap:10px; align-items:center; background:transparent; border-color:transparent; text-align:left; font-weight:500; padding:11px}
+nav button::before {content:""; width:7px; height:7px; border:2px solid #9faeaa; border-radius:50%}
+nav button[aria-current] {color:var(--teal); background:#dcefe7; font-weight:bold}
+nav button[aria-current]::before {background:var(--teal); border-color:var(--teal)}
+select {display:none}
+section {min-width:0; border:1px solid var(--line); border-radius:20px; background:white; padding:clamp(20px,4vw,36px); box-shadow:0 6px 20px #1b3f3408}
+.topline {color:var(--teal); font-weight:600}
+progress {display:block; width:100%; height:5px; margin:12px 0 24px; border:none; background:#e3eeeb; border-radius:6px; overflow:hidden; accent-color:var(--teal)}
+progress::-webkit-progress-bar {background:#e3eeeb}
+progress::-webkit-progress-value {background:var(--teal)}
+h1 {font-size:clamp(22px,3vw,28px); line-height:1.34; outline:none!important}
+#detail {margin-top:8px; color:var(--muted)}
+#detail, #expected, h1, #help {overflow-wrap:anywhere}
+.open,.primary {display:inline-flex; justify-content:center; align-items:center; text-decoration:none; color:white; background:var(--teal); border-color:var(--teal)}
+.open:hover,.primary:hover {background:#004c3e}
+.open {margin-top:16px}
+.prompt {background:#f3f8f6; padding:14px; border-radius:12px; margin:16px 0}
+textarea {display:block; width:100%; padding:0; border:0; resize:none; font-weight:600; background:transparent}
+.prompt .row {margin-top:10px; flex-wrap:wrap}
+#copy {color:var(--teal); flex-shrink:0}
+.note {color:var(--teal); flex:1 1 130px}
+#expected {border-left:3px solid #20a17d; padding-left:12px; margin-top:18px}
+details {margin-top:12px; color:var(--muted)}
+summary {width:fit-content; padding:9px 2px; color:var(--teal); font-weight:500}
+.hint {margin:0 0 8px; padding:10px 14px; border-radius:8px; background:#f3f6f6}
+.actions {margin-top:14px; padding-top:18px; border-top:1px solid var(--line); flex-wrap:wrap}
+#next {margin-left:auto}
+footer {color:var(--muted); margin:18px 0 0; text-align:center}
+/* 这里的图示只标位置，操作在另一个标签页完成。 */
+figure {margin-top:18px; user-select:none}
+figcaption {color:var(--muted); margin-bottom:7px}
+#sketch {background:var(--dark); color:#f7fafc; border-radius:14px; padding:22px; font-size:15px; display:grid; gap:16px}
+#sketch .row,#sketch .wide {min-width:0}
+#sketch small,.muted {color:#b4c3d5}
+.focus {outline:3px solid var(--gold); outline-offset:4px; border-radius:6px}
+.box,.new,.card,.send,.search,.option,.pen {border-radius:7px; padding:6px 10px}
+.box,.search,.option,.pen {background:#111a2c; border:1px solid #41526a}
+.box {justify-content:space-between; flex:auto}
+.pen {color:#19e290}
+.search {background:none; color:#b4c3d5; flex:auto}
+.new {color:#091d20; background:#09da83; font-weight:600}
+.option {display:grid; gap:12px; padding:12px}
+.option strong {background:#224239; padding:4px 8px; color:#3ae8ab}
+.intro {text-align:center; margin:5px auto 8px}
+.intro b,.intro small {display:block}
+.intro b {font-size:18px; margin-bottom:2px}
+.composer {border:1px solid #566478; padding:9px 10px; border-radius:14px}
+.composer .field {flex:1; overflow-wrap:anywhere; min-width:0}
+.composer .send {display:grid; place-items:center; border-radius:50%; background:#0fce7f; width:32px; height:32px; padding:6px; flex-shrink:0}
+svg {display:block; width:20px; height:20px}
+.card,.answer {background:#2a374a; padding:14px; border-radius:9px}
+.card {display:grid; gap:10px}
+.card .state {color:#62edb0; font-size:14px}
+.card .code {font:14px monospace}
+@media(max-width:760px){
+  body {max-width:600px}
+  header {margin:4px 0 14px}
+  header b {font-size:16px}
+  main {display:block}
+  aside {padding:0 0 12px}
+  nav,aside p {display:none}
+  select {display:block; background:white; width:100%; min-height:44px; border:1px solid #bacbc6; border-radius:10px; padding:8px}
+  section {border-radius:14px}
+  progress {margin-bottom:16px}
+}
+@media(max-width:480px){
+  #sketch {font-size:14px; padding:17px; gap:14px}
+  #sketch .row,#sketch .wide {gap:9px}
+  .pen {display:none}
+  .mic {width:17px; flex-shrink:0}
+  .composer .send {margin-left:4px}
+  textarea {font-size:16px}
+  .actions {gap:8px}
+  .actions button {padding:8px 12px}
+  .card {padding:10px}
+  .card .wide {flex-wrap:wrap}
+  #sketch .card small {font-size:12px}
+}
+@media(max-width:360px){
+  section {padding:16px}
+  header a {font-size:13px}
+  .search {display:none}
+}
+</style>
+</head>
+<body>
+<header>
+  <b>PowerX <span>· 查商品</span></b>
+  <a href="https://powerx.home.test/agent/sessions" target="_blank" rel="noopener noreferrer">打开智能会话 ↗</a>
+</header>
+<noscript>请在浏览器中打开图解，或阅读<a href="checklist-ecommerce-home.md">文字步骤</a>。</noscript>
+<main hidden>
+  <aside>
+    <p>选择练习</p>
+    <nav aria-label="选择练习"></nav>
+    <select aria-label="选择练习"></select>
+  </aside>
+  <section aria-labelledby="title">
+    <div class="topline"><span id="name"></span><span id="index"></span></div>
+    <progress aria-label="当前练习进度"></progress>
+    <h1 tabindex="-1" id="title"></h1>
+    <p id="detail"></p>
+    <a class="open" href="https://powerx.home.test/agent/sessions" target="_blank" rel="noopener noreferrer" hidden>打开智能会话 ↗</a>
+    <div class="prompt" hidden>
+      <textarea rows="2" readonly aria-label="要发给 PowerXECommerce 的问题"></textarea>
+      <div class="row">
+        <button id="copy">复制问题</button>
+        <span id="notice" class="note" role="status"></span>
+      </div>
+    </div>
+    <figure aria-hidden="true">
+      <figcaption>位置示意 · 请在 PowerX 里操作</figcaption>
+      <div id="sketch"></div>
+    </figure>
+    <p id="expected"></p>
+    <details>
+      <summary>画面不一样？</summary>
+      <div class="hint">
+        <p id="help"></p>
+        <a id="prepare" href="#setup">带我找到「欢迎」页 →</a>
+      </div>
+    </details>
+    <div class="actions">
+      <button id="prev">上一步</button>
+      <button id="next" class="primary"></button>
+    </div>
+  </section>
+</main>
+<footer>可以直接翻页看完整过程。图解不会发送消息或读取商品。</footer>
+<script>
+'use strict';
+const $ = selector => document.querySelector(selector);
+const listQuestion = '目前我们最新的有多少个商品，给我前十个就行';
+const countQuestion = '商品一共有多少件？';
+const needCode = '请查询电商插件里的 SPU 商品状态';
+const overLimit = '最近更新的 11 件商品';
+const retry = '列出最近更新的 3 个商品';
+const oneItem = '你目前可以查看 1 件商品。';
+const requestCode = '请提供完整的 SPU 编码，我再帮你查商品状态。';
+const arrow = '<svg viewBox="0 0 24 24" fill="none" stroke="#0c3030" stroke-width="1.8" stroke-linejoin="round"><path d="M3 3 22 12 3 21 6 12Z M6 12H16"/></svg>';
+const mic = '<svg class="mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6"/></svg>';
+const intro = '<div class="intro"><b>欢迎</b><small>随便问我任何问题开始对话吧</small></div>';
+const focus = active => active ? ' focus' : '';
+function composer(value, target) {
+  return '<div class="row composer"><span>＋</span><span class="field' + focus(target === 'text') + '">' +
+    (value || '<span class="muted">输入消息</span>') + '</span>' + mic +
+    '<span class="send' + focus(target === 'send') + '">' + arrow + '</span></div>';
+}
+function picker(target) {
+  const name = target === 'choose' ? '其他智能体' : 'PowerXECommerce';
+  return '<div class="row"><span class="box row' + focus(target === 'name') + '">' + name +
+    '<b class="' + focus(target === 'choose') + '">⌄</b></span><span class="pen">✎　⊕</span></div>' +
+    '<div class="row"><span class="new' + focus(target === 'new') +
+    '">＋ 新建会话</span><span class="search">⌕　搜索会话</span></div>';
+}
+function productCard(showCode) {
+  return '<div>' + oneItem + '<br><small>以下 1 件按最近更新时间排列。</small></div><div class="card' + focus(!showCode) + '">' +
+    '<div class="wide"><b>商品名称</b><span class="state">已发布</span></div>' +
+    '<div class="wide"><span class="code' + focus(showCode) +
+    '">商品编码</span><small>更新时间</small></div></div>';
+}
+// 图示只使用本页固定文案，不读取会话内容或剪贴板。
+const pictures = {
+  welcome: intro + composer('', 'text'),
+  name: picker('name'),
+  choose: picker('choose'),
+  option: '<div class="option"><span class="muted">其他智能体</span><strong class="focus">PowerXECommerce</strong></div>',
+  new: picker('new'),
+  product: productCard(false),
+  code: productCard(true),
+  history: '<div class="wide"><b>最近会话</b><span class="muted">旧版记录</span></div>' +
+    '<div class="answer focus">目前我们最新的有多…</div>',
+  count: '<div class="answer focus">' + oneItem + '</div>',
+  status: '<div class="answer">商品状态　<span class="focus">已发布</span></div>',
+  ask: '<div class="answer">' + requestCode + '</div>' + composer('', 'text'),
+  limit: '<div class="answer focus">一次可以列出 1 到 10 件商品。请告诉我你想看几件。</div>'
+};
+const panelHelp = '会话栏收起时，点聊天区左上方的「›」展开面板。窄屏下，智能体选择框在聊天区上方。';
+const inputHelp = '确认上方显示 PowerXECommerce。看对话区域最下方，输入框在加号右侧。若出现登录页，请先登录原来的 Home 账号。';
+const noData = '回复「0 件」表示这次没有可见结果。若提示无法获取、权限不足或执行失败，商品数量未知。这两种情况都没有通过本次 1 件商品的检查。';
+const mismatch = '先核对完整编码和更新时间。若商品刚被修改，重新查列表后再比对。权限提示无法证明商品已删除。';
+const away = '请回到首轮查列表的会话，在「最近会话」里找“目前我们最新的有多…”。还没有商品卡时，先做「查商品列表」。';
+
+const newSession = {
+  title:'点绿色的「＋ 新建会话」', detail:'它在 PowerXECommerce 名字的正下方。', image:pictures.new,
+  expected:'右边显示「欢迎」，左边多出「未命名会话」。',
+  help:panelHelp + ' 名字旁边的小圆加号用于新建智能体。'
+};
+function enterQuestion(question, expected) {
+  return {
+    title:'在输入框里填入这句话', detail:'可以直接打字，也可以复制后切回 PowerX 粘贴。', prompt:question,
+    expected:expected || '这句话应留在输入框里，先不用按回车。',
+    help:'Mac 用 ⌘ V 粘贴，Windows 用 Ctrl V。复制受限时，选中上面整句手动复制即可。'
+  };
+}
+function send(value) {
+  return {
+    title:'点绿色纸飞机', detail:'它在输入框最右边，紧挨着麦克风。只点一次。', image:composer(value,'send'),
+    expected:'你的消息会出现在对话中。等 PowerXECommerce 回答。',
+    help:'页面右下角的大问号是帮助入口。单按回车会换行。如果已经看到自己的消息，请等待回复，避免重复发送。'
+  };
+}
+const card = {
+  title:'核对数量和商品卡', detail:'这次试用的账号只能查看 1 件商品，问前十件也只会列出 1 件。', image:pictures.product,
+  expected:'看到「你目前可以查看 1 件商品」和一张带商品名、状态、编码、更新时间的卡片，就通过了。状态以实际商品为准。',
+  help:'只看到「已连接」还没有收到答案。只有数量时，核对问题里有没有“给我前十个”。' + noData + ' 需要反馈时，请遮住邮箱、商品编码等信息。'
+};
+const findProduct = {
+  title:'打开刚才查列表的会话', detail:'在「最近会话」里点以“目前我们最新的…”开头的那条。', image:pictures.history,
+  expected:'看见刚才那张商品卡。', help:away
+};
+const copyCode = {
+  title:'复制商品名下的编码', detail:'用鼠标只选中编码，按 ⌘ C。保留所有连字符。', image:pictures.code,
+  expected:'记住卡片右上角的实际状态。接下来会用到刚复制的编码。',
+  help:'Windows 用 Ctrl C。回复底部的「复制」会复制整条消息，请只选中编码。接下来手动打字，避免覆盖剪贴板。'
+};
+const compareStatus = {
+  title:'核对商品状态', detail:'把这条回复和刚才那张商品卡右上角的状态对照。', image:pictures.status,
+  expected:'同一商品没有变化时，两处状态应该一样。图中的「已发布」仅作示例。', help:mismatch
+};
+const exercises = {
+  list: {name:'查商品列表', steps:[
+    {
+      title:'点底部的「输入消息」', detail:'从 PowerXECommerce 的「欢迎」页开始。点底部长框里加号右边的灰字。', image:pictures.welcome,
+      expected:'输入框里出现闪动的光标。', help:inputHelp
+    },
+    enterQuestion(listQuestion), send(listQuestion), card
+  ]},
+  count: {name:'只查商品数量', steps:[
+    newSession, enterQuestion(countQuestion), send(countQuestion),
+    {title:'核对数量', detail:'这次只问总数。', image:pictures.count, expected:'看到 1 件，和第一轮相同。没有商品卡也算通过。', help:noData}
+  ]},
+  status: {name:'按编码查状态', steps:[
+    findProduct, copyCode, newSession,
+    {
+      title:'手动输入问题的开头', detail:'在底部输入「请查询电商插件里 SPU 」，在 SPU 后面留一个空格。', image:composer('请查询电商插件里 SPU ', 'text'),
+      expected:'光标停在空格后面。', help:'不要复制这一句，否则会覆盖刚才的商品编码。'
+    },
+    {
+      title:'粘贴刚才复制的编码', detail:'在刚才那个空格后按 ⌘ V。', image:composer('请查询电商插件里 SPU 〈你的编码〉','text'),
+      expected:'SPU 后面是那串实际编码。', help:'如果粘贴出了整条消息，先清空输入框，回到第 2 步重新复制。'
+    },
+    {
+      title:'在编码后加「的商品状态」', detail:'在编码后留一个空格，再输入这五个字。', image:composer('请查询电商插件里 SPU 〈你的编码〉 的商品状态','text'),
+      expected:'看一眼完整问题，确保中间用的是实际编码。', help:'图里的尖括号只用来标记位置，无需输入。'
+    },
+    send('请查询电商插件里 SPU 〈你的编码〉 的商品状态'), compareStatus
+  ]},
+  clarify: {name:'试试漏填编码', steps:[
+    findProduct, copyCode, newSession,
+    {
+      title:'手动输入这句不带编码的问题', detail:needCode, image:composer(needCode,'text'),
+      expected:'手动输入后，剪贴板里仍保留刚才的商品编码。', help:'这次故意不带编码，看看它会怎么追问。'
+    },
+    send(needCode),
+    {
+      title:'等它追问商品编码', detail:'留在当前会话里。', image:pictures.ask,
+      expected:'它应该请你提供完整的 SPU 编码，暂时不会给出商品状态。',
+      help:'如果已经切换会话、聊过其他话题或等待太久，重新发一遍刚才的问题。'
+    },
+    {
+      title:'在原会话粘贴编码', detail:'在同一个输入框按 ⌘ V，只填刚才复制的完整编码。', image:composer('〈你的编码〉','text'),
+      expected:'输入框里只有一串编码。', help:'如果编码只有一个英文单词，可以在它前面加 spu_code= 。'
+    },
+    send('〈你的编码〉'), compareStatus
+  ]},
+  history: {name:'刷新后找回回复', steps:[
+    {
+      title:'刷新 PowerX 标签页', detail:'等第一轮回复完整显示后，在 PowerX 标签页按 ⌘ R。',
+      expected:'页面会重新加载。重新出现「欢迎」也正常。', help:'Windows 用 Ctrl R。先确认刷新的是智能会话页面。'
+    },
+    findProduct,
+    {title:'对比刷新前后的回复', detail:'看原来的提问和商品卡。', image:pictures.product,
+      expected:'同一条回复仍在，商品名称、状态和编码保持原样。不需要再次提问。', help:'会话标题相似时，按刚才的提问时间查找。使用「最近会话」，不用进入「旧版记录」。'}
+  ]},
+  limit: {name:'试试超过十件', steps:[
+    newSession, enterQuestion(overLimit), send(overLimit),
+    {title:'看它是否提示数量上限', detail:'这次故意要求一次看 11 件。', image:pictures.limit,
+      expected:'它会说明一次可以列出 1 到 10 件商品，并请你调整数量。', help:'如果显示系统错误，记下原问题和错误文字。'},
+    enterQuestion(retry, '在同一个会话中，输入框里应该是这句新问题。'), send(retry),
+    {...card, detail:'要求最多 3 件时，当前试用账号仍然只能看到 1 件。'}
+  ]},
+  setup: {name:'找到欢迎页', steps:[
+    {
+      title:'打开「智能会话」', detail:'用原来的 Home 账号登录，在「＋ 新建会话」上方看智能体的名字。', image:pictures.name, link:true,
+      expected:'如果显示 PowerXECommerce，可以直接去新建会话。', help:panelHelp,
+      next:'是 PowerXECommerce', skip:3
+    },
+    {title:'点名字右侧的下拉箭头', detail:'找「＋ 新建会话」正上方的下拉框。', image:pictures.choose, expected:'会展开智能体列表。', help:panelHelp},
+    {title:'点列表里的 PowerXECommerce', detail:'选择已有的电商智能体。', image:pictures.option,
+      expected:'聊天区上方也显示 PowerXECommerce。', help:'没找到时，先核对登录账号和租户。无需创建新的智能体。'},
+    {...newSession, next:'从欢迎页开始查商品'}
+  ]}
+};
+
+const positions = new Map();
+let setupPrevious = 2;
+const nav = $('nav');
+const select = $('select');
+let current, step, revision = 0;
+function switchTo(name) {
+  if (name === current) return;
+  location.hash = name;
+}
+for (const [name, exercise] of Object.entries(exercises)) {
+  const button = document.createElement('button');
+  button.textContent = exercise.name;
+  button.dataset.name = name;
+  button.onclick = () => switchTo(name);
+  nav.append(button);
+  select.add(new Option(exercise.name, name));
+}
+select.onchange = () => switchTo(select.value);
+
+function showStep(index, moveFocus = true) {
+  revision++;
+  step = index;
+  positions.set(current, step);
+  const {name, steps} = exercises[current];
+  const item = steps[step];
+  const last = step === steps.length - 1;
+  $('#name').textContent = name;
+  $('#index').textContent = '第 ' + (step + 1) + ' 步 / 共 ' + steps.length + ' 步';
+  $('progress').max = steps.length;
+  $('progress').value = step + 1;
+  $('#title').textContent = item.title;
+  $('#detail').textContent = item.detail;
+  $('.open').hidden = !item.link;
+  $('header a').hidden = !!item.link;
+  $('.prompt').hidden = !item.prompt;
+  $('textarea').value = item.prompt || '';
+  fitQuestion();
+  $('#notice').textContent = '';
+  $('#copy').textContent = '复制问题';
+  $('figure').hidden = !item.image;
+  $('figcaption').textContent = last && current !== 'setup' ? '回复示例 · 以实际商品为准' : '位置示意 · 请在 PowerX 里操作';
+  $('#sketch').innerHTML = item.image || '';
+  $('#expected').textContent = item.expected;
+  $('details').open = false;
+  $('#help').textContent = item.help;
+  $('#prepare').hidden = current === 'setup';
+  $('#prev').hidden = step === 0 && !item.skip;
+  $('#prev').textContent = item.skip ? '显示其他名字' : '上一步';
+  $('#prev').onclick = () => {
+    if (item.skip) return showStep(step + 1);
+    const previous = current === 'setup' && step === 3 && setupPrevious === 0 ? 0 : step - 1;
+    showStep(previous);
+  };
+  $('#next').textContent = item.next || (last ? '再看一遍' : '下一步 →');
+  $('#next').onclick = () => {
+    if (current === 'setup' && last) {
+      positions.set('list', 0);
+      positions.set('setup', 0);
+      return switchTo('list');
+    }
+    if (current === 'setup' && (item.skip || step === 2)) setupPrevious = step;
+    showStep(last ? 0 : item.skip || step + 1);
+  };
+  if (moveFocus) {
+    $('#title').focus({preventScroll:true});
+    window.scrollTo(0, 0);
+  }
+}
+function fitQuestion() {
+  if ($('.prompt').hidden) return;
+  const question = $('textarea');
+  question.style.height = 'auto';
+  question.style.height = question.scrollHeight + 'px';
+}
+window.addEventListener('resize', fitQuestion);
+function loadExercise(moveFocus) {
+  const key = location.hash.slice(1);
+  current = Object.hasOwn(exercises, key) ? key : 'list';
+  select.value = current;
+  for (const button of nav.children) {
+    if (button.dataset.name === current) button.setAttribute('aria-current','true');
+    else button.removeAttribute('aria-current');
+  }
+  showStep(positions.get(current) || 0, moveFocus);
+}
+$('#copy').onclick = async () => {
+  const at = revision;
+  const question = $('textarea');
+  try {
+    await navigator.clipboard.writeText(question.value);
+    if (revision !== at) return;
+    $('#copy').textContent = '已复制';
+    $('#notice').textContent = '回到 PowerX，在输入框按 ⌘ V 粘贴。';
+  } catch {
+    if (revision !== at) return;
+    question.focus();
+    question.select();
+    $('#notice').textContent = '已选中问题。按 ⌘ C 复制，或长按选择「复制」。';
+  }
+};
+window.addEventListener('hashchange', () => loadExercise(true));
+$('main').hidden = false;
+loadExercise(false);
+</script>
+</body>
+</html>
