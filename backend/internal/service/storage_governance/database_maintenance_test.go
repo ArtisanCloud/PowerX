@@ -33,6 +33,7 @@ type maintenanceFixtureBackend struct {
 	peakBytes atomic.Int64
 	active    atomic.Bool
 	revoked   atomic.Bool
+	rootCheck func(context.Context, uint64) (bool, error)
 	onExecute func(context.Context) error
 	snapshot  repo.MaintenanceSnapshot
 }
@@ -40,11 +41,11 @@ type maintenanceFixtureBackend struct {
 func (f *maintenanceFixtureBackend) Inspect(context.Context) (repo.MaintenanceSnapshot, error) {
 	return f.snapshot, nil
 }
-func (f *maintenanceFixtureBackend) RootActive(context.Context, uint64) error {
-	if f.revoked.Load() {
-		return errors.New("revoked")
+func (f *maintenanceFixtureBackend) RootActive(ctx context.Context, actor uint64) (bool, error) {
+	if f.rootCheck != nil {
+		return f.rootCheck(ctx, actor)
 	}
-	return nil
+	return !f.revoked.Load(), nil
 }
 func (f *maintenanceFixtureBackend) SessionActive(_ context.Context, _ repo.MaintenanceSession, cancel bool) (bool, error) {
 	active := f.active.Load()

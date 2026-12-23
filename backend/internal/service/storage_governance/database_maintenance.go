@@ -21,6 +21,8 @@ import (
 
 const maintenanceTenant = "platform:storage-maintenance"
 const maintenanceTopic = "powerx.storage.database.maintenance.v1"
+const maintenanceRootCheckUnavailable = "DATABASE_MAINTENANCE_ROOT_CHECK_UNAVAILABLE"
+const maintenanceRootRevoked = "DATABASE_MAINTENANCE_ROOT_REVOKED"
 
 func newDatabaseMaintenance(s *Service) *databaseMaintenance {
 	x := &databaseMaintenance{backend: s.opts.MaintenanceBackend, done: make(chan struct{}), wake: make(chan struct{}, 1)}
@@ -45,8 +47,17 @@ func (s *Service) maintenanceReady(ctx context.Context) error {
 	return s.opts.Control.CheckReady(ctx)
 }
 func (s *Service) maintenanceRootActive(ctx context.Context) error {
-	if e := s.maintenance.backend.RootActive(ctx, rootActor(ctx)); e != nil {
-		return controlError(403, "DATABASE_MAINTENANCE_ROOT_REVOKED")
+	return s.checkMaintenanceRoot(ctx, rootActor(ctx))
+}
+
+func (s *Service) checkMaintenanceRoot(ctx context.Context, actor uint64) error {
+	active, err := s.maintenance.backend.RootActive(ctx, actor)
+	if err != nil {
+		// An unreadable IAM record grants no access and proves no revocation.
+		return controlError(503, maintenanceRootCheckUnavailable)
+	}
+	if !active {
+		return controlError(403, maintenanceRootRevoked)
 	}
 	return nil
 }
@@ -124,7 +135,7 @@ func decodeMaintenance(row *m.CleanupRun, scope string) (DatabaseMaintenanceRun,
 	}
 	if wait := out.Wait; wait != nil &&
 		(out.WindowEndsAt == nil || out.Session != nil || out.State != "running" && out.State != "cancel_requested" ||
-			!isMaintenanceBudgetWait(wait.Code) && wait.Code != maintenanceLockTimeout && wait.Code != repo.IncrementalLongTransactionCode &&
+			!isMaintenanceSafetyWait(wait.Code) && wait.Code != maintenanceLockTimeout && wait.Code != repo.IncrementalLongTransactionCode &&
 				wait.Code != "DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET" ||
 			(wait.Code == "DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET") != (wait.WAL != nil)) {
 		return out, ErrStateUnavailable

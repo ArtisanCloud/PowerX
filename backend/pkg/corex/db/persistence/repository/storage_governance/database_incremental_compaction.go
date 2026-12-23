@@ -763,9 +763,9 @@ func runGuardedIncrementalVacuum(ctx context.Context, probe func(context.Context
 	cause := context.Cause(work)
 	stop(nil)
 	<-done
-	// Never turn an independent SQL error (including 57014) or a successful
-	// command into a retry just because the probe expired at the same time.
-	if cause == ErrIncrementalWALProbeTimeout && !errors.Is(err, context.Canceled) {
+	// A probe timeout or the worker's concurrent safety check must not
+	// overwrite a separate SQL error (including 57014) or a successful VACUUM.
+	if (cause == ErrIncrementalWALProbeTimeout || ctx.Err() != nil) && !errors.Is(err, context.Canceled) {
 		return observedTruncateLock, err
 	}
 	if cause != nil {

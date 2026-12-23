@@ -66,6 +66,32 @@ func pinnedMaintenanceClient(t *testing.T, run func(context.Context, *sql.DB, *s
 	return pg, cancelServer, result
 }
 
+func TestMaintenanceRootPGXTimeoutIsNotADenial(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var active bool
+		pg, _, result := pinnedMaintenanceClient(t, func(ctx context.Context, _ *sql.DB, c *sql.Conn) error {
+			db, err := gorm.Open(postgres.New(postgres.Config{Conn: c}), &gorm.Config{DisableAutomaticPing: true})
+			if err != nil {
+				return err
+			}
+			r := &DatabaseMaintenanceRepository{db: db, schema: "fixture"}
+			check, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			active, err = r.RootActive(check, 7)
+			return err
+		})
+		message, err := pg.Receive()
+		require.NoError(t, err)
+		require.IsType(t, &pgproto3.Parse{}, message)
+		query := message.(*pgproto3.Parse).Query
+		require.Contains(t, query, `FROM "fixture"."iam_user" AS u`)
+		require.Contains(t, query, "u.id = $1 AND u.is_root = $2 AND u.status = $3 AND u.deleted_at IS NULL")
+		// Withhold the server's reply until the read deadline expires.
+		require.ErrorIs(t, <-result, context.DeadlineExceeded)
+		require.False(t, active)
+	})
+}
+
 func TestIncrementalVacuumPoolTimeoutCancelsOnlyPinnedPGXSession(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var poolWaits int64
@@ -233,6 +259,24 @@ func TestIncrementalVacuumOnlyRetriesOwnProbeTimeout(t *testing.T) {
 				require.NotErrorIs(t, err, ErrIncrementalWALProbeTimeout)
 			})
 		})
+	}
+}
+
+func TestIncrementalVacuumPreservesResultDuringRootCheckCancellation(t *testing.T) {
+	unavailable := errors.New("Root lookup timed out")
+	for _, result := range []error{nil, &pgconn.PgError{Code: "57014"}, errors.New("connection lost"), context.Canceled} {
+		parent, cancel := context.WithCancelCause(t.Context())
+		_, err := runGuardedIncrementalVacuum(parent, func(context.Context) (bool, error) {
+			return false, nil
+		}, func(context.Context) error {
+			cancel(unavailable)
+			return result
+		})
+		if result == context.Canceled {
+			require.ErrorIs(t, err, unavailable)
+		} else {
+			require.ErrorIs(t, err, result)
+		}
 	}
 }
 
