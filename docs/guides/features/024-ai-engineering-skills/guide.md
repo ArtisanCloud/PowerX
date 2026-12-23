@@ -4,6 +4,7 @@
 
 | 验收场景 | 适用角色 | 验收口径 |
 | --- | --- | --- |
+| [第一次试用 PowerXECommerce，按步骤查商品](checklist-ecommerce-home.md) | Home 智能会话用户 | 从列表取真实编码，核对数量、单品状态、缺码追问和刷新回读 |
 | [单智能体报告](#page-test) | 报告验收人、QA | 核对 V5 报告内容、替换材料、历史与追踪 |
 | [Home 电商商品状态查询](usecase-ecommerce-product-status.md#check-now) | 智能会话用户、Root、插件与 Core 开发者 | 先查托管智能体，再对照商品状态、插件回执、越权拒绝与重放。无需创建本页的报告验收智能体 |
 | [统计可见商品与最近更新的十件](usecase-ecommerce-product-list.md) | 智能会话用户、Root、Core 与电商维护者 | 复用同一智能体，验证授权范围、列表、只查总数、单品与空结果 |

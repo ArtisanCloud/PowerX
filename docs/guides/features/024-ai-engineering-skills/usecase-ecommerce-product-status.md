@@ -1,5 +1,7 @@
 # 在 Home 验证 PowerXECommerce 查询商品状态
 
+**还不知道商品编码？** 先按 [Home 分步测试清单](checklist-ecommerce-home.md)查列表。复制商品名下方的完整编码，就能继续验证单品状态和补发编码。
+
 Home 使用电商 `0.4.16`。在[智能会话](https://powerx.home.test/agent/sessions)选 **PowerXECommerce**，点 **新建会话**，发送「帮我查一下 SPU 编码为 `你的完整商品编码` 的商品状态」。把占位文字换成商品的实际编码。
 
 管理员[首次启用两项查询](usecase-ecommerce-product-list.md#73-管理员首次启用商品查询)后，获准成员可以直接提问。新会话和刷新页面都沿用已批准的范围。上次 `0.4.15` 的临时授权和撤权测试见[历史验收记录](../../../../specs/024-ai-engineering-skills/ecommerce-spu-status-acceptance.md#home-result)。
@@ -241,6 +243,8 @@ powerx-home test -- -count=1 -race -vet=all -v \
 前置检查只读，关闭页面即可。接入后的对话会产生会话和执行记录。若发生越权、意外写入或错误路由，停止测试并保留运行记录。由获准的维护者暂停本次测试绑定，核对上一修订及原授权后按[接入指南](../../develop/agent-business-routing.md#routing-rebind)恢复。无需重装电商插件、修改真实商品或回退共享数据库。
 
 ## 12. 变更记录
+
+2026-12-23，PowerX Core。增加从 Home 商品卡获取真实编码的入口，方便直接核对单品状态和补码回复。
 
 2026-12-21，Core 024。补充智能会话的查询提示、历史回读检查和商品列表查看步骤。
 
