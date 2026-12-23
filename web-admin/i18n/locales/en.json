@@ -1813,6 +1813,7 @@
       "waiting": {
         "DATABASE_MAINTENANCE_SPACE_INSUFFICIENT": "Waiting for disk headroom. PowerX will recheck within the maintenance window.",
         "DATABASE_MAINTENANCE_BUDGET_UNAVAILABLE": "The space budget is temporarily unavailable. PowerX will recheck free space and the reservation within the maintenance window.",
+        "DATABASE_MAINTENANCE_ROOT_CHECK_UNAVAILABLE": "Reclamation is paused. PowerX will recheck the submitting user’s Root access during the maintenance window and resume once verified.",
         "DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET": "Waiting for WAL pressure to ease. PowerX will recheck within the maintenance window.",
         "DATABASE_MAINTENANCE_LOCK_TIMEOUT": "Waiting for the table lock to be released. PowerX will retry within the maintenance window.",
         "DATABASE_MAINTENANCE_INCREMENTAL_LONG_TRANSACTION": "Waiting for long transactions to finish. PowerX will recheck within the maintenance window."
@@ -1884,6 +1885,7 @@
         "DATABASE_MAINTENANCE_DELIVERY_LEASE_LOST": "The task delivery lease was lost. Reconcile the result; SQL will not replay automatically.",
         "DATABASE_MAINTENANCE_LEASE_UNCONFIRMED": "The space reservation cannot be confirmed. Maintenance stopped; reconcile the original task.",
         "DATABASE_MAINTENANCE_BUDGET_UNAVAILABLE": "The space budget is unavailable; maintenance stopped.",
+        "DATABASE_MAINTENANCE_ROOT_CHECK_UNAVAILABLE": "PowerX could not verify the submitting user’s Root access.",
         "DATABASE_MAINTENANCE_UNAVAILABLE": "Maintenance runtime is unavailable. Check the release, installation identity and governance configuration.",
         "DATABASE_MAINTENANCE_WORKER_UNAVAILABLE": "The maintenance worker is not running; tasks cannot start.",
         "DATABASE_MAINTENANCE_OBSERVATION_UNAVAILABLE": "Maintenance observation is unavailable. Check the connection and permissions.",

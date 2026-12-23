@@ -19,7 +19,7 @@ type DatabaseMaintenanceBackend interface {
 	IncrementalRecoveryReady(context.Context, *repo.IncrementalWALStop, int64) (bool, error)
 	Execute(context.Context, string, string, repo.MaintenanceSnapshot, []string, int64, func(string, repo.MaintenanceSession) error, func(string) error, func(context.Context) error, func(repo.MaintenanceIncrementalReport) error, ...repo.MaintenanceIncrementalPlan) error
 	SessionActive(context.Context, repo.MaintenanceSession, bool) (bool, error)
-	RootActive(context.Context, uint64) error
+	RootActive(context.Context, uint64) (bool, error)
 }
 type maintenanceTaskBus interface {
 	Register(context.Context, *gorm.DB, event_bus.TaskMessage) error
