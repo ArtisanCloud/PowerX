@@ -8,13 +8,44 @@ import (
 	"testing/synctest"
 	"time"
 
+	coremodel "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model"
 	repo "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/storage_governance"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
 	"github.com/ArtisanCloud/PowerX/pkg/dto"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 )
+
+func TestDatabaseMaintenanceNativePostgresRootTimeoutAndRecovery(t *testing.T) {
+	s, _ := maintenanceNative(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	require.NoError(t, s.checkMaintenanceRoot(ctx, 7))
+	pool, err := s.opts.DB.DB()
+	require.NoError(t, err)
+	lock, err := pool.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer lock.Rollback()
+	// 只锁住本测试专属 schema 中的模拟账号表，强制触发一次真实的查询超时。
+	table := pgx.Identifier{coremodel.PowerXSchema, "iam_user"}.Sanitize()
+	_, err = lock.ExecContext(ctx, "LOCK TABLE "+table+" IN ACCESS EXCLUSIVE MODE")
+	require.NoError(t, err)
+	short, stop := context.WithTimeout(ctx, 300*time.Millisecond)
+	err = s.checkMaintenanceRoot(short, 7)
+	require.ErrorIs(t, short.Err(), context.DeadlineExceeded)
+	stop()
+	require.Equal(t, 503, dto.StatusCode(err))
+	require.Equal(t, maintenanceRootCheckUnavailable, dto.CodeOf(err))
+	require.NoError(t, lock.Rollback())
+	require.NoError(t, s.checkMaintenanceRoot(ctx, 7))
+	_, err = pool.ExecContext(ctx, "UPDATE "+table+" SET is_root=false WHERE id=7")
+	require.NoError(t, err)
+	err = s.checkMaintenanceRoot(ctx, 7)
+	require.Equal(t, 403, dto.StatusCode(err))
+	require.Equal(t, maintenanceRootRevoked, dto.CodeOf(err))
+}
 
 func TestDatabaseMaintenanceRootLookup(t *testing.T) {
 	s, _, _ := maintenanceFixture(t)
