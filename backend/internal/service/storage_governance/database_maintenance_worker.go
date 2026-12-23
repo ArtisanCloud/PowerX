@@ -304,9 +304,31 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 		retryWindow = true
 		return finish(controlError(409, "DATABASE_MAINTENANCE_WINDOW_EXPIRED"))
 	}
-	if e = s.maintenance.backend.RootActive(run, v.Actor); e != nil {
-		problem = "DATABASE_MAINTENANCE_ROOT_REVOKED"
-		return finish(e)
+	check, stopCheck := context.WithTimeout(run, 5*time.Second)
+	e = s.checkMaintenanceRoot(check, v.Actor)
+	stopCheck()
+	if e != nil {
+		if dto.CodeOf(e) != maintenanceRootCheckUnavailable || v.WindowEndsAt == nil {
+			return finish(e)
+		}
+		if run.Err() != nil {
+			retryWindow = ctx.Err() == nil && errors.Is(context.Cause(run), context.DeadlineExceeded)
+			return finish(e)
+		}
+		// No reservation or SQL session exists yet. A fresh grant is required
+		// before inspection, admission and the normal per-command checks.
+		pause := &DatabaseMaintenanceWait{Code: maintenanceRootCheckUnavailable}
+		if err := s.recordMaintenanceWait(run, item, v.ID, pause, nil); err != nil {
+			return finish(err)
+		}
+		ready, waitErr := s.waitForMaintenanceRecovery(run, v, nil, pause)
+		if waitErr != nil {
+			return finish(waitErr)
+		}
+		if !ready {
+			retryWindow = true
+			return finish(e)
+		}
 	}
 	if e = s.maintenanceGate(run); e != nil {
 		retryWindow = dto.CodeOf(e) == maintenanceBudgetUnavailable
@@ -365,6 +387,7 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 		return finish(controlError(503, maintenanceBudgetUnavailable))
 	}
 	v, e = s.maintenanceDeliveryChange(run, item, v.ID, false, func(x *DatabaseMaintenanceRun) error {
+		x.Wait = nil
 		x.ReservationID = lease.ID()
 		x.Tables = ordered
 		if x.Mode == repo.IncrementalMaintenanceMode {
@@ -467,7 +490,7 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 		}, plan)
 		close(done)
 		<-monitorDone
-		return err, context.Cause(command)
+		return maintenanceCommandResult(err, context.Cause(command))
 	}
 	var commandCause error
 	for {
@@ -496,26 +519,10 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 			commandCause = context.Cause(run)
 			break
 		}
-		var stopped *repo.IncrementalBatchStop
-		_, waitErr := s.maintenanceDeliveryChange(run, item, v.ID, false, func(x *DatabaseMaintenanceRun) error {
-			if x.State == "cancel_requested" {
-				return controlError(409, "DATABASE_MAINTENANCE_CANCELLED")
-			}
-			if x.State != "running" {
-				return repo.ErrRevisionConflict
-			}
-			x.Session = nil
-			x.Wait = pause
-			if len(x.Steps) == 1 && errors.As(e, &stopped) {
-				stopped.Batch.Deferred = true
-				x.Steps[0].recordIncrementalBatch(stopped.Batch)
-			}
-			return nil
-		})
-		if waitErr != nil {
-			return finish(waitErr)
+		if err := s.recordMaintenanceWait(run, item, v.ID, pause, e); err != nil {
+			return finish(err)
 		}
-		ready, waitErr := s.waitForMaintenanceRecovery(run, v, lease.ID(), pause)
+		ready, waitErr := s.waitForMaintenanceRecovery(run, v, lease, pause)
 		if errors.Is(waitErr, repo.ErrIncrementalUnsupported) {
 			return finish(waitErr)
 		}
@@ -564,11 +571,14 @@ func (s *Service) executeDatabaseMaintenance(ctx context.Context, item event_bus
 			problem = "DATABASE_MAINTENANCE_RESULT_UNCONFIRMED"
 		}
 	}
-	budgetInterrupted := dto.CodeOf(commandCause) == maintenanceBudgetUnavailable ||
-		commandCause == nil && dto.CodeOf(e) == maintenanceBudgetUnavailable
+	interruptedCode := dto.CodeOf(commandCause)
+	if commandCause == nil {
+		interruptedCode = dto.CodeOf(e)
+	}
+	checkInterrupted := interruptedCode == maintenanceBudgetUnavailable || interruptedCode == maintenanceRootCheckUnavailable
 	windowExpired := !s.opts.Now().Before(deadline) &&
 		(errors.Is(commandCause, context.DeadlineExceeded) ||
-			budgetInterrupted && errors.Is(context.Cause(run), context.DeadlineExceeded))
+			checkInterrupted && errors.Is(context.Cause(run), context.DeadlineExceeded))
 	retryTail := finalState == "failed" && (errors.Is(e, repo.ErrIncrementalProtected) || rotation && localTailStop(e))
 	if v.DailyStartUTCMinute != nil && ctx.Err() == nil && (windowExpired || retryTail) {
 		if lastSession != nil && !s.maintenanceSessionReleased(ctx, *lastSession) {
@@ -609,8 +619,24 @@ const (
 	maintenanceLockTimeout       = "DATABASE_MAINTENANCE_LOCK_TIMEOUT"
 )
 
-func isMaintenanceBudgetWait(code string) bool {
-	return code == maintenanceSpaceInsufficient || code == maintenanceBudgetUnavailable
+func isMaintenanceSafetyWait(code string) bool {
+	return code == maintenanceSpaceInsufficient || code == maintenanceBudgetUnavailable || code == maintenanceRootCheckUnavailable
+}
+
+// A concurrent Root check must not turn a confirmed revocation or an
+// unrelated SQL failure (including an unknown commit outcome) into a retry.
+func maintenanceCommandResult(err, cause error) (error, error) {
+	if dto.CodeOf(err) == maintenanceRootRevoked {
+		return err, err
+	}
+	if err == nil && dto.CodeOf(cause) == maintenanceRootRevoked {
+		return cause, cause
+	}
+	if dto.CodeOf(cause) == maintenanceRootCheckUnavailable && err != nil &&
+		dto.CodeOf(err) != maintenanceRootCheckUnavailable && !errors.Is(err, context.Canceled) {
+		return err, nil
+	}
+	return err, cause
 }
 
 func maintenancePause(err, cause error) *DatabaseMaintenanceWait {
@@ -618,7 +644,7 @@ func maintenancePause(err, cause error) *DatabaseMaintenanceWait {
 	if cause != nil {
 		safetyError = cause
 	}
-	if code := dto.CodeOf(safetyError); isMaintenanceBudgetWait(code) {
+	if code := dto.CodeOf(safetyError); isMaintenanceSafetyWait(code) {
 		return &DatabaseMaintenanceWait{Code: code}
 	}
 	// The WAL budget could not be measured. Do not manufacture a threshold
@@ -639,7 +665,33 @@ func maintenancePause(err, cause error) *DatabaseMaintenanceWait {
 	return nil
 }
 
-func (s *Service) waitForMaintenanceRecovery(ctx context.Context, v DatabaseMaintenanceRun, leaseID string, pause *DatabaseMaintenanceWait) (bool, error) {
+// The caller must have confirmed that any previous SQL session has exited.
+func (s *Service) recordMaintenanceWait(ctx context.Context, item event_bus.StreamTaskDelivery, id string, pause *DatabaseMaintenanceWait, cause error) error {
+	_, err := s.maintenanceDeliveryChange(ctx, item, id, false, func(x *DatabaseMaintenanceRun) error {
+		if x.State == "cancel_requested" {
+			return controlError(409, "DATABASE_MAINTENANCE_CANCELLED")
+		}
+		if x.State != "running" {
+			return repo.ErrRevisionConflict
+		}
+		x.Session = nil
+		x.Wait = pause
+		var stopped *repo.IncrementalBatchStop
+		if len(x.Steps) == 1 && errors.As(cause, &stopped) {
+			stopped.Batch.Deferred = true
+			x.Steps[0].recordIncrementalBatch(stopped.Batch)
+		}
+		return nil
+	})
+	if err == nil && pause.Code == maintenanceRootCheckUnavailable {
+		logger.WarnF(logger.WithLogFields(ctx, map[string]any{
+			"run_id": id, "check": "submitter_root", "reason": pause.Code,
+		}), "database maintenance paused pending Root verification")
+	}
+	return err
+}
+
+func (s *Service) waitForMaintenanceRecovery(ctx context.Context, v DatabaseMaintenanceRun, lease *budget.Lease, pause *DatabaseMaintenanceWait) (bool, error) {
 	const recheck = 30 * time.Second
 	const minimumBatch = 4 * time.Minute
 	timer := time.NewTimer(recheck)
@@ -651,8 +703,13 @@ func (s *Service) waitForMaintenanceRecovery(ctx context.Context, v DatabaseMain
 		case <-timer.C:
 		}
 		check, cancel := context.WithTimeout(ctx, 5*time.Second)
-		err := s.maintenanceSafety(check, v, leaseID)
-		if isMaintenanceBudgetWait(dto.CodeOf(err)) {
+		var err error
+		if lease == nil {
+			err = s.maintenanceRunGuard(check, v)
+		} else {
+			err = s.maintenanceSafety(check, v, lease.ID())
+		}
+		if isMaintenanceSafetyWait(dto.CodeOf(err)) {
 			cancel()
 			timer.Reset(recheck)
 			continue
@@ -672,12 +729,9 @@ func (s *Service) waitForMaintenanceRecovery(ctx context.Context, v DatabaseMain
 	return false, nil
 }
 
-func (s *Service) maintenanceSafety(ctx context.Context, v DatabaseMaintenanceRun, leaseID string) error {
+func (s *Service) maintenanceRunGuard(ctx context.Context, v DatabaseMaintenanceRun) error {
 	if e := s.maintenanceGate(ctx); e != nil {
 		return e
-	}
-	if e := s.maintenance.backend.RootActive(ctx, v.Actor); e != nil {
-		return controlError(403, "DATABASE_MAINTENANCE_ROOT_REVOKED")
 	}
 	row, e := s.maintenanceLedger().Get(ctx, s.opts.DB, v.ID)
 	if e != nil {
@@ -692,6 +746,13 @@ func (s *Service) maintenanceSafety(ctx context.Context, v DatabaseMaintenanceRu
 	}
 	if current.State != "running" {
 		return controlError(409, "DATABASE_MAINTENANCE_RESULT_UNCONFIRMED")
+	}
+	return s.checkMaintenanceRoot(ctx, v.Actor)
+}
+
+func (s *Service) maintenanceSafety(ctx context.Context, v DatabaseMaintenanceRun, leaseID string) error {
+	if e := s.maintenanceRunGuard(ctx, v); e != nil {
+		return e
 	}
 	snap, e := s.opts.Budget.Status(ctx)
 	if e != nil {

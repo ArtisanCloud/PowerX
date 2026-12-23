@@ -394,14 +394,19 @@ func (r *DatabaseMaintenanceRepository) SessionActive(ctx context.Context, s Mai
 	}
 	return active, e
 }
-func (r *DatabaseMaintenanceRepository) RootActive(ctx context.Context, actor uint64) error {
+
+// RootActive returns a query failure separately from a confirmed denial.
+func (r *DatabaseMaintenanceRepository) RootActive(ctx context.Context, actor uint64) (bool, error) {
+	if actor == 0 {
+		return false, nil
+	}
+	table := pgx.Identifier{r.schema, "iam_user"}.Sanitize()
 	var count int64
-	e := r.db.WithContext(ctx).Table(pgx.Identifier{r.schema, "iam_user"}.Sanitize()).Where("id = ? AND is_root = ? AND status = ? AND deleted_at IS NULL", actor, true, 1).Count(&count).Error
-	if e != nil {
-		return e
+	err := r.db.WithContext(ctx).Table(table+" AS u").
+		Where("u.id = ? AND u.is_root = ? AND u.status = ? AND u.deleted_at IS NULL", actor, true, 1).
+		Count(&count).Error
+	if err != nil {
+		return false, err
 	}
-	if actor == 0 || count != 1 {
-		return ErrMaintenanceUnavailable
-	}
-	return nil
+	return count == 1, nil
 }
