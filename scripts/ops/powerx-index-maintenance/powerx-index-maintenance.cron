@@ -1,0 +1,2 @@
+# Host timezone Asia/Shanghai. No catch-up outside the maintenance window.
+15 2 * * * root /usr/bin/systemd-cat -t powerx-index-maintenance /usr/bin/python3 -IB /opt/powerx-ops/index-maintenance/maintain.py --daily
