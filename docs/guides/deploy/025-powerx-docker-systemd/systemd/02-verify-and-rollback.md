@@ -13,6 +13,10 @@ curl -sS "http://127.0.0.1:${BACKEND_PORT}/api/v1/admin/deploy/health" \
   -H "Authorization: Bearer <ADMIN_TOKEN>"
 ```
 
+### 200 的发布收尾
+
+在发布机完成业务验收及上一版回滚检查后，调用[验收后归档入口](../../../../../scripts/ops/powerx-release-retention/README.md)。dev 与 prod 依次执行，各自生成验收记录和回收回执。只回收清单内已在盘外逐文件校验的旧产物。验收或归档失败时保留原件并记录待处理项。仅通过健康检查不能触发回收。
+
 ## 3. 常见排障
 
 服务状态：
