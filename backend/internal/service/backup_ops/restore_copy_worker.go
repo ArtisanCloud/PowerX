@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ArtisanCloud/PowerX/internal/infra/pgroles"
 	modelops "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/ops"
 	pxcrypto "github.com/ArtisanCloud/PowerX/pkg/crypto"
 	"github.com/jackc/pgx/v5"
@@ -81,6 +82,9 @@ func (s *RestoreCopyService) restore(ctx context.Context, row *copyLedger, archi
 		return errors.New("无法连接当前 PostgreSQL")
 	}
 	defer admin.Close(context.Background())
+	if err = pgroles.Preflight(ctx, admin, header.tool, archive.Path, pgroles.Remapped); err != nil {
+		return err
+	}
 	verifier, err := restoreSCRAM(password)
 	if err != nil {
 		return err

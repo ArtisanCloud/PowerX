@@ -1,36 +1,52 @@
 package backup_ops
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/ArtisanCloud/PowerX/internal/infra/pgroles"
 	modelops "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/ops"
 	"github.com/jackc/pgx/v5"
 )
 
+var errRoleInventoryIncomplete = errors.New("备份已登记，但 PostgreSQL 角色清单不完整，请检查归档、pg_restore 版本及清单大小")
+
 type artifactManifest struct {
-	Contract  string    `json:"contract"`
-	Database  string    `json:"source_database"`
-	JobID     uint64    `json:"job_id"`
-	PolicyID  uint64    `json:"policy_id"`
-	File      string    `json:"file"`
-	CreatedAt time.Time `json:"created_at"`
-	Size      int64     `json:"size_bytes"`
-	SHA256    string    `json:"sha256"`
-	Format    string    `json:"format"`
+	Contract        string    `json:"contract"`
+	Database        string    `json:"source_database"`
+	JobID           uint64    `json:"job_id"`
+	PolicyID        uint64    `json:"policy_id"`
+	File            string    `json:"file"`
+	CreatedAt       time.Time `json:"created_at"`
+	Size            int64     `json:"size_bytes"`
+	SHA256          string    `json:"sha256"`
+	Format          string    `json:"format"`
+	Roles           []string  `json:"required_roles,omitempty"`
+	RolesIncomplete bool      `json:"role_inventory_incomplete,omitempty"`
 }
 
-func writeArtifactSidecars(path, dsn string, job *modelops.BackupJob, artifact *modelops.BackupArtifact) error {
+func writeArtifactSidecars(ctx context.Context, path, dsn string, job *modelops.BackupJob, artifact *modelops.BackupArtifact) error {
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		return fmt.Errorf("backup source metadata unavailable")
 	}
 	manifest := artifactManifest{Contract: "powerx.database-backup/v1", Database: cfg.Database, JobID: job.ID, PolicyID: job.PolicyID, File: filepath.Base(path), CreatedAt: time.Now().UTC(), Size: artifact.SizeBytes, SHA256: artifact.Checksum, Format: "postgresql-custom"}
+	roles, inventoryErr := pgroles.Inventory(ctx, "pg_restore", path, pgroles.CreateDatabase)
+	manifest.Roles = roles
 	data, err := json.MarshalIndent(manifest, "", "  ")
+	// Preserve the existing 64 KiB sidecar verification limit. Even a failed
+	// inventory must leave a tracked backup rather than an orphaned dump.
+	if inventoryErr != nil || len(data)+1 > 65536 {
+		manifest.Roles = nil
+		manifest.RolesIncomplete = true
+		data, err = json.MarshalIndent(manifest, "", "  ")
+	}
 	if err != nil {
 		return err
 	}
@@ -58,6 +74,9 @@ func writeArtifactSidecars(path, dsn string, job *modelops.BackupJob, artifact *
 			os.Remove(name)
 			return err
 		}
+	}
+	if manifest.RolesIncomplete {
+		return errRoleInventoryIncomplete
 	}
 	return nil
 }

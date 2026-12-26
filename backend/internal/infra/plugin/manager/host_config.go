@@ -920,7 +920,7 @@ func makePluginRoleName(deploymentEnv, id string) string {
 	return "pxu_" + deploymentEnv + "_" + base + "_" + hash8
 }
 
-// makeLegacyPluginRoleName 仅用于所有权收敛时识别 deployment.env 改造前
+// makeLegacyPluginRoleName 仅用于所有权和旧授权收敛时识别 deployment.env 改造前
 // 的历史插件 Role。它绝不能作为插件运行时的回退身份。
 func makeLegacyPluginRoleName(id string) string {
 	base := pluginSlug(id)
@@ -1249,13 +1249,15 @@ func validatePostgresPluginOwnershipSources(owners []string, cfg corexdb.Databas
 func revokeLegacyPostgresPluginRolePrivileges(tx *gorm.DB, cfg corexdb.DatabaseConfig, section *databaseSection, previousOwners []string) error {
 
 	schemaIdent := quoteIdentifier("postgres", section.Schema)
+	wasOwner := false
 	for _, role := range previousOwners {
 		if role == section.User || role == strings.TrimSpace(cfg.UserName) {
 			continue
 		}
-		if !strings.HasPrefix(role, "pxu_") {
+		if role != makeLegacyPluginRoleName(section.PluginKey) {
 			continue
 		}
+		wasOwner = true
 		roleIdent := quoteIdentifier("postgres", role)
 		stmts := []string{
 			fmt.Sprintf("REVOKE ALL PRIVILEGES ON SCHEMA %s FROM %s", schemaIdent, roleIdent),
@@ -1268,6 +1270,71 @@ func revokeLegacyPostgresPluginRolePrivileges(tx *gorm.DB, cfg corexdb.DatabaseC
 				return fmt.Errorf("revoke legacy role %s privileges: %w", role, err)
 			}
 		}
+	}
+	return revokeLegacyConnect(tx, section, wasOwner)
+}
+
+// A database grant can outlive the ownership transfer. Only retire an explicit
+// grant on this database. A shared role's LOGIN and PUBLIC belong to the DBA.
+func revokeLegacyConnect(tx *gorm.DB, section *databaseSection, wasOwner bool) error {
+	if section == nil {
+		return errors.New("missing plugin database binding")
+	}
+	legacy := makeLegacyPluginRoleName(section.PluginKey)
+	if !section.Managed || section.Driver != "postgres" || legacy == "" || legacy == section.User ||
+		coreconfig.ValidateDeploymentEnv(section.DeploymentEnv) != nil ||
+		section.PluginUUID != pluginDatabasePluginUUID(section.PluginKey) ||
+		section.BindingUUID != pluginDatabaseBindingUUID(section.DeploymentEnv, section.PluginKey) ||
+		section.User != makePluginUser(section.DeploymentEnv, section.PluginKey) ||
+		section.Schema != makePluginSchema(section.PluginKey) {
+		return errors.New("refuse legacy grant cleanup for unverified plugin binding")
+	}
+	if !wasOwner && len("pxu_"+pluginSlug(section.PluginKey)) > 63 {
+		return nil // truncated legacy names can collide across plugins
+	}
+	var database string
+	// For already migrated installs require the old binding's search_path too.
+	// Slug matches alone are not evidence of role ownership.
+	err := tx.Raw(`
+SELECT d.datname FROM pg_catalog.pg_database d
+JOIN pg_catalog.pg_roles r ON r.rolname = ?
+JOIN pg_catalog.pg_namespace n ON n.nspname = ?
+JOIN pg_catalog.pg_roles target ON target.oid = n.nspowner AND target.rolname = ?
+WHERE d.datname = current_database() AND d.datdba <> r.oid AND r.rolname <> current_user
+AND NOT (r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls)
+AND EXISTS (SELECT FROM pg_catalog.aclexplode(d.datacl) a WHERE a.grantee = r.oid
+    AND a.privilege_type = 'CONNECT' AND NOT a.is_grantable AND a.grantor = d.datdba)
+AND (? OR EXISTS (SELECT FROM pg_catalog.pg_db_role_setting s
+    WHERE s.setrole = r.oid AND s.setdatabase IN (0,d.oid)
+    AND (('search_path=' || n.nspname) = ANY(s.setconfig)
+        OR ('search_path="' || n.nspname || '"') = ANY(s.setconfig))))
+AND NOT EXISTS (SELECT FROM pg_catalog.aclexplode(d.datacl) a WHERE a.grantee = r.oid
+    AND (a.privilege_type <> 'CONNECT' OR a.is_grantable OR a.grantor <> d.datdba))
+AND NOT EXISTS (SELECT FROM pg_catalog.pg_auth_members m WHERE r.oid IN (m.roleid,m.member))
+AND NOT EXISTS (SELECT FROM pg_catalog.pg_stat_activity a WHERE a.datid = d.oid AND a.usesysid = r.oid)
+AND NOT EXISTS (SELECT FROM pg_catalog.pg_shdepend x WHERE x.dbid = d.oid
+    AND x.refclassid = 'pg_catalog.pg_authid'::regclass AND x.refobjid = r.oid)`,
+		legacy, section.Schema, section.User, wasOwner).Row().Scan(&database)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("check legacy plugin CONNECT: %w", err)
+	}
+	stmt := "REVOKE CONNECT ON DATABASE " + quoteIdentifier("postgres", database) + " FROM " + quoteIdentifier("postgres", legacy)
+	if err := tx.Exec(stmt).Error; err != nil {
+		return fmt.Errorf("revoke legacy plugin CONNECT: %w", err)
+	}
+	// PostgreSQL can report a missing grant option as a warning.
+	var remains bool
+	if err := tx.Raw(`SELECT EXISTS (SELECT FROM pg_catalog.pg_database d
+		CROSS JOIN LATERAL pg_catalog.aclexplode(d.datacl) a
+		JOIN pg_catalog.pg_roles r ON r.oid=a.grantee
+		WHERE d.datname=current_database() AND r.rolname=? AND a.privilege_type='CONNECT')`, legacy).Row().Scan(&remains); err != nil {
+		return err
+	}
+	if remains {
+		return errors.New("legacy plugin CONNECT still present; database owner review required")
 	}
 	return nil
 }
