@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"errors"
+
 	m "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/ai"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository"
 	"gorm.io/gorm"
@@ -64,4 +65,13 @@ func (r *MediaTaskRepository) Update(ctx context.Context, tx *gorm.DB, tenant, i
 	}
 	row.Revision++
 	return tx.WithContext(ctx).Save(&row).Error
+}
+
+// LatestTrials 不读取提示词、图片、供应商返回或凭据。每个绑定的每种验证只取最近登记的一次。
+func (r *MediaTaskRepository) LatestTrials(ctx context.Context, tenant, env string, ids []string) ([]m.MediaTask, error) {
+	db := r.DB.WithContext(ctx)
+	latest := db.Model(&m.MediaTask{}).Select("MAX(id)").Where("tenant_uuid = ? AND env = ? AND binding_uuid IN ? AND trial_kind <> ''", tenant, env, ids).Group("binding_uuid,trial_kind")
+	var rows []m.MediaTask
+	err := db.Select("uuid", "subject", "binding_uuid", "trial_kind", "config_digest", "protocol_id", "status", "provider_status", "provider_latency_ms", "updated_at", "error_code").Where("tenant_uuid = ? AND env = ? AND id IN (?)", tenant, env, latest).Order("trial_kind").Find(&rows).Error
+	return rows, err
 }

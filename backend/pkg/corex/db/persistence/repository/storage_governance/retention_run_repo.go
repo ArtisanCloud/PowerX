@@ -54,6 +54,14 @@ func (r *RetentionRunRepository) List(ctx context.Context) ([]m.CleanupRun, erro
 
 // Trim 每次最多回收 500 条过期预览／30 天终态回执，硬删仅为该域的治理元数据。
 func (r *RetentionRunRepository) Trim(ctx context.Context, tx *gorm.DB, now time.Time) error {
+	if err := r.TrimExpired(ctx, tx, now); err != nil {
+		return err
+	}
+	return r.CheckCapacity(ctx, tx)
+}
+
+// TrimExpired also runs on idle cycles, which do not need a free receipt slot.
+func (r *RetentionRunRepository) TrimExpired(ctx context.Context, tx *gorm.DB, now time.Time) error {
 	var ids []uint64
 	if e := tx.WithContext(ctx).Model(&m.CleanupRun{}).Where("tenant_id = ? AND instance_id = ? AND ((state IN ? AND expires_at < ?) OR (state = ? AND created_at < ?))", 0, r.instance, []string{"preview", "consumed"}, now, "completed", now.AddDate(0, 0, -30)).Order("id").Limit(500).Pluck("id", &ids).Error; e != nil {
 		return e
@@ -63,8 +71,13 @@ func (r *RetentionRunRepository) Trim(ctx context.Context, tx *gorm.DB, now time
 			return e
 		}
 	}
+	return nil
+}
+
+// CheckCapacity must run under the domain lock before every receipt insertion.
+func (r *RetentionRunRepository) CheckCapacity(ctx context.Context, tx *gorm.DB) error {
 	var n int64
-	if e := tx.Model(&m.CleanupRun{}).Where("tenant_id = ? AND instance_id = ?", 0, r.instance).Count(&n).Error; e != nil {
+	if e := tx.WithContext(ctx).Model(&m.CleanupRun{}).Where("tenant_id = ? AND instance_id = ?", 0, r.instance).Count(&n).Error; e != nil {
 		return e
 	}
 	if n >= 200000 {

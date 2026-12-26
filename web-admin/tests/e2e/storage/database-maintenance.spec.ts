@@ -305,3 +305,60 @@ for (const width of [1440, 390]) test(`daily rotation requires explicit selectio
     expect(f.calls.starts).toHaveLength(1);
   } finally { await f.close(); }
 });
+
+for (const width of [1440, 390]) test(`daily compaction measurements and current gap at ${width}px`, async ({ browser, baseURL }, info) => {
+  const f = await fixture(browser, baseURL!, width), page = f.page;
+  const gib = 2 ** 30;
+  let reads = 0;
+  try {
+    f.status.snapshot.database_bytes = 37 * gib;
+    const scheduled = maintenanceRun('scheduled');
+    const start = new Date();
+    start.setUTCHours(18, 0, 0, 0);
+    start.setUTCDate(start.getUTCDate() + 1);
+    Object.assign(scheduled, { mode: 'incremental', tables: [scheduled.tables[0]], target_database_bytes: 30 * gib,
+      daily_start_utc_minute: 1080, window_minutes: 60, window_starts_at: start.toISOString(),
+      window_ends_at: new Date(+start + 3600000).toISOString(), plan_id: scheduled.id });
+    const previous = maintenanceRun('completed');
+    previous.mode = 'incremental';
+    previous.tables = previous.tables.slice(0, 1);
+    previous.steps = [{ ...previous.steps[0]!, incremental: { slices_completed: 1, heap_reclaimed_bytes: gib } }];
+    f.status.active = scheduled;
+    f.status.runs = [scheduled, previous];
+    const points = await page.evaluate(() => {
+      const midnight = new Date().setHours(0, 0, 0, 0);
+      return Array.from({ length: 289 }, (_, i) => ({ observed_at: new Date(midnight - (289 - i) * 300000).toISOString(),
+        database_bytes: (i === 0 ? 38 : i === 1 ? 39 : 37) * 2 ** 30, used_bytes: null, available_bytes: null, coverage: 'partial' }));
+    });
+    await page.route('**/api/v1/admin/ops/storage/history', route => {
+      reads++;
+      return route.fulfill({ json: { code: 200, data: reads === 1 ? {} : { state: 'occupancy_only', rate_basis: 'ingress_not_instrumented',
+        daily_increment_bytes: null, sample_count: points.length, expected_samples: 4032, missing_samples: 4032 - points.length,
+        metric_changes: 0, unavailable_samples: 0, window_days: 14, points } } });
+    });
+    await f.open(false);
+    await expect(page.getByTestId('maintenance-gap')).toContainText('7 GiB');
+    await expect(page.getByTestId('database-maintenance-run')).toContainText('最近实测 37 GiB');
+    await page.getByTestId('maintenance-target').fill('25');
+    expect(reads).toBe(0);
+    await page.getByTestId('maintenance-daily').click();
+    const report = page.getByTestId('maintenance-daily-report');
+    await expect(report.getByText('请求未完成', { exact: false })).toBeVisible();
+    await expect(report.getByTestId('maintenance-daily-refresh')).toBeEnabled();
+    await expect.poll(() => reads).toBe(1);
+    await expect(report.getByTestId('maintenance-day')).toHaveCount(0);
+    await report.getByTestId('maintenance-daily-refresh').click();
+    const days = report.getByTestId('maintenance-day');
+    await expect(days).toHaveCount(7);
+    await expect(days.first()).toContainText('表回收量1 GiB');
+    await expect(days.nth(1)).toContainText('观测增长1 GiB');
+    await expect(days.nth(1)).toContainText('全库净变化−1 GiB');
+    expect(await report.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath(`daily-report-${width}.png`) });
+    await page.keyboard.press('Escape');
+    await expect(report).toHaveCount(0);
+    await expect(page.getByTestId('maintenance-target')).toHaveValue('25');
+    expect(reads).toBe(2);
+    expect(f.calls.starts).toHaveLength(0);
+  } finally { await f.close(); }
+});

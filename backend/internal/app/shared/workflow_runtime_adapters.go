@@ -8,61 +8,14 @@ import (
 	"strings"
 	"time"
 
-	skillservice "github.com/ArtisanCloud/PowerX/internal/service/skills"
 	workflowsvc "github.com/ArtisanCloud/PowerX/internal/service/workflow"
 	knowledgemodel "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/knowledge"
 	metamodel "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/metadata"
 	metarepo "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/metadata"
-	skillrepo "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/skills"
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
-
-type workflowSkillInvoker struct {
-	invoke *skillservice.InvokeService
-}
-
-func newWorkflowSkillInvoker(db *gorm.DB) workflowSkillInvoker {
-	registryRepo := skillrepo.NewSkillRegistryRepository(db)
-	traceRepo := skillrepo.NewSkillExecutionTraceRepository(db)
-	auditRepo := skillrepo.NewSkillLifecycleAuditRepository(db)
-	auditSvc := skillservice.NewAuditTraceService(traceRepo, auditRepo)
-	return workflowSkillInvoker{invoke: skillservice.NewInvokeService(registryRepo, auditSvc)}
-}
-
-func (i workflowSkillInvoker) InvokeSkill(ctx context.Context, req workflowsvc.SkillInvokeRequest) (workflowsvc.SkillInvokeResponse, error) {
-	if i.invoke == nil {
-		return workflowsvc.SkillInvokeResponse{}, fmt.Errorf("workflow.skill_invoker_unavailable")
-	}
-	version := strings.TrimSpace(stringFromMap(req.Config, "skill_version", "version"))
-	entrypoint := strings.TrimSpace(stringFromMap(req.Config, "entrypoint"))
-	if entrypoint == "" {
-		return workflowsvc.SkillInvokeResponse{}, fmt.Errorf("workflow.skill_entrypoint_required")
-	}
-	contextMap := map[string]interface{}{
-		"source":          "workflow",
-		"node_ref":        strings.TrimSpace(req.NodeRef),
-		"agent_uuid":      strings.TrimSpace(req.AgentUUID),
-		"trace_id":        strings.TrimSpace(req.TraceID),
-		"workflow_config": req.Config,
-	}
-	if override, ok := req.Config["model_override"]; ok {
-		contextMap["model_override"] = override
-	}
-	result, err := i.invoke.Execute(ctx, skillservice.InvokeRequest{
-		TenantUUID: strings.TrimSpace(req.TenantUUID),
-		SkillID:    strings.TrimSpace(req.SkillID),
-		Version:    version,
-		Entrypoint: entrypoint,
-		InvokePath: "workflow.skill.invoke",
-		TraceID:    strings.TrimSpace(req.TraceID),
-	}, req.Input, contextMap)
-	if err != nil {
-		return workflowsvc.SkillInvokeResponse{}, err
-	}
-	return workflowsvc.SkillInvokeResponse{Output: result.Result}, nil
-}
 
 type workflowMetadataClassifier struct {
 	db *gorm.DB

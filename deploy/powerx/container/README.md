@@ -58,8 +58,6 @@ PUBLIC_ORIGIN=http://127.0.0.1:18080
 PUBLIC_WS_ORIGIN=ws://127.0.0.1:18080
 HTTP_BIND=127.0.0.1
 HTTP_PORT=18080
-ADMIN_USERNAME=admin
-ADMIN_EMAIL=you@example.com
 ```
 
 `PUBLIC_ORIGIN` 是**浏览器最终访问地址**，不是容器内部服务名。`PUBLIC_WS_ORIGIN` 使用同一主机与端口，HTTP 对应 ws，HTTPS 对应 wss。管理员账号和密码由你在首次 /setup 页面填写，启动脚本不会创建管理员，也不会使用共享默认密码。
@@ -97,7 +95,9 @@ sh run.sh status
 
 使用外部 PostgreSQL 或 Redis 时，分别将对应服务切换到「手动配置」，填写地址和外部服务的凭据并重新测试。安装会采用通过测试的连接配置。需要排查部署凭据时，可以在当前实例目录的服务器私有终端运行 `sh run.sh setup-values`，输出包含密码，请妥善保管。
 
-部署环境由 `DEPLOYMENT_ENV` 提供，域名默认使用当前浏览器访问的主机。HTTPS 可以由 XDocker 或上游代理管理。内置服务通过测试后，确认必要的向导选项，并在页面设置自己的管理员用户名、邮箱和密码。
+首次安装只填一个环境选项 `DEPLOYMENT_ENV`，可选 `dev`、`test`、`staging`、`prod`。初始化写入 `config.yaml` 的 `deployment.env`，Compose 同步设置进程运行环境。已安装实例以原配置为准，请保持两者一致。修改 `.env` 不会迁移已有实例的身份，也不会启用开发挂载。容器运行标记由镜像提供，无需填写。
+
+域名默认使用当前浏览器访问的主机。HTTPS 可以由 XDocker 或上游代理管理。内置服务通过测试后，确认必要的向导选项，并在页面设置自己的管理员用户名、邮箱和密码。
 
 数据库步骤仅迁移表结构。完成安装时执行完整种子初始化，后端通过 Docker 重启策略重新加载运行配置，回到首页后即可登录。
 

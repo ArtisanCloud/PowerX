@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ready_to_execute",
+    "capability_request"
+  ],
+  "properties": {
+    "ready_to_execute": {
+      "const": true
+    },
+    "capability_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "capability_id",
+        "payload"
+      ],
+      "properties": {
+        "capability_id": {
+          "const": "com.powerx.plugins.ecommerce.product.spu.list.read"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "limit"
+          ],
+          "properties": {
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10,
+              "default": 10
+            }
+          }
+        }
+      }
+    }
+  }
+}

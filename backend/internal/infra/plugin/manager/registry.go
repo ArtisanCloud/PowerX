@@ -49,8 +49,26 @@ type regVersionRecord struct {
 }
 
 type regPluginRecord struct {
-	Current  string                      `json:"current"`
-	Versions map[string]regVersionRecord `json:"versions"`
+	Current      string                      `json:"current"`
+	ActivationID string                      `json:"activation_id,omitempty"`
+	Versions     map[string]regVersionRecord `json:"versions"`
+}
+
+// 仅当前启用版本有运行身份。相同安装的启动恢复沿用原值，停用或换版后不能复用。
+func (rec *regPluginRecord) refreshActivation(previous string, wasEnabled bool) {
+	current, ok := rec.Versions[rec.Current]
+	if rec.Current == "" || !ok || current.State != plugin_mgr.StateEnabled {
+		rec.ActivationID = ""
+	} else if rec.ActivationID == "" || !wasEnabled || current.Revision != previous {
+		rec.ActivationID = uuid.NewString()
+	}
+}
+
+func (rec *regPluginRecord) activation(version string) string {
+	if rec.Current == version && rec.Versions[version].State == plugin_mgr.StateEnabled {
+		return rec.ActivationID
+	}
+	return ""
 }
 
 type regSnapshot struct {
@@ -94,6 +112,11 @@ func (r *JSONRegistry) Load(ctx context.Context) error {
 	}
 	if snap.Plugins == nil {
 		snap.Plugins = map[string]regPluginRecord{}
+	}
+	for id, rec := range snap.Plugins {
+		// 旧版记录没有启用编号，在首次读取时补齐，由已有的 Save 流程持久化。
+		rec.refreshActivation(rec.Versions[rec.Current].Revision, true)
+		snap.Plugins[id] = rec
 	}
 	r.mem = snap
 	return nil
@@ -147,6 +170,7 @@ func (r *JSONRegistry) Put(ctx context.Context, desc Descriptor, state plugin_mg
 	if !ok {
 		rec = regPluginRecord{Versions: map[string]regVersionRecord{}}
 	}
+	old := rec.Versions[ver]
 	rec.Versions[ver] = regVersionRecord{
 		Revision:        installRevision(desc.Revision),
 		State:           state,
@@ -157,6 +181,9 @@ func (r *JSONRegistry) Put(ctx context.Context, desc Descriptor, state plugin_mg
 		Migrations:      cloneMigrationRecord(desc.Migration),
 		InstallMetadata: desc.InstallMetadata,
 		InstallOrigin:   desc.InstallOrigin.Normalized(),
+	}
+	if rec.Current == ver {
+		rec.refreshActivation(old.Revision, old.State == plugin_mgr.StateEnabled)
 	}
 	// 注意：installed 不更新 current；enable 时再更新
 	r.mem.Plugins[id] = rec
@@ -175,13 +202,18 @@ func (r *JSONRegistry) UpdateState(ctx context.Context, id, version string, stat
 	if !ok {
 		return plugin_mgr.NewError(plugin_mgr.CodeNotFound, plugin_mgr.WithOp("registry_update_state"), plugin_mgr.WithPlugin(id), plugin_mgr.WithVersion(version))
 	}
+	wasEnabled := rec.Current == version && verRec.State == plugin_mgr.StateEnabled
 	verRec.State = state
 	rec.Versions[version] = verRec
 
 	if state == plugin_mgr.StateEnabled {
 		rec.Current = version
-	} else if state == plugin_mgr.StateDisabled && rec.Current == version {
-		rec.Current = "" // MVP：直接清空
+		rec.refreshActivation(verRec.Revision, wasEnabled)
+	} else if rec.Current == version {
+		rec.ActivationID = ""
+		if state == plugin_mgr.StateDisabled {
+			rec.Current = ""
+		}
 	}
 	r.mem.Plugins[id] = rec
 	return nil
@@ -197,7 +229,7 @@ func (r *JSONRegistry) Remove(ctx context.Context, id, version string) error {
 	}
 	delete(rec.Versions, version)
 	if rec.Current == version {
-		rec.Current = ""
+		rec.Current, rec.ActivationID = "", ""
 	}
 	if len(rec.Versions) == 0 {
 		delete(r.mem.Plugins, id)
@@ -234,6 +266,7 @@ func (r *JSONRegistry) Get(ctx context.Context, id string) (plugin_mgr.Plugin, b
 		NotificationPresentations: append([]plugin_mgr.NotificationPresentationSpec(nil), rr.Manifest.NotificationPresentations...),
 		Provider:                  rr.Manifest.Provider,
 		Revision:                  rr.Revision,
+		ActivationID:              rec.activation(verKey),
 		ID:                        rr.Manifest.ID,
 		Version:                   rr.Manifest.Version,
 		State:                     rr.State,
@@ -293,6 +326,7 @@ func (r *JSONRegistry) GetVersion(ctx context.Context, id, version string) (plug
 		NotificationPresentations: append([]plugin_mgr.NotificationPresentationSpec(nil), vr.Manifest.NotificationPresentations...),
 		Provider:                  vr.Manifest.Provider,
 		Revision:                  vr.Revision,
+		ActivationID:              rec.activation(version),
 		ID:                        vr.Manifest.ID,
 		Version:                   vr.Manifest.Version,
 		State:                     vr.State,
@@ -451,7 +485,10 @@ func (r *JSONRegistry) SetCurrent(ctx context.Context, id, ver string) error {
 		)
 	}
 	// 注意：regPluginRecord 是值类型，修改后要写回 map
-	rec.Current = ver
+	if rec.Current != ver {
+		rec.Current = ver
+		rec.refreshActivation("", false)
+	}
 	r.mem.Plugins[id] = rec
 	return nil
 }

@@ -73,10 +73,13 @@ func (m *managerImpl) InstallFromFile(ctx context.Context, src string, opts plug
 			return result, installConflict("PLUGIN_INSTALL_CHANGED", "原安装已变化，请刷新后重试")
 		}
 		opts.Force = false
-		return m.installDirectory(ctx, src, opts, installRevision(opts.InstallationRevision), nil, nil)
+		return m.installDirectory(ctx, src, opts, installRevision(opts.InstallationRevision), nil, nil, nil)
 	}
 	if opts.ExpectedRevision != "" && old.Revision != opts.ExpectedRevision {
 		return result, installConflict("PLUGIN_INSTALL_CHANGED", "当前安装已变化，请刷新后重新确认替换")
+	}
+	if old.InstallOrigin.PurchaseRequired && (!opts.Origin.PurchaseRequired || !opts.Origin.SameSource(old.InstallOrigin)) {
+		return result, installConflict("PLUGIN_MARKETPLACE_PURCHASE_SOURCE_REQUIRED", "付费插件须通过原 Marketplace 来源更新")
 	}
 	// 原有本地上传以 Root 选择的安装包和 force 开关为准。仅兼容本地及
 	// 来源未知的旧安装；市场转本地仍要求显式确认，不降低市场身份核对。
@@ -100,7 +103,9 @@ func (m *managerImpl) InstallFromFile(ctx context.Context, src string, opts plug
 		return m.completeExistingInstall(ctx, old, opts)
 	}
 	// 重复提交相同制品不修改来源和安装修订号。
-	if old.Version == man.Version && old.Provider.SameProvider(man.Provider) && opts.Origin.SHA256 != "" && strings.EqualFold(old.InstallOrigin.SHA256, opts.Origin.SHA256) {
+	if old.Version == man.Version && old.Provider.SameProvider(man.Provider) &&
+		old.InstallOrigin.PurchaseRequired == opts.Origin.PurchaseRequired &&
+		opts.Origin.SHA256 != "" && strings.EqualFold(old.InstallOrigin.SHA256, opts.Origin.SHA256) {
 		return m.completeExistingInstall(ctx, old, opts)
 	}
 	if !man.Provider.Known() && !localUpload {
@@ -143,7 +148,8 @@ func (m *managerImpl) InstallFromFile(ctx context.Context, src string, opts plug
 			return result, plugin_mgr.Wrap(plugin_mgr.CodeLifecycleError, err, plugin_mgr.WithOp("install_file.runtime_credential_preflight"))
 		}
 	}
-	if err := m.validatePluginDatabaseBinding(old.ID, old.HostConfig); err != nil {
+	database, err := m.installedDatabaseSection(old.ID, old.HostConfig)
+	if err != nil {
 		return result, err
 	}
 	targetRoot := filepath.Join(m.opts.InstalledRoot, man.ID, man.Version)
@@ -254,7 +260,7 @@ func (m *managerImpl) InstallFromFile(ctx context.Context, src string, opts plug
 	if !localUpload {
 		opts.Metadata = old.InstallMetadata
 	}
-	result, installErr = m.installDirectory(ctx, stage, opts, revision, credential, func(desc Descriptor) error {
+	result, installErr = m.installDirectory(ctx, stage, opts, revision, credential, database, func(desc Descriptor) error {
 		return registry.commitSingleInstall(desc, old.Revision)
 	})
 	return result, installErr

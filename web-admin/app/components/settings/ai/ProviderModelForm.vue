@@ -19,7 +19,7 @@
           :ui="searchableSelectUi"
           :search-input="{ placeholder: '搜索 Provider...' }"
           :placeholder="$t('agent.config.selectProvider')"
-          @update:model-value="emit('providerChanged', $event)"
+          @update:model-value="emit('providerChanged', String($event ?? ''))"
         />
         <p v-if="providersLoading" role="status" class="mt-2 text-xs text-muted">
           {{ $t('settings.ai.catalog.providersLoading') }}
@@ -42,7 +42,7 @@
           icon="i-heroicons-squares-2x2"
           class="w-full"
           placeholder="选择 App"
-          @update:model-value="emit('appChanged', $event)"
+          @update:model-value="emit('appChanged', String($event ?? ''))"
         />
       </div>
       <div :class="modelColClass">
@@ -82,12 +82,13 @@
           </template>
         </USelectMenu>
         <p v-if="modelsLoading" role="status" class="mt-2 text-xs text-muted">{{ $t('settings.ai.catalog.modelsLoading') }}</p>
-        <p v-if="modelsError" role="alert" class="mt-2 text-sm text-error">
+        <slot v-if="modelsError && providerNotConfigured" name="tenant-recovery" />
+        <p v-else-if="modelsError" role="alert" class="mt-2 text-sm text-error">
           {{ $t(dynamicModels ? 'settings.ai.catalog.instanceModelsFailed' : 'settings.ai.catalog.modelsFailed') }}
           <UButton type="button" size="xs" variant="link" :loading="modelsLoading" @click="emit('retryModels')">{{ $t('settings.ai.catalog.retry') }}</UButton>
         </p>
-        <p v-if="modelsError && !dynamicModels" class="mt-1 text-xs text-muted">{{ $t('settings.ai.onlineModels.setupConnection') }}</p>
-        <p v-else-if="!modelsLoading && !modelOptions.length && !visionMode" role="status" class="mt-2 text-sm text-muted">{{ $t(dynamicModels ? 'settings.ai.catalog.noInstanceModels' : 'settings.ai.catalog.noModels') }}</p>
+        <p v-if="modelsError && !providerNotConfigured && !dynamicModels" class="mt-1 text-xs text-muted">{{ $t('settings.ai.onlineModels.setupConnection') }}</p>
+        <p v-else-if="!modelsError && !modelsLoading && !modelOptions.length && !visionMode" role="status" class="mt-2 text-sm text-muted">{{ $t(dynamicModels ? 'settings.ai.catalog.noInstanceModels' : 'settings.ai.catalog.noModels') }}</p>
       </div>
     </div>
 
@@ -108,6 +109,10 @@
         <UButton v-if="dynamicModels" type="button" size="xs" color="neutral" variant="link" icon="i-heroicons-arrow-path" data-testid="ai-instance-models-refresh" :loading="modelsLoading" :disabled="modelsLoading" @click="emit('retryModels')">{{ $t('settings.ai.catalog.refreshModels') }}</UButton>
       </div>
     </div>
+
+    <p v-if="catalogStale && !modelsError && !modelsLoading" role="status" class="text-sm text-warning" data-testid="ai-models-stale">
+      {{ $t('settings.ai.onlineModels.stale', { time: catalogUpdatedAt ? new Date(catalogUpdatedAt).toLocaleString() : '—' }) }}
+    </p>
 
     <div v-if="showModelDetails" id="ai-model-details" role="region" :aria-label="$t('settings.ai.modelDetails.title')" class="rounded-lg bg-muted/30 p-3 text-xs" data-testid="ai-model-details">
       <dl class="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
@@ -157,7 +162,7 @@
           :key="`${state.provider}:${state.authMode}:${field.key}`"
           :model-value="state[getStateKey(field.key)]"
           @update:model-value="value => state[getStateKey(field.key)] = value"
-          @input="event => onSecretInput(field.key, event)"
+          @input="(event: Event) => onSecretInput(field.key, event)"
           :placeholder="hasSavedCredentials ? $t('settings.ai.sharedCredential.reusePlaceholder') : field.placeholder"
           :required="field.required && !hasSavedCredentials"
           :disabled="providersLoading"
@@ -186,8 +191,10 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from "vue-i18n";
 import { computed, ref, watch } from 'vue';
 import type { SelectOption } from "~/composables/api/types/select";
+import type { Provider } from "~/composables/api/services/aiSettingService";
 import { visionDocumentationURL, visionUsageKey, type VisionModelOption } from '~/utils/ai-vision-model-choice';
 import { defaultAIProviderBaseURL } from "~/utils/ai-provider-endpoint";
 
@@ -202,29 +209,16 @@ const props = withDefaults(
     providersError?: boolean;
     modelsLoading?: boolean;
     modelsError?: boolean;
+    providerNotConfigured?: boolean;
     dynamicModels?: boolean;
     catalogSource?: string;
     catalogUpdatedAt?: string;
+    catalogStale?: boolean;
     usageUnspecified?: boolean;
     hasSavedCredentials?: boolean;
-    activeProvider?: {
-      id: string;
-      name: string;
-      online_models_supported?: boolean;
-      auth?: {
-        scheme: string;
-        fields: string[];
-        defaults?: Record<string, string>;
-        modes?: Array<{
-          id: string;
-          label?: string;
-          scheme?: string;
-          fields?: string[];
-          defaults?: Record<string, string>;
-        }>;
-      };
-    } | null;
+    activeProvider?: Provider | null;
     state: {
+      [field: string]: string | undefined;
       provider: string;
       app?: string;
       model: string;
@@ -280,29 +274,15 @@ const emit = defineEmits<{
   (e: "updateOnlineModels"): void;
 }>();
 
+// Keep the popover, its search input and the trigger on the same Nuxt UI theme.
 const searchableSelectUi = {
-  base: "h-10 bg-[#0f172a] ring-1 ring-[#334155] text-white hover:bg-[#111c30] focus-visible:ring-2 focus-visible:ring-primary",
-  leadingIcon: "text-white",
-  trailingIcon: "text-white",
-  value: "text-white truncate",
-  placeholder: "text-slate-400 truncate",
-  content:
-    "bg-[#0f172a] border border-[#334155] ring-0 shadow-xl rounded-md overflow-hidden",
-  input:
-    "border-b border-[#334155] bg-[#111c30] text-white placeholder:text-slate-500 [&_input]:bg-[#111c30] [&_input]:text-white [&_input::placeholder]:text-slate-500",
-  viewport: "max-h-72 overflow-y-auto divide-y-0 py-1",
-  group: "p-1",
-  item:
-    "text-slate-100 data-highlighted:not-data-disabled:text-white data-highlighted:not-data-disabled:before:bg-[#1f2f46]",
-  itemLabel: "truncate",
-  itemLeadingIcon: "text-slate-300",
-  itemTrailingIcon: "text-white",
-  empty: "px-3 py-3 text-sm text-slate-400",
+  base: "h-10 min-w-0",
+  viewport: "max-h-72 overflow-y-auto",
+  content: "max-w-[calc(100vw-2rem)]",
 };
-
 const modelSelectUi = {
   ...searchableSelectUi,
-  content: `${searchableSelectUi.content} min-w-[min(22rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)]`,
+  content: `${searchableSelectUi.content} min-w-[min(22rem,calc(100vw-2rem))]`,
 };
 
 const hasApp = computed(() => Boolean(props.appOptions?.length));
@@ -369,7 +349,7 @@ watch(
   (opts) => {
     if (!Array.isArray(opts) || opts.length === 0) return;
     if (!String(props.state.authMode || "").trim()) {
-      props.state.authMode = String(opts[0].value || "");
+      props.state.authMode = String(opts[0]?.value || "");
     }
   },
   { immediate: true }

@@ -2,6 +2,7 @@ package openai
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"image"
@@ -9,19 +10,21 @@ import (
 	_ "image/png"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/ArtisanCloud/PowerX/internal/server/agent/contract"
 	"github.com/ArtisanCloud/PowerX/internal/server/ai/drivers/config"
+	"github.com/ArtisanCloud/PowerX/internal/server/ai/protocol"
 	"github.com/ArtisanCloud/PowerX/pkg/dto"
 	_ "golang.org/x/image/webp"
 )
 
 const (
-	ImageReferenceMaxImages  = 16
-	ImageReferenceMaxBytes   = 5 << 20
-	ImageReferenceTotalBytes = 20 << 20
-	ImageReferenceMaxPixels  = 36000000
+	ImageReferenceMaxImages  = protocol.MaxImages
+	ImageReferenceMaxBytes   = protocol.MaxImageBytes
+	ImageReferenceTotalBytes = protocol.MaxTotalBytes
+	ImageReferenceMaxPixels  = protocol.MaxPixels
 )
 
 func imageInputError(code, reason string) *dto.AppError {
@@ -34,11 +37,6 @@ func ImageReferenceLimit(mc *config.ModelConfig) (int, error) {
 	if mc == nil || mc.AzureDeployment != "" {
 		return 0, nil
 	}
-	switch strings.TrimSpace(mc.Model) {
-	case "gpt-image-2", "gpt-image-2-2026-04-21", "chatgpt-image-latest":
-	default:
-		return 0, nil
-	}
 	if _, err := imageEditPath(mc); err != nil {
 		return 0, err
 	}
@@ -49,11 +47,36 @@ func ImageReferenceLimit(mc *config.ModelConfig) (int, error) {
 			return 0, imageInputError("AI_MODEL_CONFIGURATION_INVALID", "invalid_image_edit_max_images")
 		}
 	}
-	return limit, nil
+	if mc.Execution == nil || mc.Execution.Model != mc.Model || mc.Execution.Provider != mc.Provider {
+		return 0, nil
+	}
+	p := mc.Execution.Policy
+	if p.EditProtocol == "" {
+		return 0, nil
+	}
+	if p.EditProtocol != protocol.EditJSON && p.EditProtocol != protocol.EditMultipart {
+		return 0, protocol.Invalid("edit_protocol")
+	}
+	if err := p.Limits.Validate(); err != nil {
+		return 0, err
+	}
+	return min(limit, p.MaxImages), nil
 }
 
 func imageEditPath(mc *config.ModelConfig) (string, error) {
-	path := "/v1/images/edits"
+	template, _ := protocol.Lookup(protocol.EditJSON)
+	if mc.Execution != nil && mc.Execution.Policy.EditProtocol != "" {
+		var ok bool
+		template, ok = protocol.Lookup(mc.Execution.Policy.EditProtocol)
+		if !ok || template.Operation != "image_edit" {
+			return "", protocol.Invalid("edit_protocol")
+		}
+	}
+	path := "/v1" + template.Path
+	// Only the legacy preset path can carry a channel-specific relative path.
+	if mc.Execution != nil && mc.Execution.BindingUUID != "" {
+		return path, nil
+	}
 	if value, exists := mc.Extra["image_edit_api_path"]; exists {
 		var ok bool
 		path, ok = value.(string)
@@ -77,22 +100,18 @@ func imageEditPath(mc *config.ModelConfig) (string, error) {
 
 // Validate 不执行网络请求；与 Generate 共用，保证坏图在登记任务前被拒绝。
 func (c *imageClient) Validate(in contract.ImageRequest) error {
-	mc, err := modelConfigFromRuntime(in.Runtime)
-	if err != nil {
-		return err
-	}
-	if mc == nil {
-		return imageInputError("AI_MODEL_CONFIGURATION_INVALID", "missing_model_config")
-	}
-	_, err = prepareImageReferences(in, mc)
+	_, _, err := c.buildRequest(context.Background(), in)
 	return err
 }
 
-func prepareImageReferences(in contract.ImageRequest, mc *config.ModelConfig) ([]openAIImageReference, error) {
+func prepareImageReferences(in contract.ImageRequest, mc *config.ModelConfig) ([]validatedImageReference, error) {
 	if err := validateImageParameters(in, mc); err != nil {
 		return nil, err
 	}
 	if len(in.RefImages) == 0 {
+		if mc.Execution != nil && mc.Execution.Policy.Protocol != protocol.Generate {
+			return nil, imageInputError("AI_INPUT_UNSUPPORTED", "text_to_image_disabled")
+		}
 		return nil, nil
 	}
 	limit, err := ImageReferenceLimit(mc)
@@ -106,42 +125,45 @@ func prepareImageReferences(in contract.ImageRequest, mc *config.ModelConfig) ([
 		return nil, imageInputError("AI_INPUT_LIMIT_EXCEEDED", "too_many_images")
 	}
 	total := 0
-	references := make([]openAIImageReference, 0, len(in.RefImages))
+	references := make([]validatedImageReference, 0, len(in.RefImages))
 	for index, part := range in.RefImages {
-		source, size, err := validateImageReference(part)
+		ref, err := validateImageReference(part, mc.Execution.Policy)
 		if err != nil {
 			if failure, ok := err.(*dto.AppError); ok {
 				failure.Details["image_index"] = index
 			}
 			return nil, err
 		}
-		total += size
-		if total > ImageReferenceTotalBytes {
+		total += len(ref.data)
+		if int64(total) > mc.Execution.Policy.MaxTotalImageBytes {
 			return nil, imageInputError("AI_INPUT_LIMIT_EXCEEDED", "total_image_bytes_exceeded")
 		}
-		references = append(references, openAIImageReference{URL: source})
+		references = append(references, ref)
 	}
 	return references, nil
 }
 
 func validateImageParameters(in contract.ImageRequest, mc *config.ModelConfig) error {
-	// 与正式 GPT Image 2 目录一致；保留驱动对历史 standard/hd 的兼容映射。
-	if !imageOneOf(strings.TrimSpace(mc.Model), "gpt-image-2", "gpt-image-2-2026-04-21", "chatgpt-image-latest") {
+	if mc.Execution == nil {
 		return nil
 	}
-	if value := in.Quality; value != "" && !imageOneOf(normalizeImageQuality(value, mc.Model), "auto", "low", "medium", "high") {
+	p := mc.Execution.Policy
+	if mc.Execution.Model != mc.Model || mc.Execution.Provider != mc.Provider {
+		return imageInputError("AI_INPUT_UNSUPPORTED", "binding_mismatch")
+	}
+	if in.Quality != "" && len(p.Qualities) > 0 && !slices.Contains(p.Qualities, normalizeImageQuality(in.Quality, mc)) {
 		return imageParameterError("quality")
 	}
-	if in.Size != "" && !imageOneOf(in.Size, "auto", "1024x1024", "1536x1024", "1024x1536") {
+	if in.Size != "" && len(p.Sizes) > 0 && !slices.Contains(p.Sizes, in.Size) {
 		return imageParameterError("size")
 	}
-	if in.Format != "" && !imageOneOf(normalizeImageFormat(in.Format), "png", "jpeg", "webp") {
+	if in.Format != "" && len(p.Formats) > 0 && !slices.Contains(p.Formats, normalizeImageFormat(in.Format)) {
 		return imageParameterError("format")
 	}
 	if value, ok := in.Runtime["n"]; ok {
 		var n int
 		raw, err := json.Marshal(value)
-		if err != nil || json.Unmarshal(raw, &n) != nil || n < 1 || n > 10 {
+		if err != nil || json.Unmarshal(raw, &n) != nil || n < 1 || n > 10 || n > p.MaxCount {
 			return imageParameterError("n")
 		}
 	}
@@ -151,7 +173,7 @@ func validateImageParameters(in contract.ImageRequest, mc *config.ModelConfig) e
 		}
 	}
 	if value, ok := in.Runtime["background"]; ok {
-		if text, ok := value.(string); !ok || !imageOneOf(text, "auto", "opaque", "transparent") {
+		if text, ok := value.(string); !ok || !imageOneOf(text, "auto", "opaque", "transparent") || text == "transparent" && (!p.Transparent || !imageOneOf(in.Format, "png", "webp")) {
 			return imageParameterError("background")
 		}
 	}
@@ -179,57 +201,65 @@ func imageParameterError(field string) *dto.AppError {
 	return err
 }
 
+type validatedImageReference struct {
+	mime string
+	data []byte
+}
+
 // 首版只接受可在提交前完整验证的内嵌图片，不由 Core 随意抓取远程 URL。
-func validateImageReference(part contract.ContentPart) (string, int, error) {
+func validateImageReference(part contract.ContentPart, policy protocol.Policy) (validatedImageReference, error) {
 	value := strings.TrimSpace(part.URL)
 	if part.Type == contract.ContentTypeImageBase64 {
 		value = strings.TrimSpace(part.Text)
 	}
 	if part.Type != contract.ContentTypeImageURL && part.Type != contract.ContentTypeImageBase64 {
-		return "", 0, imageInputError("AI_INPUT_UNSUPPORTED", "unsupported_image_input")
+		return validatedImageReference{}, imageInputError("AI_INPUT_UNSUPPORTED", "unsupported_image_input")
 	}
 	header, encoded, found := strings.Cut(value, ",")
 	mime := ""
 	if strings.HasPrefix(value, "data:") {
 		if !found || !strings.HasSuffix(header, ";base64") {
-			return "", 0, imageInputError("AI_INPUT_INVALID", "invalid_image_data_url")
+			return validatedImageReference{}, imageInputError("AI_INPUT_INVALID", "invalid_image_data_url")
 		}
 		mime = strings.TrimSuffix(strings.TrimPrefix(header, "data:"), ";base64")
 	} else if part.Type == contract.ContentTypeImageBase64 {
 		encoded = value
 	} else {
-		return "", 0, imageInputError("AI_INPUT_UNSUPPORTED", "reference_requires_data_url")
+		return validatedImageReference{}, imageInputError("AI_INPUT_UNSUPPORTED", "reference_requires_data_url")
 	}
 	if !imageOneOf(mime, "", "image/png", "image/jpeg", "image/webp") {
-		return "", 0, imageInputError("AI_INPUT_UNSUPPORTED", "unsupported_image_format")
+		return validatedImageReference{}, imageInputError("AI_INPUT_UNSUPPORTED", "unsupported_image_format")
 	}
-	if len(encoded) > base64.StdEncoding.EncodedLen(ImageReferenceMaxBytes) {
-		return "", 0, imageInputError("AI_INPUT_LIMIT_EXCEEDED", "image_bytes_exceeded")
+	if len(encoded) > base64.StdEncoding.EncodedLen(int(policy.MaxImageBytes)) {
+		return validatedImageReference{}, imageInputError("AI_INPUT_LIMIT_EXCEEDED", "image_bytes_exceeded")
 	}
 	data, err := base64.StdEncoding.Strict().DecodeString(encoded)
 	if err != nil || len(data) == 0 {
-		return "", 0, imageInputError("AI_INPUT_INVALID", "invalid_image_base64")
+		return validatedImageReference{}, imageInputError("AI_INPUT_INVALID", "invalid_image_base64")
 	}
-	if len(data) > ImageReferenceMaxBytes {
-		return "", 0, imageInputError("AI_INPUT_LIMIT_EXCEEDED", "image_bytes_exceeded")
+	if int64(len(data)) > policy.MaxImageBytes {
+		return validatedImageReference{}, imageInputError("AI_INPUT_LIMIT_EXCEEDED", "image_bytes_exceeded")
 	}
 	detected := http.DetectContentType(data)
 	if !imageOneOf(detected, "image/png", "image/jpeg", "image/webp") || mime != "" && mime != detected {
-		return "", 0, imageInputError("AI_INPUT_INVALID", "image_mime_mismatch")
+		return validatedImageReference{}, imageInputError("AI_INPUT_INVALID", "image_mime_mismatch")
+	}
+	if !slices.Contains(policy.InputFormats, strings.TrimPrefix(detected, "image/")) {
+		return validatedImageReference{}, imageInputError("AI_INPUT_UNSUPPORTED", "unsupported_image_format")
 	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
-		return "", 0, imageInputError("AI_INPUT_INVALID", "invalid_image")
+		return validatedImageReference{}, imageInputError("AI_INPUT_INVALID", "invalid_image")
 	}
-	if int64(cfg.Width)*int64(cfg.Height) > ImageReferenceMaxPixels {
-		return "", 0, imageInputError("AI_INPUT_LIMIT_EXCEEDED", "image_pixels_exceeded")
+	if int64(cfg.Width)*int64(cfg.Height) > policy.MaxImagePixels {
+		return validatedImageReference{}, imageInputError("AI_INPUT_LIMIT_EXCEEDED", "image_pixels_exceeded")
 	}
 	if _, _, err = image.Decode(bytes.NewReader(data)); err != nil {
-		return "", 0, imageInputError("AI_INPUT_INVALID", "damaged_image")
+		return validatedImageReference{}, imageInputError("AI_INPUT_INVALID", "damaged_image")
 	}
-	return "data:" + detected + ";base64," + base64.StdEncoding.EncodeToString(data), len(data), nil
+	return validatedImageReference{mime: detected, data: data}, nil
 }
 
-func imageResponseError(code string, response *http.Response, reason string) *dto.AppError {
+func templateResponseError(code string, response *http.Response, reason string) *dto.AppError {
 	return &dto.AppError{HTTPCode: 502, Code: code, Message: code, Details: map[string]any{"upstream_status": response.StatusCode, "provider_trace_id": response.Header.Get("X-Request-Id"), "reason": reason}}
 }

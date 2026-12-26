@@ -10,6 +10,10 @@
 
 ## 当前重点特性
 
+- [033 · Agent 业务任务定义与需求覆盖分析](033-agent-task-coverage/spec.md)（P0 实施中，已完成[离线预检](033-agent-task-coverage/preflight-acceptance.md)）
+  - 目标是逐项核对用户要求、执行条件与结果证据，并支持方案复用。
+  - [顶层设计](../docs/plan/ai_engineering/agent/agent_requirement_coverage.md) · [合同草案](033-agent-task-coverage/contracts/requirement-coverage.md) · [实施计划](033-agent-task-coverage/plan.md) · [任务清单](033-agent-task-coverage/tasks.md) · [场景验收](033-agent-task-coverage/quickstart.md)
+
 - `026-iam`
   - 目标：统一 IAM 用户与角色 RBAC 能力
   - 重点：root/tenant admin/member 边界、`/settings/users` 交互语义、`me/context` 一致性

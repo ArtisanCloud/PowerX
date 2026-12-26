@@ -5,6 +5,7 @@ import ChatInterface from "@/components/agent/ChatInterface.vue";
 import ConfigPanel from "@/components/agent/ConfigPanel.vue";
 import ConnectionIndicators from "@/components/agent/ConnectionIndicators.vue";
 import AgentSidebar from "@/components/agent/AgentSidebar.vue";
+import LegacySessionHistory from "@/components/agent/LegacySessionHistory.vue";
 import { useDualChannelConnection } from "~/composables/agent/useDualChannelConnection";
 import { useAgentManager } from "~/composables/agent/useAgentManager";
 import { useOneShotAlert } from "~/composables/useOneShotAlert";
@@ -295,17 +296,9 @@ const workspaceSubtitle = computed(() =>
 );
 
 // 会话状态管理
-const showLegacySessions = ref(false);
 const sessionScope = computed<ChatSessionScope>(() => ({
-  sessionType: showLegacySessions.value
-    ? "legacy"
-    : workspaceMode.value === "team"
-      ? "team"
-      : "agent",
-  teamId:
-    !showLegacySessions.value && workspaceMode.value === "team"
-      ? workspaceTeamId.value
-      : undefined,
+  sessionType: workspaceMode.value === "team" ? "team" : "agent",
+  teamId: workspaceMode.value === "team" ? workspaceTeamId.value : undefined,
 }));
 const chatSessions = useChatSessions({ scope: sessionScope });
 
@@ -587,7 +580,7 @@ const handleSelectSession = async (payload: {
     chat.messages.value = Array.isArray(historyMessages)
       ? [...historyMessages]
       : [];
-    if (!showLegacySessions.value) void chat.resumePendingRun();
+    void chat.resumePendingRun();
   } catch (error) {
     console.error("加载会话消息失败:", error);
     notifyOnce("加载会话消息失败", error instanceof Error ? error.message : "");
@@ -595,7 +588,7 @@ const handleSelectSession = async (payload: {
 };
 
 const handleNewSession = async () => {
-  if (!currentAgentId.value || showLegacySessions.value) return;
+  if (!currentAgentId.value) return;
   const requestScope = chatSessions.scopeKey.value;
   try {
     const newSession = await chatSessions.createSession(currentAgentId.value);
@@ -828,7 +821,6 @@ const resolveTeamContextForSend = async (): Promise<Record<
 };
 
 const handleRetryMessage = async (messageId: string | number | null) => {
-  if (showLegacySessions.value) return;
   const requestScope = chatSessions.scopeKey.value;
   const requestSession = currentSessionId.value;
   if (isSending.value || chat.isGenerating.value) {
@@ -887,7 +879,6 @@ const handleRetryMessage = async (messageId: string | number | null) => {
 };
 
 const handleRegenerateFrom = async (messageId: string | number) => {
-  if (showLegacySessions.value) return;
   const requestScope = chatSessions.scopeKey.value;
   const requestSession = currentSessionId.value;
   if (isSending.value) return;
@@ -1204,28 +1195,8 @@ watch(
   },
 );
 
-const lastWorkspaceAgent = ref<string | null>(currentAgentId.value);
-watch(
-  currentAgentId,
-  (id) => {
-    if (id) lastWorkspaceAgent.value = id;
-  },
-  { flush: "sync" },
-);
-watch(showLegacySessions, async () => {
-  const agentId =
-    currentAgentId.value ||
-    chatSessions.getLastSelectedAgentId() ||
-    lastWorkspaceAgent.value ||
-    agentsList.value[0]?.uuid;
-  chat.cancel();
-  chat.clearMessages();
-  if (agentId) await handleAgentSelect(agentId);
-});
-
 // 允许发送消息
 const canSendMessage = computed(() => {
-  if (showLegacySessions.value) return false;
   if (!agents.value || agents.value.length === 0) return false;
   if (!isConnected.value) return false;
   if (!selectedAgent.value) return false;
@@ -1304,7 +1275,6 @@ const getAgentIcon = (agent: Agent) => {
             :show-sessions="true"
             :current-session-id="currentSessionId || undefined"
             :busy="isUiBusy"
-            :read-only="showLegacySessions"
             :sessions-by-agent="sessionsByAgent"
             :sessions-loading-by-agent="sessionsLoadingByAgent"
             :has-more-by-agent="hasMoreByAgent"
@@ -1319,34 +1289,14 @@ const getAgentIcon = (agent: Agent) => {
             @load-more-sessions="handleLoadMoreSessions"
             @rename-session="handleRenameSession"
           >
-            <template #session-sections>
-              <div
-                v-show="!isLeftPanelCollapsed"
-                class="flex flex-wrap md:flex-col md:items-stretch gap-1"
-                role="tablist"
-                :aria-label="t('agent.chat.sessionSections')"
-              >
-                <UButton
-                  role="tab"
-                  class="justify-start"
-                  :aria-selected="!showLegacySessions"
-                  :variant="!showLegacySessions ? 'soft' : 'ghost'"
-                  size="xs"
-                  @click="showLegacySessions = false"
-                >
-                  {{ t("agent.chat.currentSessions") }}
-                </UButton>
-                <UButton
-                  role="tab"
-                  class="justify-start"
-                  :aria-selected="showLegacySessions"
-                  :variant="showLegacySessions ? 'soft' : 'ghost'"
-                  size="xs"
-                  @click="showLegacySessions = true"
-                >
-                  {{ t("agent.chat.legacySessions") }}
-                </UButton>
-              </div>
+            <template #recent-actions>
+              <LegacySessionHistory
+                v-if="currentAgentId"
+                :key="JSON.stringify([chatSessions.scopeKey.value, currentAgentId])"
+                :agent-id="currentAgentId"
+                :agent-name="currentAgentForChat?.name"
+                :tenant-uuid="currentTenantUuid"
+              />
             </template>
           </AgentSidebar>
 
@@ -1532,13 +1482,6 @@ const getAgentIcon = (agent: Agent) => {
         </div>
 
         <ClientOnly>
-          <UAlert
-            v-if="showLegacySessions"
-            color="warning"
-            variant="soft"
-            :title="t('agent.chat.legacyReadOnlyTitle')"
-            :description="t('agent.chat.legacyReadOnlyDescription')"
-          />
           <ChatInterface
             :messages="chat.messages"
             :is-connected="!!isConnected"
@@ -1549,7 +1492,6 @@ const getAgentIcon = (agent: Agent) => {
             :tenant-uuid="currentTenantUuid"
             :connection-indicators="true"
             :can-send-message="canSendMessage"
-            :read-only="showLegacySessions"
             @send-message="handleSendMessage"
             @retry-message="handleRetryMessage"
             @regenerate-from="handleRegenerateFrom"

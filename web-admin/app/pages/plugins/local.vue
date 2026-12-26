@@ -8,7 +8,7 @@
       </template>
     </PluginPageHeader>
     <UAlert v-if="error" color="error" :title="t('plugins.remoteMarket.installedFailed')" :description="error" />
-    <PluginViewLayout v-model="group" :items="groups" :aria-label="t('plugins.sources.localGroups')" :title="activeGroupLabel" :description="t('plugins.presentation.results', { count: visible.length })">
+    <PluginViewLayout v-model="group" :items="groups" v-bind="{ ariaLabel: t('plugins.sources.localGroups'), title: activeGroupLabel }" :description="t('plugins.presentation.results', { count: visible.length })">
       <template #tools><UInput v-model="query" :placeholder="t('plugins.sources.search')" icon="i-heroicons-magnifying-glass" class="w-full sm:w-64" /></template>
       <div v-if="group === 'unknown'" class="mb-4 flex items-start gap-2.5 rounded-lg bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-800 dark:bg-amber-400/10 dark:text-amber-200">
         <UIcon name="i-heroicons-information-circle" class="mt-1 size-4 shrink-0" /><p>{{ t('plugins.sources.unknownHelp') }}</p>

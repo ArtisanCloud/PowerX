@@ -27,6 +27,8 @@
 - 凭证保存在插件服务端的连接状态中，不返回浏览器，不放入 URL、不打印日志。Core 对 invocation 请求和 typed response 的审计副本脱敏该字段。
 - WS credential / 连接寿命不得超过 `ws_revalidation_expires_at` 与 `user_session_expires_at`，也不能超过插件自有 WS credential 的更短寿命。
 
+共享进程在每次消息复核前用连接自己的句柄调用 `exchange_ws_credential`，再把短期凭证和同一句柄提交给 `revalidate_ws_identity`。两次都用同一枚进程 STS。握手时的临时凭证不能用于复核，交换失败即停止本次消息处理。详见[请求身份合同](plugin-request-identity.md#一个进程服务多个租户)。
+
 ## 3. 正式调用
 
 Capability：`com.corex.iam.identity_context.service_read`。

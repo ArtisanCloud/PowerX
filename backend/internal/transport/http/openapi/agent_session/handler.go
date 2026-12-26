@@ -313,8 +313,6 @@ func (h *Handler) events(c *gin.Context) {
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("Cache-Control", "no-cache")
 	c.Header("X-Accel-Buffering", "no")
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
 	for {
 		if cursor < 1 {
 			writeSessionEvent(c, 1, "state", run)
@@ -342,12 +340,11 @@ func (h *Handler) events(c *gin.Context) {
 			c.Writer.Flush()
 			return
 		}
-		select {
-		case <-c.Request.Context().Done():
+		c.Writer.Flush()
+		run, err = h.svc.WaitInvocation(c.Request.Context(), sessionID, runID)
+		if c.Request.Context().Err() != nil {
 			return
-		case <-ticker.C:
 		}
-		run, err = h.svc.GetInvocation(c.Request.Context(), sessionID, runID)
 		if err != nil {
 			code := service.ErrDependency.Error()
 			for _, known := range []error{service.ErrUnauthorized, service.ErrForbidden, service.ErrNotFound} {
@@ -396,8 +393,6 @@ func (h *Handler) runEvents(c *gin.Context) {
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("Cache-Control", "no-cache")
 	c.Header("X-Accel-Buffering", "no")
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
 	for {
 		if errors.Is(err, service.ErrEventCursorExpired) {
 			snapshot, snapshotErr := subscription.SnapshotState(c.Request.Context())
@@ -417,17 +412,21 @@ func (h *Handler) runEvents(c *gin.Context) {
 		if durableTerminal(run.Status) && cursor >= run.EventSeq {
 			return
 		}
-		select {
-		case <-c.Request.Context().Done():
-			return
-		case <-ticker.C:
-		}
-		if time.Since(lastAuth) >= 30*time.Second {
-			subscription, err = h.svc.OpenRunSubscription(c.Request.Context(), sessionID, runID)
-			if err != nil {
+		for cursor >= run.EventSeq {
+			ready, waitErr := subscription.Wait(c.Request.Context(), cursor)
+			if waitErr != nil {
 				return
 			}
-			lastAuth = time.Now()
+			if time.Since(lastAuth) >= 30*time.Second {
+				subscription, err = h.svc.OpenRunSubscription(c.Request.Context(), sessionID, runID)
+				if err != nil {
+					return
+				}
+				lastAuth = time.Now()
+			}
+			if ready {
+				break
+			}
 		}
 		run, events, err = subscription.Read(c.Request.Context(), cursor, 100)
 		if err != nil && !errors.Is(err, service.ErrEventCursorExpired) {

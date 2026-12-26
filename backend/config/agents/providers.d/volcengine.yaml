@@ -304,6 +304,34 @@ apps:
               base_url: "https://ark.cn-beijing.volces.com"
               api_path_submit: "/api/v3/contents/generations/tasks"
               api_path_poll: "/api/v3/contents/generations/tasks/%s"
+          - id: "doubao-seedance-2-0-mini-260615"
+            operations:
+              video_generation:
+                driver: volcengine
+                async: true
+                input_types:
+                - text
+                - image_url
+                max_images: 1
+                max_videos: 0
+                parameters:
+                  resolution:
+                    type: string
+                    enum:
+                    - 480p
+                    - 720p
+                    default: 720p
+                  max_duration_sec:
+                    type: integer
+                    minimum: 4
+                    maximum: 15
+                    default: 5
+            label: "Seedance 2.0 Mini"
+            tags: ["video", "volcengine", "seedance"]
+            defaults:
+              base_url: "https://ark.cn-beijing.volces.com"
+              api_path_submit: "/api/v3/contents/generations/tasks"
+              api_path_poll: "/api/v3/contents/generations/tasks/%s"
           - id: "*"
             label: "Seedance Video (Any)"
             tags: ["video", "volcengine", "seedance", "wildcard"]

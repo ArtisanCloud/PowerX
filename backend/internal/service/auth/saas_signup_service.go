@@ -272,6 +272,7 @@ func (s *SaaSSignupService) signupInTx(ctx context.Context, in SaaSSignupInput, 
 	member := &modeliam.Member{
 		TenantUUID:  tenantUUID,
 		UserID:      user.ID,
+		UserUUID:    user.UUID.String(),
 		Username:    ownerUsername(in),
 		DisplayName: utils.FirstNonEmpty(in.OwnerDisplayName, user.DisplayName, ownerUsername(in)),
 		Status:      modeliam.UserStatusActive,

@@ -480,6 +480,20 @@ func (s *Service) PublishDefinition(ctx context.Context, input PublishDefinition
 	if definition.Status == "published" {
 		return definition, nil
 	}
+	steps, err := loadStepGraph(definition.StepGraph)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := ValidateStepDefinitions(steps); err != nil {
+		return nil, err
+	}
+	for _, step := range steps {
+		if normalizeNodeKind(step.NodeKind) == "skill.invoke" {
+			if _, err := skillTarget(step); err != nil {
+				return nil, fmt.Errorf("step %s: %w", step.ID, err)
+			}
+		}
+	}
 
 	now := s.now().UTC()
 	update := map[string]interface{}{
@@ -575,6 +589,9 @@ func (s *Service) StartInstance(ctx context.Context, input StartInstanceInput) (
 		StartedAt:         &now,
 		NextHeartbeatDue:  now,
 		LastTransitionAt:  now,
+	}
+	if err := bindSkillScope(ctx, instance, validation.Steps, input.Input); err != nil {
+		return nil, err
 	}
 	if len(validation.StartStepIDs) > 0 {
 		instance.CurrentStepID = validation.StartStepIDs[0]

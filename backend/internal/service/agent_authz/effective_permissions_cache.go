@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	effectivePermissionsCacheVersion = "v3"
+	effectivePermissionsCacheVersion = "v4"
 	effectivePermissionsDefaultVer   = int64(1)
 )
 

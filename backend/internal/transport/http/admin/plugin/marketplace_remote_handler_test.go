@@ -62,6 +62,34 @@ func TestUnconfiguredMarketplaceHasExplicitConnectionState(t *testing.T) {
 	require.Empty(t, result.Data.Items)
 }
 
+func TestMarketplaceEntitlementUsesAuthenticatedTenant(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const tenantUUID = "00000000-0000-4000-8000-000000000001"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/api/v1/host/commerce/entitlements/com.test.demo", r.URL.Path)
+		require.Equal(t, tenantUUID, r.URL.Query().Get("tenant_id"))
+		require.Equal(t, "Bearer registered-token", r.Header.Get("Authorization"))
+		require.Equal(t, "registered-fingerprint", r.Header.Get("X-PowerX-Fingerprint"))
+		_ = json.NewEncoder(w).Encode(gin.H{"code": 0, "data": gin.H{
+			"status": "not_purchased", "offer": gin.H{"amount_minor": 12345, "currency": "CNY"},
+		}})
+	}))
+	t.Cleanup(upstream.Close)
+	client := market.NewClient(upstream.URL+"/api/v1", "", upstream.Client())
+	client.SetInstance("registered-token", "registered-fingerprint")
+	deps := &shared.Deps{PluginMarketplace: marketsvc.NewService(client, "1.0.0", nil)}
+	engine := gin.New()
+	engine.GET("/entitlements/:plugin_id", pluginTenantAdminMiddleware(deps), MarketplaceEntitlementHandler(deps))
+	req := httptest.NewRequest(http.MethodGet, "/entitlements/com.test.demo?tenant_id=00000000-0000-4000-8000-000000000002", nil)
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, req.WithContext(reqctx.WithTenantUUID(reqctx.WithIsRoot(req.Context(), true), tenantUUID)))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "private, no-store", rec.Header().Get("Cache-Control"))
+	require.Contains(t, rec.Body.String(), "12345")
+	require.NotContains(t, rec.Body.String(), "registered-token")
+	require.NotContains(t, rec.Body.String(), "registered-fingerprint")
+}
+
 func TestMarketDownloadErrorsNeverExposeSignedURL(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	w := httptest.NewRecorder()
@@ -96,20 +124,28 @@ func (m *marketInstallManager) InstallFromURL(_ context.Context, url, sum, signa
 	return plugin_mgr.Plugin{ID: "com.test.demo", Version: "1.2.0", Provider: opts.Provider, Revision: "new-revision", State: state, InstallOrigin: opts.Origin}, nil
 }
 func TestMarketplaceInstallUsesVerifiedPublisherAndSharedInstallerOptions(t *testing.T) {
-	for _, mode := range []string{"first", "enable_poststep_failure", "replace", "legacy_binding", "unconfirmed", "different_provider", "stale_revision", "missing_confirmation"} {
+	for _, mode := range []string{"first", "paid_first", "enable_poststep_failure", "replace", "legacy_binding", "unconfirmed", "different_provider", "stale_revision", "missing_confirmation"} {
 		t.Run(mode, func(t *testing.T) {
 			gin.SetMode(gin.TestMode)
 			downloads := 0
+			const tenantUUID = "00000000-0000-4000-8000-000000000001"
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/v1/plugins/com.test.demo":
-					require.Empty(t, r.Header.Get("Authorization"))
-					_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": market.Plugin{ID: "com.test.demo", OwnerDevID: "catalog-developer"}})
+					if mode == "paid_first" {
+						require.Equal(t, "market-fingerprint", r.Header.Get("X-PowerX-Fingerprint"))
+					} else {
+						require.Empty(t, r.Header.Get("Authorization"))
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": market.Plugin{ID: "com.test.demo", OwnerDevID: "catalog-developer", PurchaseRequired: mode == "paid_first"}})
 				case "/api/v1/plugins/com.test.demo/versions":
 					_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": market.Page[market.Version]{Items: []market.Version{{PluginID: "com.test.demo", Semver: "1.2.0", MinCore: "1.0.0", Target: market.Target{OS: runtime.GOOS, Arch: runtime.GOARCH, SHA256: strings.Repeat("a", 64), Size: 123}}}, Total: 1}})
 				case "/api/v1/downloads":
 					downloads++
 					require.Equal(t, "Bearer private-token", r.Header.Get("Authorization"))
+					var downloadRequest map[string]string
+					require.NoError(t, json.NewDecoder(r.Body).Decode(&downloadRequest))
+					require.Equal(t, tenantUUID, downloadRequest["tenant_id"])
 					_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": market.Download{SignedURL: "https://store.invalid/package?private-signature", ExpiresAt: time.Now().Add(time.Minute), Target: market.Target{OS: runtime.GOOS, Arch: runtime.GOARCH, SHA256: strings.Repeat("a", 64), Size: 123}}})
 				default:
 					t.Errorf("unexpected path %s", r.URL.Path)
@@ -121,12 +157,15 @@ func TestMarketplaceInstallUsesVerifiedPublisherAndSharedInstallerOptions(t *tes
 			mgr := &marketInstallManager{}
 			body := map[string]any{"plugin_id": "com.test.demo", "version": "1.2.0", "enable": false}
 			expectedStatus := 200
-			if mode != "first" && mode != "enable_poststep_failure" {
+			if mode != "first" && mode != "paid_first" && mode != "enable_poststep_failure" {
 				mgr.current = &plugin_mgr.Plugin{ID: "com.test.demo", Version: "1.0.0", Revision: "old-revision", Provider: provider, InstallOrigin: plugin_mgr.InstallOrigin{Type: "local"}}
 				body["replace"] = true
 				body["expected_revision"] = "old-revision"
 			}
 			switch mode {
+			case "paid_first":
+				body["purchase_required"] = false
+				body["tenant_id"] = "00000000-0000-4000-8000-000000000002"
 			case "enable_poststep_failure":
 				body["enable"] = true
 				expectedStatus = 500
@@ -150,14 +189,18 @@ func TestMarketplaceInstallUsesVerifiedPublisherAndSharedInstallerOptions(t *tes
 			}
 			mgrimpl.ResetGlobalForTest(mgr)
 			t.Cleanup(func() { mgrimpl.ResetGlobalForTest(nil) })
-			deps := &shared.Deps{PluginMarketplace: marketsvc.NewService(market.NewClient(server.URL+"/api/v1", "private-token", server.Client()), "1.0.0", nil)}
+			client := market.NewClient(server.URL+"/api/v1", "private-token", server.Client())
+			if mode == "paid_first" {
+				client.SetInstance("private-token", "market-fingerprint")
+			}
+			deps := &shared.Deps{PluginMarketplace: marketsvc.NewService(client, "1.0.0", nil)}
 			engine := gin.New()
 			engine.POST("/install", MarketplaceInstallHandler(deps))
 			raw, err := json.Marshal(body)
 			require.NoError(t, err)
 			request := httptest.NewRequest("POST", "/install", strings.NewReader(string(raw)))
 			request.Header.Set("Content-Type", "application/json")
-			request = request.WithContext(reqctx.WithTenantUUID(reqctx.WithIsRoot(request.Context(), true), "00000000-0000-4000-8000-000000000001"))
+			request = request.WithContext(reqctx.WithTenantUUID(reqctx.WithIsRoot(request.Context(), true), tenantUUID))
 			response := httptest.NewRecorder()
 			engine.ServeHTTP(response, request)
 			require.Equal(t, expectedStatus, response.Code, response.Body.String())
@@ -171,6 +214,7 @@ func TestMarketplaceInstallUsesVerifiedPublisherAndSharedInstallerOptions(t *tes
 			require.Equal(t, 1, mgr.calls)
 			require.Equal(t, 1, downloads)
 			require.Equal(t, provider, mgr.options.Provider)
+			require.Equal(t, mode == "paid_first", mgr.options.Origin.PurchaseRequired)
 			require.True(t, mgr.options.VerifyChecksum)
 			require.Equal(t, "com.test.demo", mgr.options.ExpectedPluginID)
 			require.Equal(t, "1.2.0", mgr.options.ExpectedVersion)

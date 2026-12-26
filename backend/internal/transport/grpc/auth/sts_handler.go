@@ -134,6 +134,10 @@ func (s *STSServiceServer) Exchange(ctx context.Context, req *stsv1.ExchangeRequ
 	// 3) 代办主体 → CoreXClaims
 	if a := req.GetActor(); a != nil {
 		if uuidStr := strings.TrimSpace(a.GetTenantUuid()); uuidStr != "" {
+			// 客户端凭据只证明其注册租户。跨租户请求须由 IAM 按网关票据核实。
+			if pluginID != "" && !strings.EqualFold(uuidStr, tenantUUID) {
+				return &stsv1.ExchangeResponse{Meta: badMeta(ctx, 403, "STS_ACTOR_TENANT_MISMATCH", req.GetCtx().GetRequestId())}, nil
+			}
 			id, resolvedUUID, err := s.lookupTenantByUUID(ctx, uuidStr)
 			if err != nil {
 				return &stsv1.ExchangeResponse{Meta: badMeta(ctx, 400, err.Error(), req.GetCtx().GetRequestId())}, nil

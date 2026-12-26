@@ -39,6 +39,7 @@ var (
 )
 
 type Service struct {
+	signals           invocationSignals
 	repo              *repo.ServiceSessionRepository
 	now               func() time.Time
 	executor          Executor

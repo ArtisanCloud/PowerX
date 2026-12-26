@@ -53,6 +53,10 @@
 
 不同等级应匹配不同审批与授权要求。
 
+### 6.1 与业务分发策略的关系（拟议）
+
+L1～L4 描述 Skill 操作性质，[路由策略](../../../../specs/024-ai-engineering-skills/contracts/business-routing-contract.md)分别声明副作用和风险。发布时必须校验真实能力性质及平台映射，不得按级别名称机械转换。缺少可信映射时拒绝。只读 Resolver 的授权独立于正式操作，不能把同插件归属当作该 Agent 的全量许可。
+
 ## 7. Agent Runtime 自主性边界
 
 完整目标机制见 [`agent_runtime_loop_design.md`](../agent/agent_runtime_loop_design.md)。Agent 可以在已授权资源与能力中自主观察、组合、验证和修订 Plan；不得将这种自主性解释为全系统裸访问权或自动发布权。

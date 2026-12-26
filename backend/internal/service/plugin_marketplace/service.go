@@ -57,23 +57,25 @@ func (s *Service) List(ctx context.Context, page, size int) (market.Page[market.
 	return result, err
 }
 
-// Provider 以当前配置市场为签发域，使用目录返回的开发者 ID 固定发布者身份。
-func (s *Service) Provider(ctx context.Context, id string) (plugin_mgr.ProviderIdentity, error) {
+// InstallSource reads the publisher and commercial policy directly from the configured market.
+func (s *Service) InstallSource(ctx context.Context, id string) (plugin_mgr.ProviderIdentity, plugin_mgr.InstallOrigin, error) {
 	if !validID.MatchString(id) {
-		return plugin_mgr.ProviderIdentity{}, invalid("插件 ID 无效")
+		return plugin_mgr.ProviderIdentity{}, plugin_mgr.InstallOrigin{}, invalid("插件 ID 无效")
 	}
 	p, err := s.client.Plugin(ctx, id, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		if s.distribution != nil {
 			s.distribution.authenticationError(err)
 		}
-		return plugin_mgr.ProviderIdentity{}, err
+		return plugin_mgr.ProviderIdentity{}, plugin_mgr.InstallOrigin{}, err
 	}
 	provider := plugin_mgr.ProviderIdentity{ID: p.OwnerDevID, Authority: s.client.SourceID()}.Normalized()
 	if p.ID != id || !provider.Known() {
-		return plugin_mgr.ProviderIdentity{}, &market.Error{Status: 502, Code: "MARKETPLACE_PROVIDER_INVALID", Message: "市场目录缺少有效的发布者身份"}
+		return plugin_mgr.ProviderIdentity{}, plugin_mgr.InstallOrigin{}, &market.Error{Status: 502, Code: "MARKETPLACE_PROVIDER_INVALID", Message: "市场目录缺少有效的发布者身份"}
 	}
-	return provider, nil
+	origin := s.Origin()
+	origin.PurchaseRequired = p.PurchaseRequired
+	return provider, origin, nil
 }
 func (s *Service) Versions(ctx context.Context, id string, page, size int) (market.Page[market.Version], error) {
 	if !validID.MatchString(id) {
@@ -84,6 +86,28 @@ func (s *Service) Versions(ctx context.Context, id string, page, size int) (mark
 		s.distribution.authenticationError(err)
 	}
 	return result, err
+}
+
+// Version reads a single currently published package for the host platform.
+func (s *Service) Version(ctx context.Context, id, version string) (market.Version, error) {
+	if !validID.MatchString(id) || !semver.IsValid("v"+strings.TrimPrefix(version, "v")) {
+		return market.Version{}, invalid("请选择明确的插件版本")
+	}
+	for page := 1; page <= 100; page++ {
+		versions, err := s.Versions(ctx, id, page, 100)
+		if err != nil {
+			return market.Version{}, err
+		}
+		for _, v := range versions.Items {
+			if v.Semver == version && v.PluginID == id {
+				return v, nil
+			}
+		}
+		if len(versions.Items) == 0 || int64(page*100) >= versions.Total {
+			break
+		}
+	}
+	return market.Version{}, &market.Error{Status: 404, Code: "MARKETPLACE_VERSION_NOT_FOUND", Message: "该版本没有适用于当前 PowerX 平台的已发布安装包"}
 }
 
 var validID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
@@ -105,25 +129,9 @@ func (s *Service) ResolveDownload(ctx context.Context, id, version, tenant strin
 	if !s.Status().DownloadReady {
 		return empty, &market.Error{Status: 503, Code: "MARKETPLACE_DOWNLOAD_AUTH_REQUIRED", Message: "Marketplace 下载凭证未配置"}
 	}
-	var selected *market.Version
-	for page := 1; page <= 100; page++ {
-		versions, err := s.Versions(ctx, id, page, 100)
-		if err != nil {
-			return empty, err
-		}
-		for _, v := range versions.Items {
-			if v.Semver == version && v.PluginID == id {
-				copy := v
-				selected = &copy
-				break
-			}
-		}
-		if selected != nil || len(versions.Items) == 0 || int64(page*100) >= versions.Total {
-			break
-		}
-	}
-	if selected == nil {
-		return empty, &market.Error{Status: 404, Code: "MARKETPLACE_VERSION_NOT_FOUND", Message: "该版本没有适用于当前 PowerX 平台的已发布安装包"}
+	selected, err := s.Version(ctx, id, version)
+	if err != nil {
+		return empty, err
 	}
 	if selected.OS != runtime.GOOS || selected.Arch != runtime.GOARCH || !validHash(selected.SHA256) || selected.Size <= 0 || selected.Size > 2<<30 {
 		return empty, invalid("Marketplace 版本缺少有效的平台、SHA256 或安装包大小")

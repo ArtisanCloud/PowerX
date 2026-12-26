@@ -27,6 +27,7 @@ type iamFixture struct {
 
 func setupIAMFixture(t *testing.T) *iamFixture {
 	t.Helper()
+	t.Setenv("PLATFORM_CAPABILITIES_DIR", "../../../config/platform_capabilities")
 	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared&_loc=UTC", t.Name())
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	require.NoError(t, err)
@@ -41,8 +42,10 @@ func setupIAMFixture(t *testing.T) *iamFixture {
 		&modeltenant.Tenant{},
 		&modeliam.User{},
 		&modeliam.Member{},
+		&modeliam.MemberAssignment{},
 		&modeliam.Role{},
 		&modeliam.RoleBinding{},
+		&modeliam.RolePermission{},
 		&modeliam.Credential{},
 		&modeliam.RefreshToken{},
 		&modeliam.Permission{},

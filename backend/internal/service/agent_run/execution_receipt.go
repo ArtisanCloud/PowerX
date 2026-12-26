@@ -69,7 +69,7 @@ func (s *RedisStore) executionReceipt(ctx context.Context, ref TaskRef, owner st
 					if task.ExecutionResultRef == "" || task.ExecutionEvidenceRef == "" {
 						return ErrExecutionUncertain
 					}
-					receipt = WorkResult{ResultRef: task.ExecutionResultRef, EvidenceRef: task.ExecutionEvidenceRef}
+					receipt = WorkResult{ResultRef: task.ExecutionResultRef, EvidenceRef: task.ExecutionEvidenceRef, ReasonCode: task.ReasonCode}
 					return nil
 				}
 				task.ExecutionToken = claim
@@ -80,6 +80,14 @@ func (s *RedisStore) executionReceipt(ctx context.Context, ref TaskRef, owner st
 				}
 				if task.ExecutionResultRef != "" && (task.ExecutionResultRef != result.ResultRef || task.ExecutionEvidenceRef != result.EvidenceRef) {
 					return ErrConflict
+				}
+				// Only Core-defined state codes may reach the scheduler event stream.
+				// The private task artifact remains in the scoped object store.
+				if strings.HasPrefix(result.ReasonCode, "routing.") {
+					if !routingOutcome(result.ReasonCode) || (task.ExecutionResultRef != "" && task.ReasonCode != result.ReasonCode) {
+						return ErrConflict
+					}
+					task.ReasonCode = result.ReasonCode
 				}
 				task.ExecutionResultRef, task.ExecutionEvidenceRef = result.ResultRef, result.EvidenceRef
 				receipt = *result
@@ -100,4 +108,46 @@ func (s *RedisStore) executionReceipt(ctx context.Context, ref TaskRef, owner st
 		return acquired, receipt, err
 	}
 	return "", WorkResult{}, ErrConflict
+}
+
+func routingOutcome(code string) bool {
+	switch code {
+	case "routing.goal.completed", "routing.goal.denied", "routing.goal.skipped", "routing.goal.blocked",
+		"routing.goal.awaiting_approval", "routing.goal.awaiting_confirmation", "routing.goal.clarify", "routing.goal.no_match",
+		"routing.goal.unknown", "routing.goal.waiting", "routing.goal.executing",
+		"routing.reply.completed", "routing.reply.partial", "routing.reply.blocked", "routing.reply.needs_input",
+		"routing.reply.unknown", "routing.reply.awaiting_approval":
+		return true
+	}
+	return false
+}
+
+// PublicTasks produces independent state for SSE snapshots and chat history.
+// Worker tokens, object locations and leases remain in the internal store.
+func PublicTasks(tasks []TaskSnapshot) []TaskSnapshot {
+	if tasks == nil {
+		return nil
+	}
+	out := make([]TaskSnapshot, len(tasks))
+	for i, t := range tasks {
+		out[i] = TaskSnapshot{
+			TaskID: t.TaskID, Revision: t.Revision, Status: t.Status,
+			DependsOn: append([]string(nil), t.DependsOn...), PoolID: t.PoolID, Attempt: t.Attempt,
+			QueuedAt: t.QueuedAt, QueueReason: t.QueueReason, QueueWaitMS: t.QueueWaitMS,
+			StartedAt: t.StartedAt, CompletedAt: t.CompletedAt,
+			ReasonCode: t.ReasonCode, FailureStage: t.FailureStage,
+		}
+	}
+	return out
+}
+
+// RoutingStatus is the business result carried by a completed scheduling step.
+func (t TaskSnapshot) RoutingStatus() string {
+	if t.Status != "completed" || !routingOutcome(t.ReasonCode) {
+		return ""
+	}
+	if strings.HasPrefix(t.ReasonCode, "routing.reply.") {
+		return strings.TrimPrefix(t.ReasonCode, "routing.reply.")
+	}
+	return strings.TrimPrefix(t.ReasonCode, "routing.goal.")
 }

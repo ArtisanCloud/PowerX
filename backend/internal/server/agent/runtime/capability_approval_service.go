@@ -72,13 +72,23 @@ func CapabilityApprovalServiceFromContext(ctx context.Context) (*CapabilityAppro
 }
 
 func (s *CapabilityApprovalService) EnsurePending(ctx context.Context, scope CapabilityApprovalScope, capabilityUUID uuid.UUID) (CapabilityApproval, error) {
-	if s == nil || s.repo == nil || scope.validate() != nil || capabilityUUID == uuid.Nil {
+	return s.ensureTaskPending(ctx, scope, capabilityUUID, "", time.Time{})
+}
+
+const approvalLifetime = 15 * time.Minute
+
+func (s *CapabilityApprovalService) ensureTaskPending(ctx context.Context, scope CapabilityApprovalScope, capabilityUUID uuid.UUID, digest string, deadline time.Time) (CapabilityApproval, error) {
+	expires := time.Now().UTC().Add(approvalLifetime)
+	if !deadline.IsZero() && deadline.Before(expires) {
+		expires = deadline
+	}
+	if s == nil || s.repo == nil || scope.validate() != nil || capabilityUUID == uuid.Nil || !expires.After(time.Now()) {
 		return CapabilityApproval{}, fmt.Errorf("capability approval request is incomplete")
 	}
 	approvalUUID := uuid.New()
 	row, err := s.repo.CreateOrGetPending(ctx, &dbmodel.AgentCapabilityApproval{
-		UUID: approvalUUID,
-		Env:  scope.Env, TenantUUID: scope.TenantUUID, RunUUID: scope.RunUUID, SnapshotUUID: scope.SnapshotUUID, PlanRevisionUUID: scope.PlanRevisionUUID, AgentUUID: scope.AgentUUID, SessionUUID: scope.SessionUUID, MessageUUID: scope.MessageUUID,
+		UUID: approvalUUID, TaskDigest: digest, ExpiresAt: &expires,
+		Env: scope.Env, TenantUUID: scope.TenantUUID, RunUUID: scope.RunUUID, SnapshotUUID: scope.SnapshotUUID, PlanRevisionUUID: scope.PlanRevisionUUID, AgentUUID: scope.AgentUUID, SessionUUID: scope.SessionUUID, MessageUUID: scope.MessageUUID,
 		CapabilityUUID: capabilityUUID, RequestedByUserUUID: scope.SubjectUUID, Status: dbmodel.AgentCapabilityApprovalPending,
 		EvidenceRef: "agent_capability_approval/" + approvalUUID.String(),
 	})
@@ -108,7 +118,7 @@ func (s *CapabilityApprovalService) ResolveApproved(ctx context.Context, scope C
 		if err != nil {
 			return nil, fmt.Errorf("resolve capability approval: %w", err)
 		}
-		if row.Status != dbmodel.AgentCapabilityApprovalApproved || row.ApprovedByUserUUID == nil || strings.TrimSpace(*row.ApprovedByUserUUID) == "" || row.ApprovedAt == nil || strings.TrimSpace(row.EvidenceRef) == "" {
+		if !approvalValid(row) || !approvalMatches(row, scope) {
 			return nil, fmt.Errorf("capability approval is not approved")
 		}
 		approvals = append(approvals, capabilityApprovalFromModel(row))
@@ -127,7 +137,7 @@ func (s *CapabilityApprovalService) LoadApprovedForResume(ctx context.Context, e
 	if err != nil {
 		return nil, fmt.Errorf("find approved capability resume: %w", err)
 	}
-	if row.Status != dbmodel.AgentCapabilityApprovalApproved || row.ApprovedByUserUUID == nil || strings.TrimSpace(*row.ApprovedByUserUUID) == "" || row.ApprovedAt == nil || strings.TrimSpace(row.EvidenceRef) == "" {
+	if !approvalValid(row) {
 		return nil, fmt.Errorf("capability approval is not approved")
 	}
 	scope := CapabilityApprovalScope{Env: row.Env, TenantUUID: row.TenantUUID, RunUUID: row.RunUUID, SnapshotUUID: row.SnapshotUUID, PlanRevisionUUID: row.PlanRevisionUUID, AgentUUID: row.AgentUUID, SessionUUID: row.SessionUUID, MessageUUID: row.MessageUUID, SubjectUUID: row.RequestedByUserUUID}
@@ -147,6 +157,9 @@ func (s *CapabilityApprovalService) Approve(ctx context.Context, scope Capabilit
 	row, err := s.repo.FindScoped(ctx, scope.Env, scope.TenantUUID, scope.SubjectUUID, scope.AgentUUID, scope.SessionUUID, approvalUUID)
 	if err != nil {
 		return fmt.Errorf("find capability approval for decision: %w", err)
+	}
+	if !approvalMatches(row, scope) {
+		return fmt.Errorf("capability approval scope mismatch")
 	}
 	return s.repo.Decide(ctx, row, approverUUID, true)
 }
@@ -195,6 +208,33 @@ func (s *CapabilityApprovalService) ListPendingForTenantAdmin(ctx context.Contex
 		out = append(out, CapabilityApprovalSummary{ApprovalUUID: row.UUID, Status: row.Status, CreatedAt: row.CreatedAt.UTC().Format(time.RFC3339)})
 	}
 	return out, nil
+}
+
+func approvalMatches(row *dbmodel.AgentCapabilityApproval, scope CapabilityApprovalScope) bool {
+	return row.Env == scope.Env && row.TenantUUID == scope.TenantUUID && row.RequestedByUserUUID == scope.SubjectUUID &&
+		row.RunUUID == scope.RunUUID && row.SnapshotUUID == scope.SnapshotUUID && row.PlanRevisionUUID == scope.PlanRevisionUUID &&
+		row.AgentUUID == scope.AgentUUID && row.SessionUUID == scope.SessionUUID && row.MessageUUID == scope.MessageUUID
+}
+
+func approvalValid(row *dbmodel.AgentCapabilityApproval) bool {
+	now := time.Now()
+	return row.Status == dbmodel.AgentCapabilityApprovalApproved && row.ApprovedByUserUUID != nil &&
+		strings.TrimSpace(*row.ApprovedByUserUUID) != "" && strings.TrimSpace(*row.ApprovedByUserUUID) != row.RequestedByUserUUID &&
+		row.ApprovedAt != nil && !row.ApprovedAt.After(now) && row.RejectedAt == nil && row.ConsumedAt == nil &&
+		row.ExpiresAt != nil && now.Before(*row.ExpiresAt) && strings.TrimSpace(row.EvidenceRef) != ""
+}
+
+func (s *CapabilityApprovalService) consume(ctx context.Context, scope CapabilityApprovalScope, proof CapabilityApproval, digest string, tx *gorm.DB) error {
+	repo := s.repo
+	if tx != nil {
+		repo = repository.NewCapabilityApprovalRepository(tx)
+	}
+	row, err := repo.FindScoped(ctx, scope.Env, scope.TenantUUID, scope.SubjectUUID, scope.AgentUUID, scope.SessionUUID, proof.ApprovalUUID)
+	if err != nil || !approvalValid(row) || !approvalMatches(row, scope) || row.TaskDigest != digest ||
+		row.CapabilityUUID != proof.CapabilityUUID || row.EvidenceRef != proof.EvidenceRef {
+		return fmt.Errorf("capability approval is invalid for this task")
+	}
+	return repo.Consume(ctx, row)
 }
 
 func capabilityApprovalFromModel(row *dbmodel.AgentCapabilityApproval) CapabilityApproval {

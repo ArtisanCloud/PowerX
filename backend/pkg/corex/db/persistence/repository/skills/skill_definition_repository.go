@@ -144,6 +144,28 @@ func (r *SkillDefinitionRepository) GetCurrentRevision(ctx context.Context, tena
 	return r.GetRevision(ctx, tenantUUID, draft.CurrentRevisionUUID)
 }
 
+// ChangePublishedSource moves only the definition's source pointer inside
+// the publication transaction. Both immutable package objects and the old
+// revision stay available. A concurrent draft must never be overwritten.
+func (r *SkillDefinitionRepository) ChangePublishedSource(ctx context.Context, draft *models.SkillDefinitionDraft, source *models.SkillPackageSource) error {
+	if _, ok := r.db.Statement.ConnPool.(gorm.TxCommitter); !ok || draft == nil || source == nil || draft.TenantUUID == "" ||
+		draft.TenantUUID != source.TenantUUID || draft.SourceKind != models.SkillPackageSourceExternalImport || draft.SourceKind != source.SourceKind ||
+		draft.CurrentRevisionUUID == "" || draft.PackageSourceUUID == "" || source.ID == 0 {
+		return ErrSkillDefinitionRevisionConflict
+	}
+	result := r.db.WithContext(ctx).Model(&models.SkillDefinitionDraft{}).
+		Where("tenant_uuid = ? AND uuid = ? AND skill_id = ? AND current_revision_uuid = ? AND package_source_uuid = ? AND status = ?",
+			draft.TenantUUID, draft.UUID, draft.SkillID, draft.CurrentRevisionUUID, draft.PackageSourceUUID, models.SkillDefinitionDraftStatusPublished).
+		Update("package_source_uuid", source.UUID.String())
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrSkillDefinitionRevisionConflict
+	}
+	return nil
+}
+
 func (r *SkillDefinitionRepository) AppendRevision(
 	ctx context.Context,
 	tenantUUID, draftUUID, updatedByMemberUUID string,

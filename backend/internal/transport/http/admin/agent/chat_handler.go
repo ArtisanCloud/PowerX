@@ -1008,6 +1008,7 @@ func (h *AgentChatHandler) withResourceSnapshot(ctx context.Context, env, tenant
 	if err != nil {
 		return nil, fmt.Errorf("freeze resource snapshot: %w", err)
 	}
+	ctx = reqctx.WithEnv(ctx, env)
 	ctx = context.WithValue(ctx, "runtime_run_uuid", runUUID.String())
 	if h.durable != nil {
 		ctx = context.WithValue(ctx, "run_id", runUUID.String())
@@ -2137,18 +2138,9 @@ func (h *AgentChatHandler) ResumeApprovedCapability(c *gin.Context) {
 		dto.ResponseError(c, 409, "agent.capability_approval_snapshot_not_resumable", nil)
 		return
 	}
-	revision, err := h.planRevisionSvc.Restore(c.Request.Context(), env, tenantCtx.UUID(), resume.Scope.RunUUID, resume.Scope.SnapshotUUID, resume.Scope.PlanRevisionUUID)
-	if err != nil {
-		dto.ResponseError(c, 409, "agent.capability_approval_plan_not_resumable", nil)
-		return
-	}
-	plan, err := h.taskStateSvc.BuildResumePlan(c.Request.Context(), env, tenantCtx.UUID(), resume.Scope.RunUUID, resume.Scope.PlanRevisionUUID, revision.Plan)
-	if err != nil {
-		dto.ResponseError(c, 409, "agent.capability_approval_plan_not_resumable", nil)
-		return
-	}
 	traceID := uuid.NewString()
 	runCtx := reqctx.WithTraceID(c.Request.Context(), traceID)
+	runCtx = reqctx.WithEnv(runCtx, env)
 	runCtx = context.WithValue(runCtx, "run_id", fmt.Sprintf("run_%d", time.Now().UnixNano()))
 	runCtx = context.WithValue(runCtx, "runId", runCtx.Value("run_id"))
 	runCtx = context.WithValue(runCtx, "env", env)
@@ -2175,11 +2167,25 @@ func (h *AgentChatHandler) ResumeApprovedCapability(c *gin.Context) {
 		dto.ResponseError(c, 500, "agent.capability_approval_context_invalid", nil)
 		return
 	}
+	engine := runtime.NewEngine()
+	plan, business, err := engine.BusinessApprovalPlan(runCtx, resume)
+	if !business {
+		revision, restoreErr := h.planRevisionSvc.Restore(runCtx, env, tenantCtx.UUID(), resume.Scope.RunUUID, resume.Scope.SnapshotUUID, resume.Scope.PlanRevisionUUID)
+		if restoreErr != nil {
+			dto.ResponseError(c, 409, "agent.capability_approval_plan_not_resumable", nil)
+			return
+		}
+		plan, err = h.taskStateSvc.BuildResumePlan(runCtx, env, tenantCtx.UUID(), resume.Scope.RunUUID, resume.Scope.PlanRevisionUUID, revision.Plan)
+	}
+	if err != nil {
+		dto.ResponseError(c, 409, "agent.capability_approval_plan_not_resumable", nil)
+		return
+	}
 	baseSink := &agentInvokeSink{}
 	histSink := runtime.NewHistorySink(baseSink, h.his, c, env, tenantRef, sess, sess.AgentID, true).WithSkillStateService(h.skillStates)
 	traceSink := newPlannerTraceSink(histSink, h.skillAudit, tenantCtx.UUID(), traceID)
 	startedAt := time.Now()
-	err = runtime.NewEngine().RunApprovedResume(runCtx, plan, traceSink)
+	err = engine.RunApprovedResume(runCtx, plan, traceSink)
 	status := "completed"
 	if err != nil {
 		status = "failed"

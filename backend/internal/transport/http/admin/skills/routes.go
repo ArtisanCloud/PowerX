@@ -54,6 +54,7 @@ func RegisterAPIRoutes(publicGroup *gin.RouterGroup, protectedGroup *gin.RouterG
 	group.POST("/import", importH.Import)
 	group.GET("/marketplace/preview", marketplaceH.Preview)
 	group.POST("/:skillId/publish", publishH.Publish)
+	registerRoutingAdmission(group, deps)
 	group.POST("/:skillId/rollback", rollbackH.Rollback)
 	group.POST("/:skillId/bind-capability", bindingH.BindCapability)
 	group.GET("/audits", auditH.ListAudits)

@@ -126,6 +126,20 @@
     }
   }
 
+  function requestHostNavigation(event) {
+    if (!instanceId || event.defaultPrevented || event.button !== 0 || event.metaKey ||
+      event.ctrlKey || event.shiftKey || event.altKey) return;
+    var anchor = event.target && event.target.closest && event.target.closest('a[data-powerx-host-navigation]');
+    if (!anchor || !anchor.hasAttribute('href') || (anchor.target && anchor.target !== '_self') || anchor.hasAttribute('download')) return;
+    var url = new URL(anchor.href, window.location.href);
+    var mount = '/_p/' + pluginId + '/admin';
+    if (url.origin !== hostOrigin || !(url.pathname === mount || url.pathname.startsWith(mount + '/'))) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    send({ type: 'navigation:request', path: url.pathname + url.search + url.hash });
+  }
+
+  window.addEventListener('click', requestHostNavigation, true);
   window.addEventListener('message', handleMessage, true);
   send({ type: 'bridge:hello' });
   window.PowerXBridgeClient = {

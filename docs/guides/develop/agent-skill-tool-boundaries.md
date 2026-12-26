@@ -22,6 +22,29 @@ PowerX 是工具执行与治理平台。固有示例、用户自建 Agent/Team�
 
 所有用户/Agent 可见名称、提示、错误说明和 Prompt 使用 locale 资源；业务对象关联使用稳定 UUID。机器语义的 capability key、协议版本、表达式变量和 Trace 标识不作为默认业务展示名称。
 
+### 2.1 可扩展业务分发（目标边界）
+
+[路由包 v1](../../../specs/024-ai-engineering-skills/contracts/business-routing-contract.md)由插件描述业务意图和候选目标。Framework 负责解析与同步，Core 限定可见范围并生成可信决定。领域判断由只读 Capability 提供，Skill 准备参数，正式业务 Handler 复核对象并写入。插件不能用路由替换执行、审批、Trace 或最终答复。
+
+<a id="domain-agent"></a>
+
+### 2.2 插件默认提供一个领域智能体
+
+**按业务领域组织 Agent，按具体任务划分 Skill，按最小操作授予 Capability。** 同一环境、同一租户内，一个提供智能体服务的插件默认维护一个通用托管 Agent。仅提供能力的插件无需为此新增 Agent。这个约定用于插件设计，Core 保留同一插件创建多个隔离 Agent 的能力。
+
+- **新增任务**时，复用原 Agent 的 Key 和 UUID，增加独立的 Skill、所需能力和业务路由。例如 [PowerXECommerce](ecommerce-spu-status-handoff.md) 首期只查 SPU 状态。以后可在同一智能体增加查库存、查订单等 Skill。示例不表示已开放这些权限。
+- **需要分开服务**时，先写明不同受众、数据可见范围、会话上下文、审批或权限边界。例如面向消费者的客服只能查询本人订单，内部财务需要独立审批。确需隔离时再分配单独的 Key、访问范围和授权，分别验收。单纯增加一个查询条件或按钮时沿用原 Agent。
+- **一个业务任务可涉及多项能力**，例如准备参数、检查对象、读取结果。各项操作要逐项声明并核验权限。插件清单可以为不同动作指定不同能力，路由也可以引用辅助能力。当前 V5 的 `capability` 执行器每个 Skill 修订只支持一个固定工具，不能把多项外部工具放进同一个 `tool_dependencies.tools` 让它自动串行执行。具体规则见[绑定与权限说明](plugin_agent_skill_bridge.md#domain-binding)。
+
+### 2.3 业务要求的覆盖与核验
+
+[033 顶层设计](../../plan/ai_engineering/agent/agent_requirement_coverage.md)补充以下设计约束。具体字段与实施阶段见[合同草案](../../../specs/033-agent-task-coverage/contracts/requirement-coverage.md)和[任务清单](../../../specs/033-agent-task-coverage/tasks.md)。现有插件继续使用已发布的合同。
+
+1. 拆解业务目标时保留原始条件及来源。找不到候选时仍须说明缺口。已匹配路由、已绑定 Skill 和已授权执行分别核验。
+2. 新增参数要明确记录用途或声明读取它的规则、能力和版本。采集、传递、实际使用及结果变化分别取证。无使用证据时说明无法核验。
+3. 缺少必要条件时暂停依赖分支。授权受限、数据缺失、规则冲突、能力缺口、空结果和执行故障分别处理。改变范围或口径需记录用户确认，写入和外发仍执行原有审批。
+4. 业务方案只保存可复用的配置与引用。重跑重新校验当前授权和版本。由 Agent 建议的参数、规则或 Skill 先进入草稿，经验证及审核后发布。
+
 ## 3. 通用计算的边界
 
 通用计算工具可以提供受限表达式求值、精度与舍入控制、类型及单位校验、除零和资源限制。工具只知道运算语义；“哪些订单属于增量收入”“ROI 采用哪个成本口径”由 Skill 或领域工具定义。
@@ -134,4 +157,4 @@ Trace 必须关联本轮、节点、Skill Revision、工具身份与版本、脱
 
 ## T204 原生插件计算增量（2026-10-15）
 
-[接入合同、步骤与验证记录](../../../specs/024-ai-engineering-skills/plugin-tool-example-implementation.md) 已覆盖固定原生 HTTP/admin_user 工具。客户 Skill 只声明依赖，插件实现领域算法，Core 处理当前授权、可信来源、真实回执和 V5；原始结构化用户值在 Planner 前冻结。其他外部类型未开放。现有运行环境未升级，部署和浏览器业务验收仍归 T205。
+[接入合同、步骤与验证记录](../../../specs/024-ai-engineering-skills/plugin-tool-example-implementation.md) 已覆盖固定原生 HTTP/admin_user 工具。客户 Skill 只声明依赖，插件实现领域算法，Core 处理当前授权、可信来源、真实回执和 V5；原始结构化用户值在 Planner 前冻结。另有[电商商品状态查询](ecommerce-spu-status-core.md)按固定版本、安装修订和可执行文件摘要单独接入，V5 只声明 `.read` 目标。业务分发分别核权并执行 `.prepare`、`.inspect` 和 `.read`。未开放通用 `core_internal` 工具或任意 HTTP 转发。现有运行环境未升级，部署和浏览器业务验收仍归 T205。

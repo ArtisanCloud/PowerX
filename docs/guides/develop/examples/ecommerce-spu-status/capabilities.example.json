@@ -1,0 +1,90 @@
+[
+  {
+    "capability_id": "com.powerx.plugins.ecommerce.product.spu.status.inspect",
+    "plugin_id": "com.powerx.plugins.ecommerce",
+    "plugin_version": "0.4.15-demo.1",
+    "status": "published",
+    "annotations": {
+      "agent_usable": true,
+      "risk_level": "low",
+      "permission_codes": [
+        "com.powerx.plugins.ecommerce.commerce.spu_status_inspection:read"
+      ]
+    },
+    "protocols": [
+      {
+        "channel": "core_internal",
+        "method": "INVOKE",
+        "endpoint": "core://plugin-routing/v1/inspect",
+        "actor_context": "service_actor",
+        "resource_scope": "tenant"
+      }
+    ],
+    "policy": {
+      "business_routing": {
+        "version": 1,
+        "role": "inspect",
+        "permission_code": "com.powerx.plugins.ecommerce.commerce.spu_status_inspection:read",
+        "minimum": {
+          "effect": "read",
+          "risk": "low",
+          "confirmation": false,
+          "approval": false
+        },
+        "fields": {
+          "spu_code": {
+            "type": "string",
+            "required": true
+          }
+        }
+      }
+    }
+  },
+  {
+    "capability_id": "com.powerx.plugins.ecommerce.product.spu.status.read",
+    "plugin_id": "com.powerx.plugins.ecommerce",
+    "plugin_version": "0.4.15-demo.1",
+    "status": "published",
+    "annotations": {
+      "agent_usable": true,
+      "risk_level": "low",
+      "permission_codes": [
+        "com.powerx.plugins.ecommerce.commerce.spu_status:read"
+      ]
+    },
+    "protocols": [
+      {
+        "channel": "core_internal",
+        "method": "INVOKE",
+        "endpoint": "core://plugin-routing/v1/target",
+        "actor_context": "service_actor",
+        "resource_scope": "tenant"
+      }
+    ],
+    "policy": {
+      "business_routing": {
+        "version": 1,
+        "role": "target",
+        "permission_code": "com.powerx.plugins.ecommerce.commerce.spu_status:read",
+        "minimum": {
+          "effect": "read",
+          "risk": "low",
+          "confirmation": false,
+          "approval": false
+        },
+        "fields": {
+          "spu_code": {
+            "type": "string",
+            "required": true
+          }
+        },
+        "inspect_capability_id": "com.powerx.plugins.ecommerce.product.spu.status.inspect",
+        "public_values": {
+          "draft": "草稿",
+          "reviewing": "审核中",
+          "published": "已发布"
+        }
+      }
+    }
+  }
+]

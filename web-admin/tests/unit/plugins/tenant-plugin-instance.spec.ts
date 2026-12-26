@@ -4,7 +4,8 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import PluginsMarket from "~/pages/plugins/market.vue";
 
 const marketplaceMock = vi.fn();
-const installMock = vi.fn();
+const entitlementMock = vi.fn();
+const setTenantEnabledMock = vi.fn();
 
 vi.mock("~/stores/user", () => ({
   useUserStore: () => ({
@@ -16,8 +17,11 @@ vi.mock("~/stores/user", () => ({
 vi.mock("~/composables/api/services/adminPluginsService", () => ({
   useAdminPluginsService: () => ({
     getMarketplace: marketplaceMock,
-    setTenantEnabled: vi.fn(),
+    setTenantEnabled: setTenantEnabledMock,
   }),
+}));
+vi.mock("~/composables/api/services/marketplaceService", () => ({
+  useMarketplaceService: () => ({ entitlement: entitlementMock }),
 }));
 
 vi.mock("#imports", () => ({
@@ -47,10 +51,12 @@ function mountMarket() {
         },
         UPagination: { template: "<nav />" },
         UBadge: { template: "<span><slot /></span>" },
+        UAlert: { props: ["title"], template: "<p>{{ title }}</p>" },
+        UModal: { props: ["open"], template: "<section v-if='open' role='dialog'><slot name='body'/><slot name='footer'/></section>" },
         UButton: {
-          props: ["to", "variant", "size", "icon", "color"],
+          props: ["to", "variant", "size", "icon", "color", "disabled", "loading"],
           emits: ["click"],
-          template: "<button @click=\"$emit('click', $event)\"><slot /></button>",
+          template: "<button :disabled='disabled || loading' @click=\"$emit('click', $event)\"><slot /></button>",
         },
         InstallDialog: {
           props: ["modelValue", "plugin"],
@@ -66,11 +72,11 @@ function mountMarket() {
             "isTenantEnabled",
             "tenantStatus",
             "canInstall",
-            "canTenantEnable",
+            "canManageTenant",
           ],
-          emits: ["install", "tenant-enable", "tenant-disable"],
+          emits: ["install", "toggle-tenant", "view-entitlement"],
           template:
-            "<article class='plugin-card' :data-id='plugin.id' :data-system-enabled='String(isSystemEnabled)' :data-tenant-enabled='String(isTenantEnabled)' :data-tenant-status='tenantStatus || \"\"'><span>{{ plugin.name }}</span></article>",
+            "<article class='plugin-card' :data-id='plugin.id' :data-system-enabled='String(isSystemEnabled)' :data-tenant-enabled='String(isTenantEnabled)' :data-tenant-status='tenantStatus || \"\"'><span>{{ plugin.name }}</span><button v-if='plugin.purchaseRequired' @click=\"$emit('view-entitlement', plugin)\">View access</button></article>",
         },
       },
     },
@@ -80,12 +86,14 @@ function mountMarket() {
 describe("插件市场租户实例状态", () => {
 beforeEach(() => {
   marketplaceMock.mockReset();
-  installMock.mockReset();
+  setTenantEnabledMock.mockReset();
+  entitlementMock.mockReset();
   vi.stubGlobal("definePageMeta", vi.fn());
   vi.stubGlobal("ref", ref);
   vi.stubGlobal("computed", computed);
   vi.stubGlobal("watch", watch);
   vi.stubGlobal("onMounted", onMounted);
+  vi.stubGlobal("useI18n", () => ({ t: (key: string) => key }));
   vi.stubGlobal("useState", <T,>(_key: string, init: () => T) => ref(init()));
 });
 
@@ -121,5 +129,29 @@ beforeEach(() => {
     expect(card.attributes("data-system-enabled")).toBe("true");
     expect(card.attributes("data-tenant-enabled")).toBe("false");
     expect(card.attributes("data-tenant-status")).toBe("disabled");
+  });
+
+  it("lets the current tenant enable the shared plugin only after verifying its purchase", async () => {
+    marketplaceMock.mockResolvedValue([{
+      id: "com.powerx.plugins.paid", name: "Paid Plugin", purchase_required: true,
+      isSystemInstalled: true, isSystemEnabled: true, tenantEnabled: false,
+    }]);
+    entitlementMock.mockResolvedValueOnce({ status: "pending_payment" }).mockResolvedValueOnce({ status: "entitled" });
+    const wrapper = mountMarket();
+    await flushPromises();
+    await wrapper.findAll("button").find(button => button.text() === "View access")!.trigger("click");
+    await flushPromises();
+    const dialog = wrapper.get('[role="dialog"]');
+    expect(dialog.text()).toContain("plugins.purchase.pending_payment");
+    const action = dialog.findAll("button").find(button => button.text() === "plugins.purchase.enable")!;
+    expect(action.attributes("disabled")).toBeDefined();
+    await dialog.findAll("button").find(button => button.text() === "plugins.purchase.refresh")!.trigger("click");
+    await flushPromises();
+    expect(action.attributes("disabled")).toBeUndefined();
+    await action.trigger("click");
+    await flushPromises();
+    expect(setTenantEnabledMock).toHaveBeenCalledExactlyOnceWith("com.powerx.plugins.paid", true);
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+    wrapper.unmount();
   });
 });

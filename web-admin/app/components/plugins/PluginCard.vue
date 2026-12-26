@@ -13,7 +13,7 @@
           alt=""
           class="w-10 h-10 rounded-md object-cover"
           @error="handleImageError"
-        />
+        >
         <!-- 默认插件图标 -->
         <UIcon
           v-else
@@ -68,14 +68,14 @@
       </div>
     </div>
     <div
-      class="px-4 py-3 border-t border-[var(--border-color)] flex items-center justify-between"
+      class="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-color)] px-4 py-3"
     >
-      <div class="flex items-center gap-2">
-        <UBadge v-for="t in plugin.tags" :key="t" variant="soft" size="xs">{{
-          t
+      <div class="flex flex-wrap items-center gap-2">
+        <UBadge v-for="tag in plugin.tags" :key="tag" variant="soft" size="xs">{{
+          tag
         }}</UBadge>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         <UBadge
           v-if="isSystemEnabled"
           :color="isTenantEnabled ? 'success' : 'neutral'"
@@ -92,7 +92,14 @@
           >管理</UButton
         >
         <UButton
-          v-if="canManageTenant && isSystemEnabled"
+          v-if="plugin.purchaseRequired && canManageTenant"
+          size="xs"
+          color="neutral"
+          variant="outline"
+          @click="$emit('view-entitlement', plugin)"
+        >{{ t('plugins.purchase.view') }}</UButton>
+        <UButton
+          v-if="canManageTenant && isSystemEnabled && (!plugin.purchaseRequired || isTenantEnabled)"
           size="xs"
           :variant="isTenantEnabled ? 'outline' : 'solid'"
           :color="isTenantEnabled ? 'error' : 'primary'"
@@ -127,6 +134,7 @@ export type MarketplacePlugin = {
   installs: number;
   icon?: string;
   tags: string[];
+  purchaseRequired?: boolean;
 };
 
 const props = defineProps<{
@@ -142,10 +150,12 @@ const props = defineProps<{
   canManageDetail?: boolean;
 }>();
 
-const emit = defineEmits<{
-  (e: "install", plugin: MarketplacePlugin): void;
-  (e: "toggle-tenant", plugin: MarketplacePlugin): void;
+defineEmits<{
+  install: [plugin: MarketplacePlugin];
+  'toggle-tenant': [plugin: MarketplacePlugin];
+  'view-entitlement': [plugin: MarketplacePlugin];
 }>();
+const { t } = useI18n();
 
 // 图片加载错误状态
 const imageError = ref(false);

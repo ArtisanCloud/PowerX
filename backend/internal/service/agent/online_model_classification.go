@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"context"
 	"sort"
 
 	"github.com/ArtisanCloud/PowerX/internal/server/agent/catalog"
@@ -16,43 +15,20 @@ func containsModality(modalities []string, modality string) bool {
 	return false
 }
 
-// legacyConfiguredCandidate 仅保留同租户、连接、环境、模态下已保存配置的运行兼容性。
-// 它不重新开放下拉候选，也不允许图像等已知用途进入文本调用。
-func (s *AgentSettingService) legacyConfiguredCandidate(ctx context.Context, env string, tenant *string, mod, provider, model string) bool {
-	if tenant == nil || (mod != "llm" && mod != "embedding") {
-		return false
+// ExcludesText rejects contradictory upstream declarations, even when a
+// previously selected profile, binding or local preset happens to share the ID.
+func (m OnlineCatalogModel) ExcludesText() bool {
+	if len(m.ReportedModalities) > 0 {
+		return !containsModality(m.ReportedModalities, "llm") && !containsModality(m.ReportedModalities, "vlm")
 	}
-	reg := catalog.GetGlobalAIRegister()
-	provider = reg.CanonicalProvider(provider)
-	manifest, ok := reg.Manifest(provider)
-	if !ok || manifest == nil {
-		return false
-	}
-	app, id := splitAppModel(reg, provider, model)
-	item, err := findOnlineCatalogSetting(ctx, s.settingRepo, *tenant, env, provider, app, false)
-	if err != nil {
-		return false
-	}
-	snapshot, err := decodeOnlineCatalog(item)
-	if err != nil || snapshot == nil {
-		return false
-	}
-	conn, err := s.savedCatalogConnection(ctx, env, *tenant, provider)
-	if err != nil || snapshot.Fingerprint != connectionFingerprint(conn) {
-		return false
-	}
-	for _, stored := range snapshot.Models {
-		if stored.ID != id {
-			continue
-		}
-		entry, _ := classifyOnlineModel(reg, manifest, provider, app, stored)
-		if !entry.ReviewRequired || len(entry.Modalities) > 0 || (len(entry.ReportedModalities) > 0 && !containsModality(entry.ReportedModalities, mod)) {
-			return false
-		}
-		profile, err := s.GetProfile(ctx, env, tenant, mod, provider, model)
-		return err == nil && profile != nil && profile.TenantUUID != nil && *profile.TenantUUID == *tenant
-	}
-	return false
+	return m.ManualConfirmed && !containsModality(m.ManualModalities, "llm")
+}
+
+// ConfirmsText requires upstream evidence or an individual admin confirmation.
+// An untyped ID can still be explicitly selected in a tenant profile or binding.
+func (m OnlineCatalogModel) ConfirmsText() bool {
+	return containsModality(m.ReportedModalities, "llm") ||
+		m.ManualConfirmed && containsModality(m.ManualModalities, "llm")
 }
 
 // classifyOnlineModel 在同步和读取时使用同一套分类规则。

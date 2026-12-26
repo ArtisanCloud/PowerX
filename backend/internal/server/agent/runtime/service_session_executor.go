@@ -9,8 +9,10 @@ import (
 
 	bindings "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/repository"
 	agentservice "github.com/ArtisanCloud/PowerX/internal/service/agent"
+	routing "github.com/ArtisanCloud/PowerX/internal/service/agent_routing"
 	sessions "github.com/ArtisanCloud/PowerX/internal/service/agent_session"
 	repository "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/agent"
+	flowschema "github.com/ArtisanCloud/PowerX/pkg/corex/flow/schemas"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
 	"github.com/ArtisanCloud/PowerX/pkg/dto"
 	"github.com/google/uuid"
@@ -98,12 +100,23 @@ func (e *ServiceSessionExecutor) Execute(ctx context.Context, session sessions.S
 	}
 	for key, value := range map[string]any{
 		"env": agent.Env, "agent_env": agent.Env, "tenant_uuid": tenantUUID,
-		"agent_id": session.AgentUUID.String(), "agent_uuid": session.AgentUUID.String(),
+		"agent_numeric_id": agent.ID,
+		"agent_id":         session.AgentUUID.String(), "agent_uuid": session.AgentUUID.String(),
 		"session_id": session.SessionUUID.String(), "session_uuid": session.SessionUUID.String(),
 		"message_id": message.MessageUUID.String(), "agent_bound_skill_ids": skills,
 	} {
 		ctx = context.WithValue(ctx, key, value)
 	}
+	ctx = reqctx.WithEnv(ctx, agent.Env)
+	ctx = routing.WithServicePrincipal(ctx, routing.ServicePrincipal{Plugin: claims.PluginID, Actor: claims.Subject})
+	// The synchronous service admits an invocation separately from its input
+	// message. Use the same identity and deadline as Session, Trace and SSE.
+	run, err := uuid.Parse(contextString(ctx, "run_id"))
+	deadline, hasDeadline := ctx.Deadline()
+	if err != nil || run == uuid.Nil || !hasDeadline {
+		return "", sessions.ErrDependency
+	}
+	ctx = withBusinessAdmission(ctx, run, agent.UUID, session.SessionUUID, message.MessageUUID, deadline)
 	sink := &serviceSessionFinalSink{memory: memory}
 	_, _, err = NewEngine().RunPlanInvoke(ctx, message.Content, cfg, "", sink)
 	if err != nil {
@@ -159,7 +172,14 @@ func (s *serviceSessionFinalSink) Emit(event string, payload any) error {
 	if err == nil {
 		err = json.Unmarshal(raw, &envelope)
 	}
-	if err != nil || !envelope.Success || strings.TrimSpace(envelope.Data.Content) == "" {
+	// A valid business reply can describe a refusal or pending user action.
+	// Accept only the typed, verified Core result, never a JSON success flag
+	// or arbitrary metadata supplied by a tool.
+	fields, _ := payload.(map[string]any)
+	meta, _ := fields["metadata"].(flowschema.Result)
+	goals, _ := meta["routing"].([]routing.Projection)
+	verifiedReply := len(goals) > 0 && meta["task_id"] == routeReplyID && meta["durable_response_verified"] == true
+	if err != nil || (!envelope.Success && !verifiedReply) || strings.TrimSpace(envelope.Data.Content) == "" {
 		s.err = sessions.ErrDependency
 		return s.err
 	}

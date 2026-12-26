@@ -1,5 +1,6 @@
 # /var/log/syslog is excluded from the original rsyslog stanza while this is installed.
 /var/log/syslog {
+    su syslog syslog
     daily
     rotate 336
     maxage 7
@@ -10,6 +11,10 @@
     create 0640 syslog adm
     sharedscripts
     postrotate
+        /usr/sbin/runuser -u syslog -- /usr/bin/chgrp -h adm /var/log/syslog
         /usr/lib/rsyslog/rsyslog-rotate
+    endscript
+    lastaction
+        /usr/sbin/runuser -u syslog -- /usr/bin/chgrp -h adm /var/log/syslog.1.gz
     endscript
 }

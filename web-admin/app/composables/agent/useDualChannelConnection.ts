@@ -1045,6 +1045,9 @@ export function useDualChannelConnection(
               // The final event projects the persisted message. Use its task
               // snapshot so live and refreshed views have the same terminal state.
               const finalMeta = normalizeHistoryMessageMeta(payload?.metadata || {});
+              if (payload?.data?.business_reply !== undefined) {
+                finalMeta.business_reply = payload.data.business_reply;
+              }
               const liveRunState = answer.meta.runState;
               answer.meta = { ...answer.meta, ...finalMeta };
               if (liveRunState || finalMeta.runState) {

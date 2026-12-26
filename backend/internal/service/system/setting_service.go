@@ -193,10 +193,9 @@ func (s *SettingService) ApplySetupPortConfig(ctx context.Context, runtimeConfig
 		return nil
 	}
 	upstream := fmt.Sprintf("http://127.0.0.1:%d", backendPort)
-	wsUpstream := fmt.Sprintf("ws://127.0.0.1:%d/api/ws", backendPort)
+	// 浏览器的 WebSocket 地址可能由公网代理提供，不能用内部端口覆盖。
 	if err := upsertEnvFile(filepath.Join(configDir, "web-admin.env"), map[string]string{
-		"POWERX_BACKEND":    upstream,
-		"WS_UPSTREAM": wsUpstream,
+		"POWERX_BACKEND": upstream,
 	}); err != nil {
 		logger.WarnF(ctx, "skip setup dist env sync: update web-admin.env failed dir=%s err=%v", configDir, err)
 		return nil

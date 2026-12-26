@@ -3,21 +3,21 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 
 	dbmodel "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/model"
 	repo "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/repository"
+	agentauthz "github.com/ArtisanCloud/PowerX/internal/service/agent_authz"
 	skillsvc "github.com/ArtisanCloud/PowerX/internal/service/skills"
-	capmodels "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/capability_registry"
 	skillrepo "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/skills"
+	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type AgentService struct {
@@ -28,8 +28,8 @@ type AgentService struct {
 	skillBindRepo     *repo.AgentSkillBindingRepository
 	knowledgeBindRepo *repo.AgentKnowledgeBindingRepository
 	pluginRepo        *repo.AgentPluginLinkRepository
-	grantRepo         *repo.AgentCapabilityGrantRepository
 	skillDefinitions  *skillsvc.DefinitionService
+	skillDependencies *skillsvc.DependencyService
 }
 
 var ErrAgentOwnerForbidden = errors.New("agent.owner_forbidden")
@@ -48,8 +48,8 @@ func NewAgentService(db *gorm.DB, dependencies ...*skillsvc.DependencyService) *
 		skillBindRepo:     repo.NewAgentSkillBindingRepository(db),
 		knowledgeBindRepo: repo.NewAgentKnowledgeBindingRepository(db),
 		pluginRepo:        repo.NewAgentPluginLinkRepository(db),
-		grantRepo:         repo.NewAgentCapabilityGrantRepository(db),
 		skillDefinitions:  skillsvc.NewDefinitionService(skillrepo.NewSkillDefinitionRepository(db), checks),
+		skillDependencies: checks,
 	}
 }
 
@@ -191,7 +191,11 @@ func (s *AgentService) Update(ctx context.Context, env string, tenantUUID *strin
 		}
 	}
 	if patch.SkillIDs != nil {
-		if err := s.ReplaceSkillBindings(ctx, env, tenantUUID, agentID, *patch.SkillIDs); err != nil {
+		if exist.ManagedByPlugin {
+			if err := s.ReplacePluginRegistryGrantsFromSkills(ctx, env, tenantUUID, exist.UUID, pluginOwner(exist), *patch.SkillIDs, reqctx.GetUserUUID(ctx)); err != nil {
+				return nil, err
+			}
+		} else if err := s.ReplaceSkillBindings(ctx, env, tenantUUID, agentID, *patch.SkillIDs); err != nil {
 			return nil, err
 		}
 	}
@@ -221,195 +225,45 @@ func (s *AgentService) ReplaceSkillBindings(ctx context.Context, env string, ten
 	return s.skillBindRepo.Replace(ctx, env, tenantUUID, agentID, keys)
 }
 
+// ReplacePluginRegistryGrantsFromSkills 将托管 Agent 的绑定、最小授权和依赖检查作为一次事务提交。
+// 新绑定先在事务内可见，绑定检查因而可以使用同一个 Agent 的精确授权，无需按插件默认放行。
 func (s *AgentService) ReplacePluginRegistryGrantsFromSkills(ctx context.Context, env string, tenantUUID *string, agentUUID uuid.UUID, ownerPluginID string, skillIDs []string, actorUserUUID string) error {
-	if s == nil || s.db == nil || s.grantRepo == nil {
-		return nil
+	env, ownerPluginID = strings.TrimSpace(env), strings.TrimSpace(ownerPluginID)
+	if s == nil || s.db == nil || env == "" || tenantUUID == nil || strings.TrimSpace(*tenantUUID) == "" || agentUUID == uuid.Nil || ownerPluginID == "" {
+		return ErrAgentOwnerForbidden
 	}
-	env = strings.TrimSpace(env)
-	if env == "" || tenantUUID == nil || strings.TrimSpace(*tenantUUID) == "" || agentUUID == uuid.Nil {
-		return fmt.Errorf("env, tenant_uuid and agent_uuid are required")
-	}
-	ownerPluginID = strings.TrimSpace(ownerPluginID)
-	if ownerPluginID == "" {
-		return fmt.Errorf("plugin registry agent grants require owner_plugin_id")
-	}
-	skillIDs = normalizeStringSlice(skillIDs)
-	records, err := s.capabilityRecordsByPlugin(ctx, ownerPluginID)
-	if err != nil {
-		return err
-	}
-	if len(records) == 0 {
-		return fmt.Errorf("plugin registry agent grants require published capability records: plugin_id=%s", ownerPluginID)
-	}
-	rows := make([]dbmodel.AgentCapabilityGrant, 0, len(records))
-	for _, rec := range records {
-		for _, code := range permissionCodesFromCapabilityRecord(rec) {
-			rows = append(rows, dbmodel.AgentCapabilityGrant{
-				AgentUUID:         agentUUID,
-				CapabilityUUID:    rec.UUID,
-				CapabilityID:      rec.CapabilityID,
-				PluginID:          rec.PluginID,
-				PermissionCode:    code,
-				RiskLevel:         firstNonEmptyAgentString(riskLevelFromCapabilityRecord(rec), "unknown"),
-				Status:            dbmodel.AgentCapabilityGrantStatusEnabled,
-				Source:            dbmodel.AgentCapabilityGrantSourcePlugin,
-				CreatedByUserUUID: strings.TrimSpace(actorUserUUID),
-				UpdatedByUserUUID: strings.TrimSpace(actorUserUUID),
-			})
+	tenant := strings.TrimSpace(*tenantUUID)
+	keys := normalizeStringSlice(skillIDs)
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var ag dbmodel.Agent
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("env = ? AND tenant_uuid = ? AND uuid = ?", env, tenant, agentUUID).First(&ag).Error; err != nil {
+			return err
 		}
-	}
-	if len(rows) == 0 {
-		if len(skillIDs) > 0 {
-			return fmt.Errorf("plugin registry agent grants require grantable capability permission codes: plugin_id=%s skills=%s", ownerPluginID, strings.Join(skillIDs, ","))
+		if !ag.ManagedByPlugin || ag.OwnerPluginID == nil || *ag.OwnerPluginID != ownerPluginID || ag.OwnerTenantUUID == nil || *ag.OwnerTenantUUID != tenant {
+			return ErrAgentOwnerForbidden
 		}
-		return fmt.Errorf("plugin registry agent grants require grantable capability permission codes: plugin_id=%s", ownerPluginID)
-	}
-	return s.grantRepo.ReplaceByAgentSource(ctx, env, strings.TrimSpace(*tenantUUID), agentUUID, dbmodel.AgentCapabilityGrantSourcePlugin, rows)
-}
-
-func (s *AgentService) capabilityIDsForSkills(ctx context.Context, skillIDs []string) ([]string, error) {
-	type row struct {
-		CapabilityID string `gorm:"column:capability_id"`
-	}
-	rows := make([]row, 0)
-	if err := s.db.WithContext(ctx).
-		Table("skills_capability_bindings").
-		Select("capability_id").
-		Where("skill_id IN ? AND binding_status IN ?", skillIDs, []string{"active", "published", "ready", "enabled"}).
-		Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	seen := map[string]struct{}{}
-	out := make([]string, 0, len(rows))
-	for _, row := range rows {
-		id := strings.TrimSpace(row.CapabilityID)
-		if id == "" {
-			continue
+		if err := repo.NewAgentSkillBindingRepository(tx).Replace(ctx, env, &tenant, ag.ID, keys); err != nil {
+			return err
 		}
-		key := strings.ToLower(id)
-		if _, ok := seen[key]; ok {
-			continue
+		impact, err := agentauthz.NewServiceWithCache(tx, nil).PluginGrantPreview(ctx, env, tenant, agentUUID)
+		if err != nil {
+			return err
 		}
-		seen[key] = struct{}{}
-		out = append(out, id)
-	}
-	sort.Strings(out)
-	return out, nil
-}
-
-func (s *AgentService) capabilityRecordsByIDs(ctx context.Context, capabilityIDs []string) ([]capmodels.CapabilityRecord, error) {
-	records := make([]capmodels.CapabilityRecord, 0)
-	if err := s.db.WithContext(ctx).
-		Model(&capmodels.CapabilityRecord{}).
-		Where("capability_id IN ? AND status IN ?", capabilityIDs, []string{"active", "published", "ready"}).
-		Order("plugin_id ASC, capability_id ASC").
-		Find(&records).Error; err != nil {
-		return nil, err
-	}
-	return records, nil
-}
-
-func (s *AgentService) capabilityRecordsByPlugin(ctx context.Context, pluginID string) ([]capmodels.CapabilityRecord, error) {
-	pluginID = strings.TrimSpace(pluginID)
-	if pluginID == "" {
-		return nil, fmt.Errorf("plugin_id is required")
-	}
-	records := make([]capmodels.CapabilityRecord, 0)
-	if err := s.db.WithContext(ctx).
-		Model(&capmodels.CapabilityRecord{}).
-		Where("plugin_id = ? AND status IN ?", pluginID, []string{"active", "published", "ready"}).
-		Order("capability_id ASC").
-		Find(&records).Error; err != nil {
-		return nil, err
-	}
-	return records, nil
-}
-
-func ensureCapabilityRecordsComplete(capabilityIDs []string, records []capmodels.CapabilityRecord) error {
-	found := make(map[string]struct{}, len(records))
-	for _, rec := range records {
-		found[strings.ToLower(strings.TrimSpace(rec.CapabilityID))] = struct{}{}
-	}
-	missing := make([]string, 0)
-	for _, capabilityID := range capabilityIDs {
-		key := strings.ToLower(strings.TrimSpace(capabilityID))
-		if key == "" {
-			continue
+		for i := range impact.Proposed {
+			impact.Proposed[i].CreatedByUserUUID = strings.TrimSpace(actorUserUUID)
+			impact.Proposed[i].UpdatedByUserUUID = strings.TrimSpace(actorUserUUID)
 		}
-		if _, ok := found[key]; ok {
-			continue
+		if err := repo.NewAgentCapabilityGrantRepository(tx).ReplaceByAgentSource(ctx, env, tenant, agentUUID, dbmodel.AgentCapabilityGrantSourcePlugin, impact.Proposed); err != nil {
+			return err
 		}
-		missing = append(missing, capabilityID)
-	}
-	if len(missing) > 0 {
-		sort.Strings(missing)
-		return fmt.Errorf("plugin registry agent grants require published capability records: missing=%s", strings.Join(missing, ","))
-	}
-	return nil
-}
-
-func permissionCodesFromCapabilityRecord(rec capmodels.CapabilityRecord) []string {
-	var annotations map[string]any
-	_ = json.Unmarshal(rec.Annotations, &annotations)
-	candidates := stringListFromAgentAny(annotations["permission_codes"])
-	if code := strings.TrimSpace(fmt.Sprint(annotations["permission_code"])); code != "" && code != "<nil>" {
-		candidates = append(candidates, code)
-	}
-	if len(candidates) == 0 {
-		_ = json.Unmarshal(rec.ToolScope, &candidates)
-	}
-	seen := map[string]struct{}{}
-	out := make([]string, 0, len(candidates))
-	for _, candidate := range candidates {
-		code := strings.TrimSpace(candidate)
-		if code == "" || !strings.Contains(code, ":") {
-			continue
-		}
-		key := strings.ToLower(code)
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-		out = append(out, code)
-	}
-	sort.Strings(out)
-	return out
-}
-
-func riskLevelFromCapabilityRecord(rec capmodels.CapabilityRecord) string {
-	var annotations map[string]any
-	if err := json.Unmarshal(rec.Annotations, &annotations); err == nil {
-		if risk := strings.TrimSpace(fmt.Sprint(annotations["risk_level"])); risk != "" && risk != "<nil>" {
-			return risk
-		}
-	}
-	return ""
-}
-
-func stringListFromAgentAny(raw any) []string {
-	switch v := raw.(type) {
-	case []string:
-		return append([]string(nil), v...)
-	case []any:
-		out := make([]string, 0, len(v))
-		for _, item := range v {
-			if s := strings.TrimSpace(fmt.Sprint(item)); s != "" {
-				out = append(out, s)
+		defs := skillsvc.NewDefinitionService(skillrepo.NewSkillDefinitionRepository(tx), s.skillDependencies.ForAgentBinding(tx))
+		for _, key := range keys {
+			if err := defs.CheckRunnableForAgent(ctx, tenant, key, env, ag.ID); err != nil {
+				return err
 			}
 		}
-		return out
-	default:
 		return nil
-	}
-}
-
-func firstNonEmptyAgentString(values ...string) string {
-	for _, value := range values {
-		if s := strings.TrimSpace(value); s != "" {
-			return s
-		}
-	}
-	return ""
+	})
 }
 
 func (s *AgentService) ReplaceKnowledgeBindings(ctx context.Context, env string, tenantUUID *string, agentID uint64, knowledgeSpaceUUIDs []string) error {

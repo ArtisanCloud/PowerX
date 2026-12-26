@@ -1,0 +1,30 @@
+{
+  "products": {
+    "schema":"powerx.consumers/v1", "snapshot":"products",
+    "terms":[
+      {"term":"products.scope","binding":{"kind":"rule","ref":"catalog.scope","version":"1","input":"/audience","unit":"enum","values":["visible"]}},
+      {"term":"products.order","binding":{"kind":"rule","ref":"catalog.order","version":"1","input":"/sort","unit":"enum","values":["updated_desc"]}},
+      {"term":"products.limit","binding":{"kind":"capability","ref":"catalog.list","version":"1","input":"/limit","unit":"item","min":"1","max":"10","integer":true}},
+      {"term":"sales.window","extension":"L5"}
+    ]
+  },
+  "customers": {
+    "schema":"powerx.consumers/v1", "snapshot":"customers",
+    "terms":[
+      {"term":"customers.segment","binding":{"kind":"capability","ref":"customers.find","version":"1","input":"/segment","unit":"enum","values":["vip"]}},
+      {"term":"customers.idle_gt","binding":{"kind":"rule","ref":"customers.followup","version":"1","input":"/after","unit":"day","min":"0","max":"365","integer":true}},
+      {"term":"customers.policy","blocker":"missing_data"},
+      {"term":"risk.loss_rank","extension":"L5"},
+      {"term":"sales.notify","binding":{"kind":"capability","ref":"notice.send","version":"1","input":"/recipient","unit":"enum","values":["owner"]}}
+    ]
+  },
+  "airside": {
+    "schema":"powerx.consumers/v1", "snapshot":"airside",
+    "terms":[
+      {"term":"traffic.growth","binding":{"kind":"capability","ref":"simulation.run","version":"1","input":"/traffic/growth","unit":"percent","min":"-100","max":"100","integer":false}},
+      {"term":"weather.crosswind","extension":"L5"},
+      {"term":"delay.stat","binding":{"kind":"capability","ref":"delay.analyze","version":"1","input":"/stat","unit":"enum","values":["mean"]}},
+      {"term":"delay.compare","binding":{"kind":"rule","ref":"delay.compare","version":"1","input":"/reference","unit":"enum","values":["baseline"]}}
+    ]
+  }
+}

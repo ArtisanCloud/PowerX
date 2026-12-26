@@ -61,6 +61,7 @@ type Manifest struct {
 	Platform         string      `json:"platform"`
 	CapturedAt       time.Time   `json:"captured_at"`
 	DatabaseSnapshot string      `json:"database_snapshot"`
+	RequiredRoles    []string    `json:"required_roles,omitempty"`
 	Files            []Entry     `json:"files"`
 	Components       []Component `json:"components"`
 }

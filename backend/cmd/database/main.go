@@ -19,6 +19,7 @@ import (
 	"github.com/ArtisanCloud/PowerX/pkg/corex/db/database"
 	coremodel "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model"
 	"github.com/ArtisanCloud/PowerX/pkg/utils/logger"
+	logconfig "github.com/ArtisanCloud/PowerX/pkg/utils/logger/config"
 	"gorm.io/gorm"
 )
 
@@ -43,11 +44,13 @@ func main() {
 	}
 	fs := flag.NewFlagSet("database", flag.ContinueOnError)
 	configPath := fs.String("config", defaultConfigPath, "配置文件路径")
-	migrationScope := fs.String("scope", "", "仅 dev/test migrate 支持：customer-client-apps、backup-cleanup-retention、storage-governance、capability-retention、system-table-retention、task-history-idempotency、event-fabric-service-identity、scheduler-task-dispatch 或 notification-reminder-dependencies；留空执行完整迁移")
-	confirm := fs.Bool("confirm", false, "确认执行修复")
+	migrationScope := fs.String("scope", "", "仅 dev/test migrate 支持：customer-client-apps、backup-cleanup-resolution、backup-cleanup-retention、storage-governance、capability-retention、system-table-retention、task-history-idempotency、event-fabric-service-identity、scheduler-task-dispatch、notification-reminder-dependencies 或 agent-business-routing。留空执行完整迁移")
+	confirm := fs.Bool("confirm", false, "确认执行修复或提交业务分发限定迁移")
+	rollbackOnly := fs.Bool("rollback-only", false, "仅限 agent-business-routing，在同一事务复验两遍后回滚")
+	approvalRows := fs.Int64("confirm-approval-rows", -1, "业务分发迁移前已备份的审批行数，含软删除行")
 	pluginID := fs.String("plugin-id", "", "要修复运行凭证的插件 ID")
-	confirmDatabase := fs.String("confirm-database", "", "refresh 或 system-table-retention 限定迁移必须填写实际数据库名")
-	confirmSchema := fs.String("confirm-schema", "", "refresh 或 system-table-retention 限定迁移必须填写实际 schema 名")
+	confirmDatabase := fs.String("confirm-database", "", "refresh、agent-business-routing 或 system-table-retention 必须填写实际数据库名")
+	confirmSchema := fs.String("confirm-schema", "", "refresh、agent-business-routing 或 system-table-retention 必须填写实际 schema 名")
 	policyID := fs.Uint64("policy-id", 0, "backup-run 指定策略；不填则只运行到期策略")
 	keepRestoreDB := fs.Bool("keep-restore-database", false, "验证完成后保留本次隔离库用于业务核对")
 	jobID := fs.Uint64("job-id", 0, "backup-restore-verify 的来源备份任务")
@@ -58,17 +61,34 @@ func main() {
 		}
 		fatalf("解析参数失败: %v", err)
 	}
-	if err := validateMigrationScope(cmd, *migrationScope); err != nil {
+	if cmd == "migrate" && fs.NArg() != 0 {
+		fatalf("migrate 只接受具名参数")
+	}
+
+	routingOptions := routingMigrationOptions{
+		database: *confirmDatabase, schema: *confirmSchema, approvals: *approvalRows,
+		commit: *confirm, rollbackOnly: *rollbackOnly,
+	}
+	if err := routingOptions.validate(cmd, *migrationScope); err != nil {
 		fatalf("%v", err)
 	}
 
 	// 加载配置
 	cfg, err := loadDatabaseCommandConfig(cmd, *configPath)
 	if err != nil {
+		if *migrationScope == agentRoutingScope {
+			fatalf("业务分发迁移加载配置失败")
+		}
 		fatalf("加载配置失败: %v", err)
 	}
 
-	logger.InitGlobalLogger(&cfg.LogConfig)
+	if *migrationScope == agentRoutingScope {
+		// 仅输出范围与结果，避免迁移参数及连接信息出现在共享服务日志。
+		cfg.Database.LogLevel = "silent"
+		logger.InitGlobalLogger(&logconfig.LogConfig{Level: "error", Console: false})
+	} else {
+		logger.InitGlobalLogger(&cfg.LogConfig)
+	}
 	if cmd == "refresh" {
 		if err := validateRefreshEnvironment(cfg.Deployment.Env); err != nil {
 			fatalf("%v", err)
@@ -78,6 +98,9 @@ func main() {
 	// 连接数据库
 	db, err := database.Connect(cfg.Database)
 	if err != nil {
+		if *migrationScope == agentRoutingScope {
+			fatalf("业务分发迁移连接数据库失败")
+		}
 		fatalf("连接数据库失败: %v", err)
 	}
 
@@ -87,6 +110,13 @@ func main() {
 			if err := validateSystemTableRetentionTarget(ctx, db, cfg, *confirmDatabase, *confirmSchema); err != nil {
 				fatalf("%v", err)
 			}
+		}
+		if *migrationScope == agentRoutingScope {
+			if err := runRoutingMigration(ctx, db, cfg, routingOptions); err != nil {
+				fatalf("migrate failed: %v", err)
+			}
+			printJSON(map[string]any{"scope": agentRoutingScope, "rollback_only": *rollbackOnly, "verified": true})
+			return
 		}
 		if err := MigrateDatabaseScope(ctx, db, cfg, *migrationScope); err != nil {
 			fatalf("migrate failed: %v", err)

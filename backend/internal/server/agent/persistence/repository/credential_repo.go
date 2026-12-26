@@ -2,6 +2,8 @@ package repository
 
 import (
 	"context"
+	"errors"
+
 	dbmodel "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/model"
 	coreRepo "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository"
 	"gorm.io/gorm"
@@ -88,4 +90,31 @@ func (r *AIProviderCredentialRepository) ListByScope(
 		return nil, err
 	}
 	return out, nil
+}
+
+// StoreConnection 在事务内锁定当前连接，首次创建发生并发冲突时绝不覆盖赢家。
+func (r *AIProviderCredentialRepository) StoreConnection(ctx context.Context, row *dbmodel.AIProviderCredential, compare func(*dbmodel.AIProviderCredential) error) error {
+	db := r.db.WithContext(ctx)
+	var current dbmodel.AIProviderCredential
+	err := db.Clauses(clause.Locking{Strength: "UPDATE"}).Scopes(dbmodel.WithScope(row.Env, row.TenantUUID)).Where("name = ? AND provider = ?", row.Name, row.Provider).First(&current).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		if err = compare(nil); err != nil {
+			return err
+		}
+		result := db.Clauses(clause.OnConflict{DoNothing: true}).Create(row)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return gorm.ErrDuplicatedKey
+		}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err = compare(&current); err != nil {
+		return err
+	}
+	return db.Model(&current).Scopes(dbmodel.WithScope(row.Env, row.TenantUUID)).Updates(map[string]any{"auth_scheme": row.AuthScheme, "data": row.Data}).Error
 }

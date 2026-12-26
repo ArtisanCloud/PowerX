@@ -58,10 +58,10 @@ func TestOnlineFirstFailuresDoNotFallBackToLocalExamples(t *testing.T) {
 	}
 	models, err := s.ModelsForTenant(ctx, "dev", &tenant, "image", "agnes", "", "")
 	require.NoError(t, err)
-	require.NotEmpty(t, models, "providers with no declared model API keep their explicit local catalog")
+	require.Empty(t, models, "providers with no discovery API do not expose examples")
 }
 
-func TestDeploymentWithoutModelAPIUsesExplicitLocalCatalog(t *testing.T) {
+func TestDeploymentWithoutModelAPIUsesOnlySavedTenantProfiles(t *testing.T) {
 	s, _ := onlineCatalogFixture(t)
 	tenant, ctx := onlineTestTenant, context.Background()
 	data, err := s.tks.SealSensitive(ctx, "dev", tenant, datatypes.JSONMap{"base_url": "https://deployment.example.invalid", "api_key": "fixture-only", "azure_deployment": "fixture-deployment"}, "api_key")
@@ -70,5 +70,9 @@ func TestDeploymentWithoutModelAPIUsesExplicitLocalCatalog(t *testing.T) {
 	view, err := s.ModelCatalogForTenant(ctx, "dev", &tenant, "llm", "openai", "", "")
 	require.NoError(t, err)
 	require.Equal(t, "local", view.Source)
-	require.NotEmpty(t, view.Models)
+	require.Empty(t, view.Models)
+	require.NoError(t, s.db.Create(&am.AIModelProfile{TenantUUID: &tenant, Env: "dev", Modality: "llm", Provider: "openai", Model: "my-deployment"}).Error)
+	view, err = s.ModelCatalogForTenant(ctx, "dev", &tenant, "llm", "openai", "", "")
+	require.NoError(t, err)
+	require.Equal(t, []string{"my-deployment"}, view.Models)
 }

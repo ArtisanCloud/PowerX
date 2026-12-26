@@ -1,0 +1,68 @@
+openapi: 3.0.3
+info:
+  title: PowerX Plugin Marketplace tenant access
+  version: 1.0.0
+servers:
+  - url: /api/v1
+paths:
+  /admin/plugins/marketplace/entitlements/{plugin_id}:
+    get:
+      operationId: getMarketplacePluginEntitlement
+      summary: Read purchase access for the current tenant
+      description: Requires a Root or current tenant administrator with a user JWT. The tenant UUID comes from the authenticated PowerX context. The response is private and must not be stored.
+      security:
+        - userJwt: []
+      parameters:
+        - name: plugin_id
+          in: path
+          required: true
+          schema:
+            type: string
+            maxLength: 128
+      responses:
+        '200':
+          description: Current tenant purchase access and optional price
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, data]
+                properties:
+                  code:
+                    type: integer
+                  data:
+                    type: object
+                    required: [status]
+                    properties:
+                      status:
+                        type: string
+                        enum: [free, not_purchased, pending_payment, entitled, inactive, unavailable]
+                      offer:
+                        type: object
+                        required: [amount_minor, currency]
+                        properties:
+                          amount_minor:
+                            type: integer
+                            format: int64
+                            minimum: 1
+                          currency:
+                            type: string
+                            enum: [CNY]
+        '400':
+          description: Invalid plugin or tenant identifier
+        '401':
+          description: User authentication or tenant context is missing
+        '403':
+          description: The caller lacks administrative access for this tenant
+        '404':
+          description: Marketplace did not find the plugin
+        '502':
+          description: Marketplace is unreachable, rejected host authentication, or returned an invalid response
+        '503':
+          description: Marketplace is unavailable or the host has not registered
+components:
+  securitySchemes:
+    userJwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

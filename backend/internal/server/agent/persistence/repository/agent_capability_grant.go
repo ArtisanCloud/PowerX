@@ -67,6 +67,7 @@ func (r *AgentCapabilityGrantRepository) ReplaceByAgent(ctx context.Context, env
 				"source",
 				"updated_by_user_uuid",
 				"updated_at",
+				"deleted_at",
 			}),
 		}).Create(&rows).Error
 	})
@@ -100,6 +101,7 @@ func (r *AgentCapabilityGrantRepository) UpsertByAgent(ctx context.Context, env,
 			"source",
 			"updated_by_user_uuid",
 			"updated_at",
+			"deleted_at",
 		}),
 	}).Create(&rows).Error
 }
@@ -140,7 +142,12 @@ func (r *AgentCapabilityGrantRepository) ReplaceByAgentSource(ctx context.Contex
 				"source",
 				"updated_by_user_uuid",
 				"updated_at",
+				"deleted_at",
 			}),
+			// 同键的人工决定（尤其是禁用）优先，不能被并发的插件同步覆盖。
+			Where: clause.Where{Exprs: []clause.Expression{
+				clause.Eq{Column: clause.Column{Table: clause.CurrentTable, Name: "source"}, Value: source},
+			}},
 		}).Create(&rows).Error
 	})
 }

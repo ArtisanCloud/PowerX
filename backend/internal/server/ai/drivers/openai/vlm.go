@@ -32,6 +32,9 @@ func (c *vlmClient) Invoke(ctx context.Context, in contract.VLMRequest) (*contra
 		return nil, errors.New("openai vlm: missing model")
 	}
 
+	if mc.Execution != nil {
+		return invokeTemplateVision(ctx, mc, in, false, nil)
+	}
 	body, err := c.makeBody(mc, in, false)
 	if err != nil {
 		return nil, err
@@ -100,6 +103,9 @@ func (c *vlmClient) Stream(ctx context.Context, in contract.VLMRequest, onDelta 
 	}
 	if mc == nil {
 		return nil, errors.New("openai vlm: missing model config")
+	}
+	if mc.Execution != nil {
+		return invokeTemplateVision(ctx, mc, in, true, onDelta)
 	}
 	body, err := c.makeBody(mc, in, true)
 	if err != nil {

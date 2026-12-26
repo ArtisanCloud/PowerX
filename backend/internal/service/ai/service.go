@@ -86,14 +86,32 @@ func (s *Service) LLMInvoke(
 	if provider == "" || model == "" {
 		return nil, ErrInvalidModelKey
 	}
-	prof, err := s.profiles.FindByEquivalentScopeModalityProviderModel(ctx, env, &tenantUUID, "llm", provider, model)
-	defaults, _ := resolveDefaults("llm", provider, model)
-	if prof == nil || err != nil {
-		if !s.allowUnprofiled(ctx, env, tenantUUID, "llm", provider) {
-			return nil, ErrModelNotConfigured
+	selector := model
+	bound, model, err := s.settings.ExplicitModel(ctx, tenantUUID, env, provider, "llm", selector)
+	if err != nil {
+		return nil, err
+	}
+	if bound != nil {
+		mc, prompt, e := s.boundTextConfig(ctx, tenantUUID, env, bound, inputs, params)
+		if e != nil {
+			return nil, e
 		}
-	} else {
-		defaults = prof.Defaults
+		result, e := llmfactory.Invoke(ctx, mc, prompt)
+		if e != nil {
+			return nil, e
+		}
+		if result == nil {
+			return nil, MediaError(502, "AI_PROVIDER_RESPONSE_INVALID")
+		}
+		text := result.Text
+		if shouldStripThinkingOutput(params) {
+			text = stripThinkingTags(text)
+		}
+		return &LLMInvokeResult{Text: text, FinishReason: result.FinishReason, Usage: result.Usage}, nil
+	}
+	defaults, err := s.primaryTextDefaults(ctx, env, tenantUUID, provider, model)
+	if err != nil {
+		return nil, err
 	}
 	systemPrompt, prompt := BuildLLMPrompts(inputs)
 	if strings.TrimSpace(prompt) == "" {
@@ -125,7 +143,7 @@ func (s *Service) LLMInvoke(
 			}
 		}
 	}
-	mc, err := s.settings.BuildModelConfig(ctx, env, &tenantUUID, "llm", provider, model, "", "", "", "", "", "")
+	mc, err := s.settings.BuildModelConfig(ctx, env, &tenantUUID, "llm", provider, selector, "", "", "", "", "", "")
 	if err != nil {
 		return nil, err
 	}
@@ -191,14 +209,28 @@ func (s *Service) LLMStream(
 	if provider == "" || model == "" {
 		return "", ErrInvalidModelKey
 	}
-	prof, err := s.profiles.FindByEquivalentScopeModalityProviderModel(ctx, env, &tenantUUID, "llm", provider, model)
-	defaults, _ := resolveDefaults("llm", provider, model)
-	if prof == nil || err != nil {
-		if !s.allowUnprofiled(ctx, env, tenantUUID, "llm", provider) {
-			return "", ErrModelNotConfigured
+	selector := model
+	bound, model, err := s.settings.ExplicitModel(ctx, tenantUUID, env, provider, "llm", selector)
+	if err != nil {
+		return "", err
+	}
+	if bound != nil {
+		mc, prompt, e := s.boundTextConfig(ctx, tenantUUID, env, bound, inputs, params)
+		if e != nil {
+			return "", e
 		}
-	} else {
-		defaults = prof.Defaults
+		text, e := llmfactory.Stream(ctx, mc, prompt, onDelta)
+		if e != nil {
+			return "", e
+		}
+		if shouldStripThinkingOutput(params) {
+			text = stripThinkingTags(text)
+		}
+		return text, nil
+	}
+	defaults, err := s.primaryTextDefaults(ctx, env, tenantUUID, provider, model)
+	if err != nil {
+		return "", err
 	}
 	systemPrompt, prompt := BuildLLMPrompts(inputs)
 	if strings.TrimSpace(prompt) == "" {
@@ -234,7 +266,7 @@ func (s *Service) LLMStream(
 		}
 	}
 
-	mc, err := s.settings.BuildModelConfig(ctx, env, &tenantUUID, "llm", provider, model, "", "", "", "", "", "")
+	mc, err := s.settings.BuildModelConfig(ctx, env, &tenantUUID, "llm", provider, selector, "", "", "", "", "", "")
 	if err != nil {
 		return "", err
 	}
@@ -728,7 +760,7 @@ func (s *Service) invokeVision(ctx context.Context, model *catalog.MediaModel, m
 	if err != nil {
 		return nil, err
 	}
-	if model.Provider == "openai" {
+	if mc.Execution == nil && model.Provider == "openai" {
 		if err := openaidriver.ValidateVLMParameters(model.Model.ID, p); err != nil {
 			return nil, err
 		}
@@ -826,124 +858,15 @@ func (s *Service) ListLLMModels(ctx context.Context, env, tenantUUID, providerFi
 	if tenantUUID == "" {
 		return nil, errors.New("tenant uuid required")
 	}
-	tenantPtr := &tenantUUID
-	reg := s.catalog
-	if reg == nil {
-		reg = catalog.GetGlobalAIRegister()
-	}
-	providerFilter = normalizeProviderKey(reg, providerFilter)
-
-	creds, credErr := s.settings.ListCredentials(ctx, env, tenantPtr)
-	credentialProviders := map[string]struct{}{}
-	if credErr == nil {
-		for i := range creds {
-			key := normalizeProviderKey(reg, creds[i].Provider)
-			if key == "" {
-				continue
-			}
-			if providerFilter != "" && key != providerFilter {
-				continue
-			}
-			credentialProviders[key] = struct{}{}
-		}
-	}
-
-	tenantProfiles, err := s.profiles.ListByEquivalentScope(ctx, env, tenantPtr, "llm")
+	providerFilter = normalizeProviderKey(s.catalog, providerFilter)
+	items, err := s.primaryTextModels(ctx, env, tenantUUID, providerFilter)
 	if err != nil {
 		return nil, err
 	}
-	globalProfiles, err := s.profiles.ListByEquivalentScope(ctx, env, nil, "llm")
+	items, err = s.textBindings(ctx, tenantUUID, env, providerFilter, items)
 	if err != nil {
 		return nil, err
 	}
-
-	type mergedProfile struct {
-		profile dbModelProfileView
-		source  string
-	}
-	merged := make(map[string]mergedProfile)
-	for i := range globalProfiles {
-		p := toProfileView(globalProfiles[i])
-		if providerFilter != "" && normalizeProviderKey(reg, p.Provider) != providerFilter {
-			continue
-		}
-		merged[normalizeProviderKey(reg, p.Provider)+"/"+strings.ToLower(p.Model)] = mergedProfile{profile: p, source: "global_profile"}
-	}
-	for i := range tenantProfiles {
-		p := toProfileView(tenantProfiles[i])
-		if providerFilter != "" && normalizeProviderKey(reg, p.Provider) != providerFilter {
-			continue
-		}
-		merged[normalizeProviderKey(reg, p.Provider)+"/"+strings.ToLower(p.Model)] = mergedProfile{profile: p, source: "tenant_profile"}
-	}
-
-	items := make([]LLMModelItem, 0, len(merged))
-	for _, v := range merged {
-		capabilities, text := textModelProfileCapabilities(reg, v.profile)
-		if !text {
-			continue
-		}
-		providerKey := normalizeProviderKey(reg, v.profile.Provider)
-		_, credentialConfigured := credentialProviders[providerKey]
-		items = append(items, LLMModelItem{
-			ModelKey:          v.profile.Provider + "/" + v.profile.Model,
-			Modality:          string(contract.ModLLM),
-			Capabilities:      capabilities,
-			Provider:          v.profile.Provider,
-			Model:             v.profile.Model,
-			Label:             v.profile.Label,
-			Source:            v.source,
-			Configured:        credentialConfigured,
-			ProfileConfigured: true,
-			Defaults:          v.profile.Defaults,
-			Tags:              v.profile.Tags,
-		})
-	}
-
-	if credErr == nil {
-		seen := make(map[string]struct{}, len(items))
-		for i := range items {
-			seen[normalizeProviderKey(reg, items[i].Provider)+"/"+strings.ToLower(items[i].Model)] = struct{}{}
-		}
-		for i := range creds {
-			providerKey := normalizeProviderKey(reg, creds[i].Provider)
-			if providerKey == "" {
-				continue
-			}
-			if providerFilter != "" && providerKey != providerFilter {
-				continue
-			}
-			providerDisplay := strings.TrimSpace(creds[i].Provider)
-			if providerDisplay == "" {
-				providerDisplay = providerKey
-			}
-			models := textCatalogModels(reg, providerKey)
-			for _, m := range models {
-				model := strings.TrimSpace(m.ID)
-				if model == "" {
-					continue
-				}
-				key := providerKey + "/" + strings.ToLower(model)
-				if _, exists := seen[key]; exists {
-					continue
-				}
-				seen[key] = struct{}{}
-				items = append(items, LLMModelItem{
-					ModelKey:          providerDisplay + "/" + model,
-					Modality:          string(contract.ModLLM),
-					Capabilities:      append([]string(nil), m.Capabilities...),
-					Provider:          providerDisplay,
-					Model:             model,
-					Label:             strings.TrimSpace(m.Label),
-					Source:            "provider_catalog",
-					Configured:        true,
-					ProfileConfigured: false,
-					Defaults:          copyDefaults(m.Defaults),
-				})
-			}
-		}
-	}
-
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].Configured != items[j].Configured {
 			return items[i].Configured
@@ -951,9 +874,7 @@ func (s *Service) ListLLMModels(ctx context.Context, env, tenantUUID, providerFi
 		if items[i].ProfileConfigured != items[j].ProfileConfigured {
 			return items[i].ProfileConfigured
 		}
-		li := strings.ToLower(items[i].Provider + "/" + items[i].Model)
-		lj := strings.ToLower(items[j].Provider + "/" + items[j].Model)
-		return li < lj
+		return items[i].ModelKey < items[j].ModelKey
 	})
 	return items, nil
 }

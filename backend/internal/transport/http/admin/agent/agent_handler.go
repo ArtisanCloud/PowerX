@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/ArtisanCloud/PowerX/internal/app/shared"
 	"github.com/ArtisanCloud/PowerX/internal/server/agent"
+	"github.com/ArtisanCloud/PowerX/internal/server/agent/bootstrap"
 	dbmodel "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/model"
 	agentschema "github.com/ArtisanCloud/PowerX/internal/server/agent/schemas"
 	agentSvc "github.com/ArtisanCloud/PowerX/internal/service/agent"
@@ -33,12 +34,14 @@ const (
 // ====== DTO ======
 
 type AgentHandler struct {
-	srv *agentSvc.AgentService
+	srv      *agentSvc.AgentService
+	defaults bootstrap.StatusAdmission
 }
 
 func NewAgentHandler(dep *shared.Deps) *AgentHandler {
 	return &AgentHandler{
-		srv: agentSvc.NewAgentService(dep.DB, dep.SkillDependencies),
+		srv:      agentSvc.NewAgentService(dep.DB, dep.SkillDependencies),
+		defaults: bootstrap.StatusAdmission{DB: dep.DB, Media: dep.MediaMgr, Audit: dep.AuditSvc},
 	}
 }
 
@@ -309,15 +312,14 @@ func (h *AgentHandler) CreateAgent(c *gin.Context) {
 	}
 	skillIDs := firstNonEmptyStringSlice(req.SkillIDs, extractMetaStringSlice(req.Meta, "skill_ids", "skillIds"), extractMetaParameterStringSlice(req.Meta, "skill_ids", "skillIds"))
 	knowledgeIDs := firstNonEmptyStringSlice(req.KnowledgeBaseIDs, extractMetaStringSlice(req.Meta, "knowledge_base_ids", "knowledgeBaseIds"), extractMetaParameterStringSlice(req.Meta, "knowledge_base_ids", "knowledgeBaseIds"))
-	if err := h.srv.ReplaceSkillBindings(c.Request.Context(), req.Env, tenantRef, out.ID, skillIDs); err != nil {
-		dtoRequest.ResponseError(c, 400, "sync skill bindings failed", err)
-		return
-	}
 	if out.ManagedByPlugin {
 		if err := h.srv.ReplacePluginRegistryGrantsFromSkills(c.Request.Context(), req.Env, tenantRef, out.UUID, strings.TrimSpace(pointerStringValue(out.OwnerPluginID)), skillIDs, reqctx.GetUserUUID(c.Request.Context())); err != nil {
 			dtoRequest.ResponseError(c, 400, "sync agent capability grants failed", err)
 			return
 		}
+	} else if err := h.srv.ReplaceSkillBindings(c.Request.Context(), req.Env, tenantRef, out.ID, skillIDs); err != nil {
+		dtoRequest.ResponseError(c, 400, "sync skill bindings failed", err)
+		return
 	}
 	if err := h.srv.ReplaceKnowledgeBindings(c.Request.Context(), req.Env, tenantRef, out.ID, knowledgeIDs); err != nil {
 		dtoRequest.ResponseError(c, 400, "sync knowledge bindings failed", err)
@@ -477,7 +479,14 @@ func (h *AgentHandler) UpdateAgent(c *gin.Context) {
 		ExpectedOwnerPluginID: req.ExpectedOwnerPluginID,
 		CallerPluginID:        callerPluginID,
 	}
-	out, err := h.srv.Update(c.Request.Context(), env, tenantRef, exist.ID, patch)
+	out, err := h.defaults.UpdateSPUAgent(c.Request.Context(), env, exist, patch)
+	if err != nil {
+		respondAgentDefaultsError(c, err)
+		return
+	}
+	if out == nil {
+		out, err = h.srv.Update(c.Request.Context(), env, tenantRef, exist.ID, patch)
+	}
 	if err != nil {
 		if errors.Is(err, agentSvc.ErrAgentOwnerForbidden) {
 			dtoRequest.ResponseError(c, 403, "agent.owner_forbidden", nil)
@@ -489,12 +498,6 @@ func (h *AgentHandler) UpdateAgent(c *gin.Context) {
 		}
 		dtoRequest.ResponseError(c, 400, err.Error(), nil)
 		return
-	}
-	if out.ManagedByPlugin && req.SkillIDs != nil {
-		if err := h.srv.ReplacePluginRegistryGrantsFromSkills(c.Request.Context(), env, tenantRef, out.UUID, strings.TrimSpace(pointerStringValue(out.OwnerPluginID)), *req.SkillIDs, reqctx.GetUserUUID(c.Request.Context())); err != nil {
-			dtoRequest.ResponseError(c, 400, "sync agent capability grants failed", err)
-			return
-		}
 	}
 	dtoRequest.ResponseSuccess(c, out)
 }
@@ -598,6 +601,14 @@ func normalizeStringSlice(values []string) []string {
 	return out
 }
 
+func respondAgentDefaultsError(c *gin.Context, err error) {
+	status := 409
+	if errors.Is(err, bootstrap.ErrSPUDefaultsAdmin) {
+		status = 403
+	}
+	dtoRequest.ResponseError(c, status, err.Error(), nil)
+}
+
 func (h *AgentHandler) EnableAgent(c *gin.Context)  { h.setAgentStatus(c, dbmodel.AgentStatusActive) }
 func (h *AgentHandler) DisableAgent(c *gin.Context) { h.setAgentStatus(c, dbmodel.AgentStatusDisabled) }
 func (h *AgentHandler) setAgentStatus(c *gin.Context, status string) {
@@ -622,6 +633,17 @@ func (h *AgentHandler) setAgentStatus(c *gin.Context, status string) {
 	if callerPluginID != "" && !agentOwnedByPlugin(exist, callerPluginID) {
 		dtoRequest.ResponseError(c, 403, "agent.owner_forbidden", nil)
 		return
+	}
+	if status == dbmodel.AgentStatusActive {
+		handled, err := h.defaults.EnableSPUDefaults(c.Request.Context(), env, exist, callerPluginID)
+		if err != nil {
+			respondAgentDefaultsError(c, err)
+			return
+		}
+		if handled {
+			dtoRequest.ResponseSuccess(c, gin.H{"ok": true})
+			return
+		}
 	}
 	if err := h.srv.SetStatus(c.Request.Context(), env, tenantRef, exist.ID, status); err != nil {
 		if errors.Is(err, agentSvc.ErrAgentProtectedReadonly) {

@@ -1,18 +1,33 @@
-# OpenAI GPT-Image-2 参考图输入
+# OpenAI 兼容网关参考图输入
 
 本合同对应 Core 的 AI Media v2；MediaXStudio 继续使用现有 Framework，不新增人物、阶段造型、分镜或项目 API。
 
 ## 调用和输入
 
-入口仍是 `POST /api/v1/tenant/invocations`，`capability_id=com.corex.ai.image.invoke`，`preferred_protocol=core_internal`。`payload.body` 保持 `operation=invoke`、`contract_version=2`、`model_key=openai/gpt-image-2`、`inputs/params/idempotency_key`。
+入口仍是 `POST /api/v1/tenant/invocations`，`capability_id=com.corex.ai.image.invoke`，`preferred_protocol=core_internal`。`payload.body` 保持 `operation=invoke`、`contract_version=2`、目录返回的 `model_key`（如 `openai/gpt-image-2`）、`inputs/params/idempotency_key`。
 
-- 没有参考图：驱动提交 `POST /v1/images/generations`。
-- 有参考图：驱动提交 `POST /v1/images/edits`，使用 JSON `images[].image_url`，顺序与 `inputs` 中图片出现的顺序一致。
+- 开启文字生图且没有参考图时，驱动提交 `POST /v1/images/generations`。
+- 有参考图时，驱动提交 `POST /v1/images/edits`。模型绑定决定使用 JSON `images[].image_url` 或重复的 Multipart `image[]`。两种请求都保留 `inputs` 中图片的顺序。
 - 当前接通 `image_url` 中的 `data:image/png;base64,...`、JPEG/WebP data URL，以及 `image_base64` 的内嵌数据。先严格解码、核验 MIME 和实际图片、尺寸，再规范化为 data URL；不改变像素、不合成或调换参考图。
 - 普通远程 HTTP(S) 图片 URL 本轮未开放，返回 `AI_INPUT_UNSUPPORTED` / `reference_requires_data_url`，不由 Core 抓取或静默忽略。
 - 型号与供应商保持调用方固定的选择；不会失败后切换型号、改走文字生图或重发其他协议。
 
-官方依据：[Create image edit](https://developers.openai.com/api/reference/resources/images/methods/edit)、[GPT Image 2 参数](https://developers.openai.com/api/docs/guides/image-prompting#gpt-image-2-reference)。官方编辑协议支持至多 16 张图；此实现使用 JSON 编辑协议，不声称兼容所有第三方私有编辑协议。
+官方依据：[Create image edit](https://developers.openai.com/api/reference/resources/images/methods/edit)、[GPT Image 2 参数](https://developers.openai.com/api/docs/guides/image-prompting#gpt-image-2-reference)。PowerX 的具体限额与编码以当前连接的模型绑定和驱动支持范围为准。
+
+## 配置入口与兼容
+
+在 `/settings/ai?view=protocols&modality=image` 进入「模型能力与协议」。先保存连接并读取目录，再按用途选模板。文字生图使用 `openai.images.generations.json.v1`，编辑可选 `openai.images.edits.json.v1` 或 `openai.images.edits.multipart.v1`。只启用编辑时 `requires_image=true`。使用相同协议的新型号，完成配置即可使用。
+
+`backend/config/agents/providers.d/openai.yaml` 保留旧版已登记型号的精确预设。管理员保存的绑定优先，停用后也不会回退。额外连接独立配置，响应中的 `model_key` 可能包含连接 UUID，插件必须原样使用。见[管理员手册](../guides/features/032-ai-model-protocols/guide.md)。
+
+## LiteLLM Flare 图像编辑示例
+
+在没有同名连接冲突的默认连接上，OpenAI 供应商下的在线型号 `openai/gpt-image-2.6-flare` 使用完整的 `model_key=openai/openai/gpt-image-2.6-flare`。第一个 `openai/` 标识供应商，其余部分是网关返回的原始型号。只有租户在线目录包含该精确型号、管理员明确选择生图用途，且授权和连接均有效时，插件才能调用。
+
+- 旧预设沿用 GPT Image 2 的图片输入限制及参数。显式绑定可独立收紧限制，也可以选择其他已支持协议。以下行为对应 Multipart 编辑配置。
+- 文字生图继续发送 JSON。有参考图时，驱动把已校验的原始图片字节按序写入 `multipart/form-data` 的重复文件字段 `image[]`，携带实际 MIME。表单中的 `model` 保留 `openai/gpt-image-2.6-flare`。
+- 仅在 PowerX 向网关发请求时转换格式。MediaXStudio 仍使用 Media v2，提交 `text` 与内嵌的 `image_url`。插件无法指定上传协议、路径或放宽校验。编辑请求遇到重定向或网关拒绝就返回错误，不尝试改发 JSON 或重新生成。
+- 其他在线型号须单独验证编辑能力，名称前缀相似的型号不会自动开放参考图。
 
 ## Core 实际限制
 
@@ -25,19 +40,17 @@
 | 图片调用 JSON 信封及任务快照 | 32 MiB |
 | 供应商成功响应 JSON | 128 MiB；超过时明确报错 |
 
-PNG、JPEG、WebP 共享以上限制。数量、字节和像素限制同时生效；16 张不表示每张都可以达到 5 MiB。能力网关仅对 `com.corex.ai.image.invoke` + `core_internal` 开放 32 MiB，其余能力保留 8 MiB；直接媒体入口中的其他模态仍保留 16 MiB。
+PNG、JPEG、WebP 共享以上限制。数量、字节和像素限制同时生效；16 张不表示每张都可以达到 5 MiB。能力网关仅对 `com.corex.ai.image.invoke` + `core_internal` 开放 32 MiB，其余能力保留 8 MiB。直接媒体入口中的其他模态仍保留 16 MiB。管理端试跑同样允许 32 MiB。反向代理也必须按[入口容量与验收](../guides/features/032-ai-model-protocols/usecase-release.md)核对。
 
-目录的 `operations.image_generation` 返回 `input_types/max_images` 和可选的 `max_image_bytes/max_total_image_bytes/max_image_pixels`。`quality` 保持 `auto/low/medium/high`，默认 `auto`；`size` 与 `format` 沿用登记的参数 Schema。目录可用性继续由当前租户、环境、画像、可解封连接凭据和实时生成授权判断，不表示已经完成供应商实际生成验收。
-
-已登记的 `gpt-image-2-2026-04-21` 与共享该编辑合同的 `chatgpt-image-latest` 使用同一适配；其他型号不因 ID 前缀而自动开放参考图。
+目录 `operations.image_generation` 提供 `input_types/max_images` 和可选的 `max_image_bytes/max_total_image_bytes/max_image_pixels/input_formats/requires_image/verified`。按 `parameter_schema` 与 `defaults` 形成参数。`available` 合并配置、凭据、预算与调用主体授权，`verified` 按文字生图、单图编辑、多图编辑分别记录。旧预设中的 `gpt-image-2-2026-04-21` 与 `chatgpt-image-latest` 显式配置了 JSON 编辑。
 
 ## 连接限制与自定义通道
 
-已保存的供应商连接可选声明 `image_edit_max_images`，值必须为 0..16 的整数：0 关闭参考图；1 仅开放单图；更小限制同时用于目录返回、提交校验与驱动发送。
+旧供应商连接可选声明 `image_edit_max_images`，值必须为 0..16 的整数：0 关闭参考图；1 仅开放单图；更小限制同时用于目录返回、提交校验与驱动发送。
 
 这些是连接字段，不是生成 `params`。通过现有供应商连接保存机制持久化，不能由插件单次调用传入路径或扩大上限。正常 OpenAI 通道无需新增配置。已有非标准生成 `api_path` 时不会推测对应编辑路径；必须通过连接显式提供 `image_edit_api_path`，只允许固定相对 API 路径，禁止绝对 URL、查询串、片段、模板、通配或路径穿越。编辑请求使用同一连接的 Base URL、API Key 和组织标识。
 
-仅支持 multipart 或其他私有协议的第三方通道不能直接按此 JSON 合同标记已验收；应按实际限制关闭参考图或完成独立驱动适配。供应商拒绝编辑时保留结构化错误，不自动重试为文字生成。
+新绑定只接受模板定义的路径，忽略旧自定义路径。仅支持文件上传的通道应选 Multipart 模板。尚未适配的私有协议应保持关闭。供应商拒绝编辑时保留结构化错误，不自动重试为文字生成。
 
 ## 错误与恢复
 
@@ -63,6 +76,6 @@ cd backend && GOWORK=off go test -race ./internal/server/ai/drivers/openai ./int
 
 覆盖文字、单图、双图、16 图、顺序、坏图、超限、非法参数、响应大于 8 MiB、服务 Key 目录/授权、幂等冲突、资产读取、响应丢失不重发及现有 SSE 恢复。
 
-本次不修改 formal capability ID、绑定、权限、registration、Key/Profile 或数据库 schema，不需要运行 capability-seed 或业务数据迁移。日常 Core 由所有者按原方式重新编译和重启；重启后先用 MediaXStudio 原服务 Key 读取目录，确认 `max_images` 和输入类型，再由用户安排一次真实双参考图生成，记录 task_uuid、Core trace、provider trace 和可读取资产。连接测试不替代这次验收。
+本轮沿用已发布的 Media v2 服务能力与授权。模型绑定、任务快照和验证记录需要正式数据库迁移。先排空待执行任务，再更新 Core 与 Web Admin，按照[升级与验收步骤](../guides/features/032-ai-model-protocols/usecase-release.md)核对授权和入口容量。实际双图生成仅在管理员确认费用后执行，记录任务、上游请求和可读资产，独立核验画面效果。
 
-本次验证收据见 [2026-11-07 验证记录](evidence/openai-image-reference-validation-20261107.json)。
+旧版基线见 [2026-11-07 验证记录](evidence/openai-image-reference-validation-20261107.json)。新版隔离验证与待上线项见[交付清单](../../specs/032-ai-model-protocols/tasks.md)。

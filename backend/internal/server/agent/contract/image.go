@@ -30,6 +30,7 @@ type ImageRequest struct {
 }
 
 type ImageResponse struct {
+	HTTPStatus int
 	// 二选一或并存（由驱动决定返回哪种）
 	Images    [][]byte // 直接二进制
 	ImageURLs []string

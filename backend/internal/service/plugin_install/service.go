@@ -44,6 +44,7 @@ type Installer interface {
 
 type Options struct {
 	Root, InstanceID string
+	PackageInbox     string // 可选。由部署者指定的私有只读目录，空值关闭预置包。
 	Secret           []byte
 	Queue            *taskqueue.StreamDriver
 	Manager          Installer

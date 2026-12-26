@@ -48,6 +48,37 @@ func CheckTaskHistorySchema(db *gorm.DB) error {
 	if !found {
 		return fail("idempotency_column_missing")
 	}
+	// PostgreSQL 的 GetIndexes 使用 ANY(indkey) 查询列，不保证索引列顺序，
+	// 还可能合并同名表。按当前 schema 和 pg_index 的实际键位检查。
+	if db.Dialector.Name() == "postgres" {
+		var state struct {
+			Usable     bool
+			Columns    string
+			Definition string
+		}
+		result := db.Raw(`SELECT i.indisunique AND i.indisvalid AND i.indisready AND i.indimmediate
+       AND i.indpred IS NULL AND i.indexprs IS NULL AND i.indnatts=3 AND i.indnkeyatts=3
+       AND am.amname='btree' AS usable,
+       (SELECT string_agg(a.attname, ',' ORDER BY k.pos)
+        FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum,pos)
+        JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=k.attnum) AS columns,
+       pg_get_indexdef(i.indexrelid) AS definition
+    FROM pg_index i JOIN pg_class idx ON idx.oid=i.indexrelid
+    JOIN pg_am am ON am.oid=idx.relam
+    JOIN pg_class tbl ON tbl.oid=i.indrelid JOIN pg_namespace ns ON ns.oid=tbl.relnamespace
+    WHERE ns.nspname=? AND tbl.relname=? AND idx.relname=?`,
+			coremodel.PowerXSchema, coremodel.TableEventTaskHistories, taskHistoryIdempotencyIndex).Scan(&state)
+		if result.Error != nil {
+			return fail("index_inspection_failed")
+		}
+		if result.RowsAffected == 0 {
+			return fail("idempotency_index_missing")
+		}
+		if result.RowsAffected != 1 || !state.Usable || state.Columns != "tenant_key,subscriber_id,idempotency_key" || strings.Contains(state.Definition, "NULLS NOT DISTINCT") {
+			return fail("idempotency_index_invalid")
+		}
+		return nil
+	}
 	indexes, err := db.Migrator().GetIndexes(model)
 	if err != nil {
 		return fail("index_inspection_failed")
@@ -66,24 +97,6 @@ func CheckTaskHistorySchema(db *gorm.DB) error {
 	if !found {
 		return fail("idempotency_index_missing")
 	}
-	if db.Dialector.Name() == "postgres" {
-		var state struct {
-			Valid, Ready, Full, Plain bool
-			Definition                string
-		}
-		result := db.Raw(`SELECT i.indisvalid AS valid, i.indisready AS ready,
-			i.indpred IS NULL AS full, i.indexprs IS NULL AS plain,
-			pg_get_indexdef(i.indexrelid) AS definition
-			FROM pg_index i JOIN pg_class idx ON idx.oid=i.indexrelid
-			JOIN pg_class tbl ON tbl.oid=i.indrelid JOIN pg_namespace ns ON ns.oid=tbl.relnamespace
-			WHERE ns.nspname=? AND tbl.relname=? AND idx.relname=?`,
-			coremodel.PowerXSchema, coremodel.TableEventTaskHistories, taskHistoryIdempotencyIndex).Scan(&state)
-		if result.Error != nil {
-			return fail("index_inspection_failed")
-		}
-		if result.RowsAffected != 1 || !state.Valid || !state.Ready || !state.Full || !state.Plain || strings.Contains(state.Definition, "NULLS NOT DISTINCT") {
-			return fail("idempotency_index_invalid")
-		}
-	}
+
 	return nil
 }

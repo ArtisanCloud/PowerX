@@ -140,7 +140,7 @@ func BootstrapApp(ctx context.Context, cfg *config.Config) (*shared.Deps, error)
 	logger.InfoF(ctx, "[catalog] loaded providers: %d", n)
 
 	// 初始化智能体工具（Agent Tools）
-	err = bootstrap.InitAgentTools(ctx, cfg, db)
+	skillRuntime, err := bootstrap.InitAgentToolsWithRuntime(ctx, cfg, db)
 	if err != nil {
 		logger.ErrorF(ctx, "初始化工具失败: %s", err.Error())
 		return nil, err
@@ -228,6 +228,7 @@ func BootstrapApp(ctx context.Context, cfg *config.Config) (*shared.Deps, error)
 		auditFile.MaxBackups = 0
 	}
 	opts := &shared.DepsOptions{
+		SkillRuntime:             skillRuntime,
 		RuntimeHostRedis:         runtimeHostRedisClient(cacheStore),
 		EnvironmentID:            environmentID,
 		DisableBackgroundWorkers: config.BackgroundWorkersDisabled(cfg),
@@ -641,6 +642,12 @@ func BootstrapApp(ctx context.Context, cfg *config.Config) (*shared.Deps, error)
 		if err := llm.ConfigurePhysicalModelPools(ctx, deps.EventFabric.RedisClient, cfg.AI.Runtime.PhysicalModelPools, cfg.AI.Runtime.QueueWaitTimeout); err != nil {
 			return nil, fmt.Errorf("%w: Agent physical model pool: %v", ErrBootstrapDependencyUnavailable, err)
 		}
+	}
+	if err := bootstrap.InstallBusinessRouting(db, deps.CapabilityInvocationSvc); err != nil {
+		return nil, fmt.Errorf("%w: Agent business routing: %v", ErrBootstrapDependencyUnavailable, err)
+	}
+	if !cfg.AI.Runtime.DurableSessions.Enabled && deps.AgentSessionSvc != nil && deps.EventFabric != nil && deps.EventFabric.RedisClient != nil {
+		deps.AgentSessionSvc.ConfigureInvocationSignals(deps.EventFabric.RedisClient, environmentID)
 	}
 	if err := configureDurableSessions(ctx, cfg, deps, db); err != nil {
 		return nil, fmt.Errorf("%w: Agent durable sessions: %v", ErrBootstrapDependencyUnavailable, err)

@@ -17,7 +17,7 @@
       </div>
     </div>
 
-    <RemoteMarketplace v-if="isRoot" ref="remoteMarket" />
+    <RemoteMarketplace v-if="isRoot" ref="remoteMarket" :tenant-uuid="userStore.currentTenantUuid" />
     <template v-else>
     <!-- 筛选区 -->
     <div
@@ -69,17 +69,18 @@
           v-for="p in paginatedData"
           :key="p.id"
           :plugin="p"
-          :is-system-installed="Boolean((p as any).__sys?.isSystemInstalled)"
-          :is-system-enabled="Boolean((p as any).__sys?.isSystemEnabled)"
-          :system-status="String((p as any).__sys?.systemStatus || '')"
-          :is-tenant-enabled="Boolean((p as any).__tenant?.enabled)"
-          :tenant-status="String((p as any).__tenant?.status || '')"
+          :is-system-installed="p.__sys.isSystemInstalled"
+          :is-system-enabled="p.__sys.isSystemEnabled"
+          :system-status="p.__sys.systemStatus"
+          :is-tenant-enabled="p.__tenant.enabled"
+          :tenant-status="p.__tenant.status"
           :can-install="isRoot"
           :can-manage-tenant="isTenantAdmin"
           :show-system-state="isRoot"
-          :can-manage-detail="isRoot || Boolean((p as any).__tenant?.enabled)"
+          :can-manage-detail="isRoot || p.__tenant.enabled"
           @install="openInstall"
           @toggle-tenant="toggleTenant"
+          @view-entitlement="viewEntitlement"
         />
       </div>
 
@@ -116,20 +117,21 @@
           :total="filtered.length"
           :sibling-count="1"
           show-edges
-          :ui="{
-            wrapper: 'flex items-center gap-1',
-            rounded: '!rounded-full min-w-[32px] justify-center',
-            default: {
-              activeButton: {
-                variant: 'outline',
-              },
-            },
-          }"
+          active-variant="outline"
+          :ui="{ list: 'flex items-center gap-1', item: 'rounded-full min-w-8 justify-center' }"
         />
       </div>
     </div>
 
     </template>
+    <PluginPurchaseDialog
+      v-model:open="purchaseDialogOpen"
+      :plugin-id="purchasePlugin?.id"
+      :name="purchasePlugin?.name"
+      :tenant-uuid="userStore.currentTenantUuid"
+      :can-enable="Boolean(purchasePlugin && !purchasePlugin.__tenant.enabled && isTenantAdmin)"
+      @enabled="onSubscriptionEnabled"
+    />
     <!-- 安装对话框 -->
     <InstallDialog
       v-model="installOpen"
@@ -145,7 +147,9 @@ import PluginCard, {
 } from "~/components/plugins/PluginCard.vue";
 import InstallDialog from "~/components/plugins/InstallDialog.vue";
 import RemoteMarketplace from "~/components/plugins/RemoteMarketplace.vue";
+import PluginPurchaseDialog from "~/components/plugins/PluginPurchaseDialog.vue";
 import PluginSourceNav from "~/components/plugins/PluginSourceNav.vue";
+import { useAdminPluginsService } from "~/composables/api/services/adminPluginsService";
 import { useUserStore } from "~/stores/user";
 
 definePageMeta({
@@ -173,6 +177,7 @@ const categoryOptions = [
 const sortOptions = ["默认排序", "安装量", "更新时间", "名称"];
 // 用户角色（用于权限控制)
 const userStore = useUserStore();
+const adminPlugins = useAdminPluginsService();
 const isRoot = computed(() => userStore.isRoot);
 const isTenantAdmin = computed(() => userStore.isCurrentTenantAdmin);
 const menuRefreshToken = useState<number>("px-menu-refresh-token", () => 0);
@@ -183,19 +188,33 @@ const statusOptions = computed(() =>
 );
 
 // 后端数据（不使用本地 mock）
-const all = ref<MarketplacePlugin[]>([]);
+type SubscriptionPlugin = MarketplacePlugin & {
+  __sys: { isSystemInstalled: boolean; isSystemEnabled: boolean; systemStatus: string };
+  __tenant: { enabled: boolean; status: string };
+};
+const all = ref<SubscriptionPlugin[]>([]);
 const remoteMarket = ref<InstanceType<typeof RemoteMarketplace>>();
+const purchaseDialogOpen = ref(false);
+const purchasePlugin = ref<SubscriptionPlugin>();
+
+function viewEntitlement(p: MarketplacePlugin) {
+  purchasePlugin.value = all.value.find(row => row.id === p.id);
+  purchaseDialogOpen.value = !!purchasePlugin.value;
+}
+
+async function onSubscriptionEnabled() {
+  menuRefreshToken.value += 1;
+  await fetchMarketplace();
+}
 
 async function fetchMarketplace() {
   if (isRoot.value) return;
+  const tenant = userStore.currentTenantUuid;
   try {
-    const { useAdminPluginsService } = await import(
-      "~/composables/api/services/adminPluginsService"
-    );
-    const svc = useAdminPluginsService();
-    const list = await svc.getMarketplace();
+    const list = await adminPlugins.getMarketplace();
+    if (tenant !== userStore.currentTenantUuid) return;
     if (Array.isArray(list)) {
-      all.value = (list as any[]).map((p: any) => ({
+      all.value = list.map((p) => ({
         id: String(p.id || p.slug || p.name || ""),
         name: p.name || p.id || "-",
         description: p.description || "",
@@ -205,6 +224,7 @@ async function fetchMarketplace() {
         installs: Number(p.installs || p.downloadCount || 0),
         icon: p.icon,
         tags: Array.isArray(p.tags) ? p.tags : [],
+        purchaseRequired: p.purchase_required === true,
         __sys: {
           isSystemInstalled: !!p.isSystemInstalled,
           isSystemEnabled: !!p.isSystemEnabled,
@@ -216,7 +236,6 @@ async function fetchMarketplace() {
             p.tenantStatus ||
             p.tenantInstance?.status ||
             (p.tenantInstance?.enabled ? "enabled" : "not_enabled"),
-          instance: p.tenantInstance || null,
         },
       }));
     }
@@ -226,6 +245,12 @@ async function fetchMarketplace() {
 }
 
 onMounted(fetchMarketplace);
+watch(() => userStore.currentTenantUuid, () => {
+  purchaseDialogOpen.value = false;
+  purchasePlugin.value = undefined;
+  all.value = [];
+  void fetchMarketplace();
+});
 
 // 过滤 & 排序
 const filtered = computed(() => {
@@ -237,8 +262,8 @@ const filtered = computed(() => {
       p.description.toLowerCase().includes(ql) ||
       p.author.toLowerCase().includes(ql);
     const hitC = category.value === "全部分类" || p.category === category.value;
-    const sys = (p as any).__sys || {};
-    const tenant = (p as any).__tenant || {};
+    const sys = p.__sys;
+    const tenant = p.__tenant;
     if (!isRoot.value && !sys.isSystemEnabled) {
       return false;
     }
@@ -318,12 +343,11 @@ const selectedPlugin = ref<MarketplacePlugin | undefined>(undefined);
 function openInstall(p: MarketplacePlugin) {
   selectedPlugin.value = p;
   installOpen.value = true;
-  console.info("[openInstall] fired with", p); // 便于确认点击链路没问题
 }
 
 async function onInstalled(payload?: {
   plugin: MarketplacePlugin | null;
-  state: any;
+  state: { enableAfterInstall: boolean };
 }) {
   try {
     // 1) 先关弹窗
@@ -332,10 +356,8 @@ async function onInstalled(payload?: {
     // 2) 如果知道是哪个插件被安装了，先就地把那条打上“已安装/已启用”标记，避免闪烁
     const pid = payload?.plugin?.id;
     if (pid) {
-      const idx = all.value.findIndex((p) => p.id === pid);
-      if (idx !== -1) {
-        const sys =
-          (all.value[idx] as any).__sys || ((all.value[idx] as any).__sys = {});
+      const sys = all.value.find(p => p.id === pid)?.__sys;
+      if (sys) {
         sys.isSystemInstalled = true;
         // 是否已启用取决于对话框勾选；拿不到就先不写死，交给刷新覆盖
         if (payload?.state?.enableAfterInstall === true) {
@@ -364,12 +386,9 @@ async function onInstalled(payload?: {
 async function toggleTenant(p: MarketplacePlugin) {
   const item = all.value.find((row) => row.id === p.id);
   if (!item) return;
-  const tenant = (item as any).__tenant || ((item as any).__tenant = {});
+  const tenant = item.__tenant;
   const enabled = !!tenant.enabled;
-  const { useAdminPluginsService } = await import(
-    "~/composables/api/services/adminPluginsService"
-  );
-  const svc = useAdminPluginsService();
+  const activeTenant = userStore.currentTenantUuid;
 
   if (enabled) {
     const { useConfirm } = await import("~/composables/useConfirm");
@@ -384,7 +403,9 @@ async function toggleTenant(p: MarketplacePlugin) {
     if (!ok) return;
   }
 
-  await svc.setTenantEnabled(item.id, !enabled);
+  if (activeTenant !== userStore.currentTenantUuid) return;
+  await adminPlugins.setTenantEnabled(item.id, !enabled);
+  if (activeTenant !== userStore.currentTenantUuid) return;
   tenant.enabled = !enabled;
   tenant.status = !enabled ? "enabled" : "disabled";
   menuRefreshToken.value += 1;

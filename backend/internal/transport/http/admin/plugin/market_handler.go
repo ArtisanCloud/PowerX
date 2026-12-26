@@ -244,6 +244,7 @@ func MarketplaceListV2Handler(basePrefix string, deps *shared.Deps) gin.HandlerF
 				"systemStatus":      systemStatus,
 				"isSystemInstalled": isInstalled,
 				"isSystemEnabled":   isEnabled,
+				"purchase_required": p.InstallOrigin.PurchaseRequired,
 				"installPath":       p.Paths.Root,
 				"configSchema":      gin.H{},
 				"config":            gin.H{},

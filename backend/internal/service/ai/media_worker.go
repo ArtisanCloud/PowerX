@@ -97,11 +97,13 @@ func (s *MediaRuntime) applyMedia(ctx context.Context, d event_bus.StreamTaskDel
 	return err
 }
 func (s *MediaRuntime) finishMedia(ctx context.Context, d event_bus.StreamTaskDelivery, message mediaTaskMessage, status, code string, assets []MediaAssetResult) error {
+	var completed *m.MediaTask
 	err := s.queue.Complete(ctx, d, func(tx *gorm.DB) error {
 		return s.repo.Update(ctx, tx, message.Tenant, message.Task, func(row *m.MediaTask) error {
 			if terminalMediaTask(row.Status) {
 				return nil
 			}
+			completed = row
 			row.Status = status
 			if status == "succeeded" && row.CancelStatus == "requested" {
 				row.CancelStatus = "unsupported"
@@ -123,6 +125,7 @@ func (s *MediaRuntime) finishMedia(ctx context.Context, d event_bus.StreamTaskDe
 	if err != nil {
 		return err
 	}
+	s.auditMedia(ctx, completed, "ai.media.completed")
 	s.notify(ctx, message.Tenant, message.Task)
 	return s.queue.Ack(ctx, d)
 }
@@ -137,15 +140,21 @@ func (s *MediaRuntime) processMediaDelivery(ctx context.Context, d event_bus.Str
 	if time.Since(row.CreatedAt) > 24*time.Hour {
 		return s.finishMedia(ctx, d, message, "failed", "AI_TASK_DEADLINE_EXCEEDED", nil)
 	}
-	request, model, mc, err := s.resolveTask(ctx, row)
-	if err != nil {
-		return s.finishMedia(ctx, d, message, "failed", mediaErrorCode(err), nil)
-	}
 	if row.Phase == "submitting" {
 		// 网络请求之前已持久化 submitting；没有句柄时绝不重新生成。
 		return s.finishMedia(ctx, d, message, "failed", "AI_SUBMISSION_OUTCOME_UNKNOWN", nil)
 	}
+	if row.Phase == "materializing" {
+		return s.transferMedia(ctx, d, message, row)
+	}
+	request, _, mc, err := s.resolveTask(ctx, row)
+	if err != nil {
+		return s.finishMedia(ctx, d, message, "failed", mediaErrorCode(err), nil)
+	}
 	if row.Phase == "queued" {
+		if err = s.ai.settings.CheckModelQuota(ctx, row.TenantUUID, row.Env, mc.Execution); err != nil {
+			return s.finishMedia(ctx, d, message, "failed", mediaErrorCode(err), nil)
+		}
 		claimed := false
 		err = s.applyMedia(ctx, d, message, func(current *m.MediaTask) error {
 			if current.Status == "cancelled" {
@@ -172,7 +181,7 @@ func (s *MediaRuntime) processMediaDelivery(ctx context.Context, d event_bus.Str
 			}
 			response, e := client.Submit(ctx, videoTaskRequest(request, mc))
 			if e != nil {
-				return s.failMediaSubmission(ctx, d, message, e)
+				return s.failMediaSubmission(ctx, d, message, e, 0)
 			}
 			if response == nil || response.TaskID == "" {
 				return s.finishMedia(ctx, d, message, "failed", "AI_SUBMISSION_OUTCOME_UNKNOWN", nil)
@@ -188,15 +197,18 @@ func (s *MediaRuntime) processMediaDelivery(ctx context.Context, d event_bus.Str
 			}
 			return s.queue.Defer(ctx, d, time.Now().Add(s.providerDelay), "provider_pending")
 		}
-		output, e := s.runSynchronousMedia(ctx, request, model, mc)
+		started := time.Now()
+		output, e := s.runSynchronousMedia(ctx, request, mc)
+		latency := time.Since(started).Milliseconds()
 		if e != nil {
-			return s.failMediaSubmission(ctx, d, message, e)
+			return s.failMediaSubmission(ctx, d, message, e, latency)
 		}
 		raw, _ := json.Marshal(output)
 		if err = s.applyMedia(ctx, d, message, func(current *m.MediaTask) error {
 			current.ProviderOutput = datatypes.JSON(raw)
 			current.ProviderTraceID = output.TraceID
 			current.ProviderStatus = output.Status
+			current.ProviderLatencyMS = latency
 			current.Phase = "materializing"
 			if current.CancelStatus == "requested" {
 				current.CancelStatus = "unsupported"
@@ -231,7 +243,7 @@ func (s *MediaRuntime) processMediaDelivery(ctx context.Context, d event_bus.Str
 			}
 			var upstream *dto.AppError
 			if errors.As(e, &upstream) && upstream.HTTPCode >= 400 && upstream.HTTPCode < 500 && upstream.HTTPCode != 429 {
-				return s.failMediaSubmission(ctx, d, message, e)
+				return s.failMediaSubmission(ctx, d, message, e, 0)
 			}
 			if row.ErrorCode != "AI_PROVIDER_QUERY_FAILED" {
 				if updateErr := s.applyMedia(ctx, d, message, func(current *m.MediaTask) error {
@@ -296,6 +308,11 @@ func (s *MediaRuntime) processMediaDelivery(ctx context.Context, d event_bus.Str
 	if row.Phase != "materializing" {
 		return s.finishMedia(ctx, d, message, "failed", "AI_TASK_STATE_INVALID", nil)
 	}
+	return s.transferMedia(ctx, d, message, row)
+}
+
+// 转存不依赖仍然有效的供应商密钥，也不会重新生成。
+func (s *MediaRuntime) transferMedia(ctx context.Context, d event_bus.StreamTaskDelivery, message mediaTaskMessage, row *m.MediaTask) error {
 	var output mediaProviderOutput
 	if json.Unmarshal(row.ProviderOutput, &output) != nil {
 		return s.finishMedia(ctx, d, message, "failed", "AI_OUTPUT_INVALID", nil)
@@ -316,7 +333,7 @@ func (s *MediaRuntime) processMediaDelivery(ctx context.Context, d event_bus.Str
 	}
 	return s.finishMedia(ctx, d, message, "succeeded", "", assets)
 }
-func (s *MediaRuntime) failMediaSubmission(ctx context.Context, d event_bus.StreamTaskDelivery, message mediaTaskMessage, err error) error {
+func (s *MediaRuntime) failMediaSubmission(ctx context.Context, d event_bus.StreamTaskDelivery, message mediaTaskMessage, err error, latency int64) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -324,10 +341,15 @@ func (s *MediaRuntime) failMediaSubmission(ctx context.Context, d event_bus.Stre
 	var business *dto.AppError
 	if errors.As(err, &business) {
 		code = business.Code
+	}
+	if business != nil || latency > 0 {
 		if e := s.applyMedia(ctx, d, message, func(row *m.MediaTask) error {
-			row.ProviderStatus = intFromAny(business.Details["upstream_status"])
-			row.ProviderErrorCode = stringFromAny(business.Details["upstream_code"])
-			row.ProviderTraceID = stringFromAny(business.Details["provider_trace_id"])
+			row.ProviderLatencyMS = latency
+			if business != nil {
+				row.ProviderStatus = intFromAny(business.Details["upstream_status"])
+				row.ProviderErrorCode = stringFromAny(business.Details["upstream_code"])
+				row.ProviderTraceID = stringFromAny(business.Details["provider_trace_id"])
+			}
 			return nil
 		}); e != nil {
 			return e
@@ -343,7 +365,7 @@ func videoTaskRequest(request *mediaTaskRequest, mc *aiconfig.ModelConfig) contr
 	}
 	return contract.VideoRequest{Prompt: BuildPrompt(request.Inputs), Resolution: stringFromAny(p["resolution"]), MaxDurationS: intFromAny(p["max_duration_sec"]), RefImages: buildImageRefParts(request.Inputs), RefVideos: buildVideoRefParts(request.Inputs), Runtime: runtime}
 }
-func (s *MediaRuntime) runSynchronousMedia(ctx context.Context, request *mediaTaskRequest, model *catalog.MediaModel, mc *aiconfig.ModelConfig) (mediaProviderOutput, error) {
+func (s *MediaRuntime) runSynchronousMedia(ctx context.Context, request *mediaTaskRequest, mc *aiconfig.ModelConfig) (mediaProviderOutput, error) {
 	p := request.EffectiveParams
 	runtime := map[string]any{"config": mc}
 	for k, v := range p {
@@ -362,7 +384,11 @@ func (s *MediaRuntime) runSynchronousMedia(ctx context.Context, request *mediaTa
 		if out == nil {
 			return mediaProviderOutput{}, MediaError(502, "AI_OUTPUT_INVALID")
 		}
-		return mediaProviderOutput{Kind: "image", URLs: out.ImageURLs, Data: out.Images, TraceID: out.TraceID, Status: 200}, nil
+		status := out.HTTPStatus
+		if status == 0 {
+			status = 200
+		}
+		return mediaProviderOutput{Kind: "image", URLs: out.ImageURLs, Data: out.Images, TraceID: out.TraceID, Status: status}, nil
 	case catalog.SpeechSynthesis:
 		client, err := ttsfactory.NewClient(request.Operation.Driver)
 		if err != nil {
@@ -375,7 +401,7 @@ func (s *MediaRuntime) runSynchronousMedia(ctx context.Context, request *mediaTa
 		if out == nil {
 			return mediaProviderOutput{}, MediaError(502, "AI_OUTPUT_INVALID")
 		}
-		result := mediaProviderOutput{Kind: "audio"}
+		result := mediaProviderOutput{Kind: "audio", TraceID: out.TraceID, Status: out.HTTPStatus}
 		if len(out.Audio) > 0 {
 			result.Data = [][]byte{out.Audio}
 		} else if out.AudioURL != "" {

@@ -175,6 +175,12 @@ func (s *InvokeService) Execute(
 		s.recordFailedTrace(ctx, startAt, resolved, req.TenantUUID, payload, err)
 		return nil, err
 	}
+	// A coverage package describes dependencies, never a legacy executable.
+	if nestedManifestMap(manifest, "executor")["coverage_sha256"] != nil {
+		err := errors.New("skill.tenant_revision_required")
+		s.recordFailedTrace(ctx, startAt, resolved, req.TenantUUID, payload, err)
+		return nil, err
+	}
 	if err := validateEntrypointAllowed(manifest, resolved.Entrypoint); err != nil {
 		s.recordFailedTrace(ctx, startAt, resolved, req.TenantUUID, payload, err)
 		return nil, err

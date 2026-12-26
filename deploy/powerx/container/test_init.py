@@ -13,6 +13,43 @@ module=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
 class InitTests(unittest.TestCase):
+    def test_install_identity_is_explicit_and_independent_of_runtime(self):
+        for identity in ('dev', 'test', 'staging', 'prod'):
+            with self.subTest(identity=identity), tempfile.TemporaryDirectory() as temp, patch.dict(
+                os.environ, {'DEPLOYMENT_ENV': identity, 'POWERX_ENV': 'dev'}, clear=True
+            ):
+                root = Path(temp)
+                module.initialize(root/'config', root/'data', ROOT/'backend/etc/config_example.prod.yaml')
+                path = root/'config/config.yaml'
+                before = path.read_bytes()
+                self.assertEqual(yaml.safe_load(before)['deployment']['env'], identity)
+                os.environ['DEPLOYMENT_ENV'] = 'prod' if identity == 'dev' else 'dev'
+                module.initialize(root/'config', root/'data')
+                self.assertEqual(path.read_bytes(), before)
+
+    def test_local_is_not_an_install_identity(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {'DEPLOYMENT_ENV': 'local'}, clear=True):
+            root = Path(temp)
+            with self.assertRaisesRegex(ValueError, 'DEPLOYMENT_ENV'):
+                module.initialize(root/'config', root/'data')
+            self.assertFalse((root/'config').exists())
+
+    def test_development_mounts_require_explicit_overlay(self):
+        directory = Path(__file__).parent
+        services = yaml.safe_load((directory/'compose.yml').read_text())['services']
+        overlay = yaml.safe_load((directory/'compose.dev.yml').read_text())['services']
+        self.assertEqual(set(overlay), {'backend', 'web-admin'})
+        for name, service in overlay.items():
+            self.assertNotIn('command', services[name])
+            self.assertNotIn('/opt/powerx-dev', str(services[name]))
+            self.assertNotIn('image', service)
+            self.assertNotIn('build', service)
+            mount, = service['volumes']
+            self.assertEqual(mount['source'], './dev/' + name)
+            self.assertEqual(mount['target'], '/opt/powerx-dev')
+            self.assertTrue(mount['read_only'])
+            self.assertFalse(mount['bind']['create_host_path'])
+
     def test_secrets_are_unique_persistent_and_container_addresses_are_used(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ,{'PUBLIC_ORIGIN':'https://dev.example.com','DEPLOYMENT_ENV':'dev'}):
             root=Path(temp)

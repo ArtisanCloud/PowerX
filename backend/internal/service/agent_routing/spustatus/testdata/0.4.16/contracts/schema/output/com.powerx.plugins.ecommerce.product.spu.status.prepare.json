@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ready_to_execute",
+        "missing_fields"
+      ],
+      "properties": {
+        "ready_to_execute": {
+          "const": false
+        },
+        "missing_fields": {
+          "const": [
+            "spu_code"
+          ]
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ready_to_execute",
+        "capability_request"
+      ],
+      "properties": {
+        "ready_to_execute": {
+          "const": true
+        },
+        "capability_request": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "capability_id",
+            "payload"
+          ],
+          "properties": {
+            "capability_id": {
+              "const": "com.powerx.plugins.ecommerce.product.spu.status.read"
+            },
+            "payload": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "spu_code"
+              ],
+              "properties": {
+                "spu_code": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120,
+                  "pattern": "^\\S(?:[^\\x00-\\x1f\\x7f]*\\S)?$"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

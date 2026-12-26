@@ -18,11 +18,14 @@ type TTSRequest struct {
 	Runtime map[string]any
 }
 
+type TTSRequestValidator interface{ Validate(TTSRequest) error }
+
 type TTSResponse struct {
-	Audio    []byte // 直接二进制
-	AudioURL string // 或者 URL（两种可并存，至少一种）
-	Provider string
-	Model    string
+	HTTPStatus int
+	Audio      []byte // 直接二进制
+	AudioURL   string // 或者 URL（两种可并存，至少一种）
+	Provider   string
+	Model      string
 
 	Usage     map[string]int
 	LatencyMS int

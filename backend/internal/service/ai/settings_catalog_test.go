@@ -51,6 +51,9 @@ func TestSettingsCatalogPreservesManagementProvidersAppsAndSchema(t *testing.T) 
 		}
 	}
 	modelsBody := map[string]any{"operation": settingsModelsOperation, "modality": "llm", "provider": "coze", "app": "assistant"}
+	require.Empty(t, invokeSettingsCatalog(t, f, MediaCatalogCapability, modelsBody)["result"].(SettingsModelCatalog).Items)
+	tenant := mediaTestTenant
+	require.NoError(t, f.db.Create(&am.AIModelProfile{TenantUUID: &tenant, Env: "dev", Provider: "coze", Modality: "llm", Model: "assistant:custom:latest"}).Error)
 	models := invokeSettingsCatalog(t, f, MediaCatalogCapability, modelsBody)["result"].(SettingsModelCatalog)
 	require.Equal(t, []SettingsCatalogModel{{ModelKey: "coze/assistant:custom:latest", Provider: "coze", Model: "custom:latest", Label: "custom:latest"}}, models.Items)
 	for _, tc := range []struct{ provider, app, code string }{

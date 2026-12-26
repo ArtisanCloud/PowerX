@@ -101,6 +101,22 @@ func (e *Engine) Run(ctx context.Context, msg string, reqCfg *dto.ChatConfig, ex
 		resourceNode := tr.startNode(ctx, "resource_snapshot", "runtime.prepare", map[string]any{"snapshot_uuid": snapshot.SnapshotUUID.String(), "resource_count": len(snapshot.Resources)})
 		tr.endNode(ctx, resourceNode, "resource_snapshot", "runtime.prepare", map[string]any{"snapshot_uuid": snapshot.SnapshotUUID.String(), "resource_count": len(snapshot.Resources)})
 	}
+	business, routingErr := e.planBusiness(ctx, msg, explicitFlow)
+	if routingErr != nil {
+		runErr = routingErr
+		emitAgentRunFailure(ctx, sink, explicitFlow, "routing.invalid", "业务分发不可用", routingErr, "")
+		return routingErr
+	}
+	if business != nil {
+		var out *agentschema.ExecutionResult
+		out, runErr = business.sync(ctx, sink, tr)
+		if runErr != nil {
+			emitAgentRunFailure(ctx, sink, explicitFlow, "routing.failed", "业务目标未完成", runErr, "")
+		} else {
+			finalText = buildFinalContent(out)
+		}
+		return runErr
+	}
 	responsePlan := responsePlanFromContext(ctx)
 	if responsePlan != nil {
 		responsePlan.TraceID = tr.meta.TraceID
@@ -429,7 +445,12 @@ func (e *Engine) RunApprovedResume(ctx context.Context, plan flowschema.Executio
 		}
 		tr.complete(ctx, status, finalText, runErr)
 	}()
-	out, err := e.runResolvedPlan(ctx, &plan, sink, tr)
+	var out *agentschema.ExecutionResult
+	if strings.HasPrefix(plan.PlanID, routePlanPrefix) {
+		out, err = e.resumeBusiness(ctx, plan, tr, sink)
+	} else {
+		out, err = e.runResolvedPlan(ctx, &plan, sink, tr)
+	}
 	if err == nil {
 		finalText = finalTraceContent(out)
 	}
@@ -462,6 +483,22 @@ func (e *Engine) RunPlanInvoke(ctx context.Context, msg string, reqCfg *dto.Chat
 	}()
 	receiveNode := tr.startNode(ctx, "receive_message", "agent.invoke", map[string]any{"message_digest": digestString(msg)})
 	tr.endNode(ctx, receiveNode, "receive_message", "agent.invoke", map[string]any{"accepted": true})
+	business, routingErr := e.planBusiness(ctx, msg, explicitFlow)
+	if routingErr != nil {
+		runErr = routingErr
+		emitAgentRunFailure(ctx, sink, explicitFlow, "routing.invalid", "业务分发不可用", routingErr, "")
+		return nil, nil, routingErr
+	}
+	if business != nil {
+		var out *agentschema.ExecutionResult
+		out, runErr = business.sync(ctx, sink, tr)
+		if runErr != nil {
+			emitAgentRunFailure(ctx, sink, explicitFlow, "routing.failed", "业务目标未完成", runErr, "")
+		} else {
+			finalText = buildFinalContent(out)
+		}
+		return out, business.schedule(), runErr
+	}
 	responsePlan := responsePlanFromContext(ctx)
 	if responsePlan != nil {
 		responsePlan.TraceID = tr.meta.TraceID
@@ -913,15 +950,6 @@ func (e *Engine) runResolvedPlan(ctx context.Context, plan *flowschema.Execution
 		OnTaskStart: func(task flowschema.PlanTask) error {
 			if controller != nil {
 				if err := controller.budget.ConsumeTask(normalizeNodeKind(task.NodeKind)); err != nil {
-					return err
-				}
-			}
-			if normalizeNodeKind(task.NodeKind) == "tooling" && snapshot != nil {
-				capabilityUUID, err := taskCapabilityUUID(task)
-				if err != nil {
-					return err
-				}
-				if err := requireTaskApproval(ctx, snapshot, capabilityUUID); err != nil {
 					return err
 				}
 			}

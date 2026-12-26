@@ -1,9 +1,18 @@
 # Agent 设计文档
 
-本目录承载 PowerX Agent Runtime、运行态协议、原生 Agent 与多 Agent 的整体设计；它们不是某一个 Skill 的附属说明。
+本目录维护 PowerX Agent Runtime、运行态协议、原生 Agent 与多 Agent 的整体设计。
+
+## 顶层设计原则
+
+按领域组织 Agent，按任务沉淀 Skill，按操作授权 Capability。Slot 描述参数，领域对象定义业务实体及关系，规则表达约束，Workflow 编排过程，Runtime 负责校验、执行与追踪。
+
+**每一项用户要求都应能追溯到原始来源、处理依据与实际结果。** 执行前说明缺什么，执行后核对哪些条件真正参与。已确认的方案可重复配置运行，经过验证的方法可形成新的 Skill 草稿。
+
+从[业务任务、需求覆盖与方案复用](./agent_requirement_coverage.md)了解设计和三类运行模式。[033 规格](../../../../specs/033-agent-task-coverage/spec.md)与[实施计划](../../../../specs/033-agent-task-coverage/plan.md)区分现有基础和待开发能力。
 
 ## 阅读入口
 
+- [可扩展业务任务分发](./agent_business_task_routing.md)将用户目标映射到已授权的 Skill、知识、工作流或其他能力。参阅 [024 合同](../../../../specs/024-ai-engineering-skills/contracts/business-routing-contract.md)和[插件接入指南](../../../guides/develop/agent-business-routing.md)。
 - [Agent Runtime 闭环设计](./agent_runtime_loop_design.md)：面向业务 Agent 的观察、规划、执行、验证与受控演进目标架构。
 - [Agent Runtime 实施计划](./agent_runtime_implementation_plan.md)：基于当前代码的差距、代码改造顺序、合同、验收与首个实施切片。
 - [持久化调度与模型容量](./agent_runtime_durable_scheduling.md)：Redis 默认运行态、跨实例队列、资源池、预算、恢复与验收门槛。

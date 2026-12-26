@@ -181,8 +181,14 @@ func (v *Validator) ValidateContractDraft(ctx context.Context, draft *Capability
 	}
 
 	issues = append(issues, v.validateIOSchemas(draft.IOSchemas)...)
-	issues = append(issues, v.validateTransportPrefs(draft.TransportPreferences)...)
-	issues = append(issues, v.validateTransportProfiles(draft.TransportProfiles)...)
+	if handled, valid := routedToolContract(draft); handled {
+		if !valid {
+			issues = append(issues, newError("contract.routed_tool.invalid", "受控路由工具的版本、权限、Schema 或唯一通道与审核记录不一致"))
+		}
+	} else {
+		issues = append(issues, v.validateTransportPrefs(draft.TransportPreferences)...)
+		issues = append(issues, v.validateTransportProfiles(draft.TransportProfiles)...)
+	}
 	issues = append(issues, v.validateErrorTaxonomy(draft.ErrorTaxonomy)...)
 
 	sortIssues(issues)

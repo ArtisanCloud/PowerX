@@ -2,6 +2,14 @@
 
 本指南验证“一个 Agent → 已绑定 Skill → 真实工具 → V5 报告 → 历史与 Trace”。先执行 [7.1～7.4 页面步骤](#page-test)，再填写验收记录。团队任务另按[团队指南](../../agent/native_agents/marketing-knowledge-demo/README.md)验证。
 
+| 验收场景 | 适用角色 | 验收口径 |
+| --- | --- | --- |
+| [PowerXECommerce 会话测试](ecommerce-home-steps.html#chat-list) · [文字版](checklist-ecommerce-home.md) | Home 智能会话用户 | 一个会话连问 3 条就能查列表、补编码、核对状态。继续对话可覆盖 6 个测试点 |
+| [单智能体报告](#page-test) | 报告验收人、QA | 核对 V5 报告内容、替换材料、历史与追踪 |
+| [Home 电商商品状态查询](usecase-ecommerce-product-status.md#check-now) | 智能会话用户、Root、插件与 Core 开发者 | 先查托管智能体，再对照商品状态、插件回执、越权拒绝与重放。无需创建本页的报告验收智能体 |
+| [统计可见商品与最近更新的十件](usecase-ecommerce-product-list.md) | 智能会话用户、Root、Core 与电商维护者 | 复用同一智能体，验证授权范围、列表、只查总数、单品与空结果 |
+| [智能会话查不到结果时怎样继续](usecase-business-replies.md) | 会话用户、Root、插件开发者和 QA | 区分查空、未执行和结果待核对，验证补参、复制、刷新和安全恢复 |
+
 ## 1. 功能背景与目标
 
 确认升级后 Agent 能选择已绑定技能、使用真实用户原文和工具结果、识别数值冲突，并在刷新后保持相同报告。材料使用营销复盘示例；Core 仍通过通用声明式执行机制处理，不按业务名称分派。
@@ -97,7 +105,9 @@ flowchart LR
 
 ### 7.1 创建独立验收 Agent
 
-单聊与团队使用独立 Session；同一负责人下也不会共用会话列表。升级后证据不足的旧会话保留在“待确认历史”，可查看但不能续写或重试。本轮从“当前会话”新建，详见[会话归属与升级契约](../../../contracts/agent-chat-sessions.md)。
+选好智能体后，直接点 **新建会话**。要接着聊，在 **最近会话** 中点原来的标题。单聊和每个团队各有自己的会话列表，即使负责人相同也不会混在一起。
+
+如果要找升级前无法区分单聊和团队任务的记录，点 **最近会话** 右侧的 **旧版记录**。选择标题即可查看，窄屏点 **返回列表** 可以换一条。关闭窗口回到原对话，未发送的内容会保留。这些记录只供查阅，无需确认。详见[会话归属与升级契约](../../../contracts/agent-chat-sessions.md)。
 
 1. **动作**：打开“智能体管理” → “新建智能体”。**入口**：`/settings/ai/agents`。填写下表，点击“新建智能体”。
 
@@ -231,6 +241,7 @@ go -C backend test ./internal/server/agent ./internal/server/agent/runtime
 | --- | --- |
 | 新建 Agent / Skill 绑定字段 | [agents.vue](../../../../web-admin/app/pages/settings/ai/agents.vue)、[agent_handler.go](../../../../backend/internal/transport/http/admin/agent/agent_handler.go) |
 | 单 Agent 会话 / 模型配置 | [AgentWorkspace.vue](../../../../web-admin/app/components/agent/AgentWorkspace.vue)、[ConfigPanel.vue](../../../../web-admin/app/components/agent/ConfigPanel.vue) |
+| 最近会话 / 旧版记录 | [AgentSidebar.vue](../../../../web-admin/app/components/agent/AgentSidebar.vue)、[LegacySessionHistory.vue](../../../../web-admin/app/components/agent/LegacySessionHistory.vue)、[桌面和窄屏验收](../../../../web-admin/tests/e2e/agent-sessions/session-scope.spec.ts) |
 | 已发布示例和计算声明 | [seed_native_marketing_agents.go](../../../../backend/cmd/database/seed/seed_native_marketing_agents.go)、[marketing_calculation_policy.json](../../../../backend/cmd/database/seed/locales/marketing_calculation_policy.json) |
 | 可信原文传递 / Worker | [user_input.go](../../../../backend/internal/server/agent/user_input.go)、[manager_task_invoker.go](../../../../backend/internal/server/agent/runtime/manager_task_invoker.go) |
 | V5 执行、来源与工具回执 | [executor_evidence_v5.go](../../../../backend/internal/service/skills/executor_evidence_v5.go)、[tool_runtime.go](../../../../backend/pkg/corex/agent/evidence/tool_runtime.go) |
@@ -262,6 +273,8 @@ go -C backend test ./internal/server/agent ./internal/server/agent/runtime
 
 | 日期 | 变更 / 证据 |
 | --- | --- |
+| 2026-12-23 | 把 6 个商品查询测试点串成一个会话。前 3 条验证补码，完整 9 条覆盖改问和恢复，刷新后回看同一条记录。 |
+| 2026-12-21 | Home 管理端 `dev-c41801307716-467c8e05` 将旧版记录移至只读窗口。桌面和窄屏均验证了搜索、关闭返回、焦点和草稿保留。登录态另核对了 PowerXECommerce 的空记录。见[本次验收](#session-history-home-check)。 |
 | 2026-10-15 | 建立单 Agent V5 页面指南，区分团队任务、原始/替换材料、业务缺口、Trace 和刷新；依据 [T205 真实验收记录](../../../../specs/024-ai-engineering-skills/evidence-acceptance.md)及当前页面/DTO编写 |
 
 每次实际验收填写，不预填通过：
@@ -269,3 +282,14 @@ go -C backend test ./internal/server/agent ./internal/server/agent/runtime
 | 日期 / 执行人 | 环境 / 租户 | 模型 | Agent UUID | session_id | run_id / trace_id | 场景 | 实际结果 / 结论 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 待填写 | 待填写 | 待填写 | 待填写 | 待填写 | 待填写 | 创建 / A / B / C / 历史 / Trace | 待填写 |
+
+<a id="session-history-home-check"></a>
+
+### 2026-12-21 会话入口验收
+
+PowerX Core 在 `home-pc-ubuntu` 仅更新管理端。保留 Home 原有的 766 个文件作为比较基线，叠加 `ea9efde6`、`12151848` 的 12 个前端文件差异。开发快照 SHA-256 为 `c418013077164c98d2dcc5305986b0295aa3af3cc5ff472bdbe94de8ca296d0e`，产物清单 SHA-256 为 `d531b41b0639816dcb88ebce117ec1b31102b2da47f2f0e0b76479046a5b20c2`。仅测试脚本另补 `a8b363bc`，隔离浏览器中的模拟 WebSocket 请求。
+
+- 部署前后用 Chromium 在 1440 × 1000、390 × 844 下运行模拟会话。另在已登录的 Chrome 中核对[智能会话](https://powerx.home.test/agent/sessions)的实际入口和空记录。后端与插件进程未变，未调用商品查询或修改授权。
+- 31 个测试文件通过，缺少 T205 原始导出，跳过 1 项。原版模型表单测试未安装翻译插件，原版和候选版均复现。只在临时测试应用中加载插件后，相关 6 项通过。
+- 受限验收记录保存在 `/data/backups/migrations/PowerX/20261221-071155-session-history-ui/`，其中 `SHA256SUMS` 的 SHA-256 为 `c112d34dd02503468b58fd28045f1360ba42ebb034b9c8b88f8d8cc951a85a02`。切换回执在 `/data/backups/migrations/PowerX/20261221-072555-dev-aef890c6528640d28587df4ed49f6513/switch.json`。
+- 若需回退，先用 `powerx-home dev status` 确认当前仍是本版，上一版仍为 `dev-0befb8449764-4a39c743`，再用 `powerx-home dev rollback web-admin`。更早的 `dev-389bbed0826d-65b63401` 因缺少原始回收凭据由切换器保留，复查责任与期限见归档内 `execution.json`。

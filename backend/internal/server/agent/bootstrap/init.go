@@ -15,6 +15,7 @@ import (
 	intent2 "github.com/ArtisanCloud/PowerX/internal/server/agent/factory/intent"
 	"github.com/ArtisanCloud/PowerX/internal/server/agent/intent"
 	agentrepo "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/repository"
+	agentruntime "github.com/ArtisanCloud/PowerX/internal/server/agent/runtime"
 	"github.com/ArtisanCloud/PowerX/internal/server/agent/schemas"
 	agentsvc "github.com/ArtisanCloud/PowerX/internal/service/agent"
 	agentauthz "github.com/ArtisanCloud/PowerX/internal/service/agent_authz"
@@ -39,9 +40,18 @@ import (
 	"time"
 )
 
+// InitAgentTools preserves the standalone Agent entry point.
 func InitAgentTools(ctx context.Context, appConfig *appcfg.Config, db *gorm.DB) error {
+	_, err := InitAgentToolsWithRuntime(ctx, appConfig, db)
+	return err
+}
+
+// InitAgentToolsWithRuntime returns the very same published-revision runtime
+// installed on the Agent manager. Workflow must not assemble a second executor.
+func InitAgentToolsWithRuntime(ctx context.Context, appConfig *appcfg.Config, db *gorm.DB) (*skillsvc.DefinitionInvokeService, error) {
+	var definitionRun *skillsvc.DefinitionInvokeService
 	if appConfig == nil {
-		return errors.New("app config is required")
+		return nil, errors.New("app config is required")
 	}
 	cfg := &appConfig.Agent
 	logCfg := &appConfig.LogConfig
@@ -53,7 +63,7 @@ func InitAgentTools(ctx context.Context, appConfig *appcfg.Config, db *gorm.DB) 
 	// 新建一个Agent实例
 	a, err := factory.NewAgentClient(ctx, cfg)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// AgentMeta信息
 	m := &schemas.AgentMeta{}
@@ -61,12 +71,12 @@ func InitAgentTools(ctx context.Context, appConfig *appcfg.Config, db *gorm.DB) 
 	// 注册System Agent
 	err = gAgentManager.Register(config.AgentSysKey, a, m)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	// 注册的CRM Agent，兜底走 base_flow（你已有）
 	if err = gAgentManager.SetDefaultAgent(config.AgentSysKey, config.BaseFlowKey); err != nil {
-		return fmt.Errorf("SetDefaultAgent failed: %w", err)
+		return nil, fmt.Errorf("SetDefaultAgent failed: %w", err)
 	}
 	gAgentManager.SetDebugTraceConfig(resolveAgentDebugTraceConfig(cfg, logCfg))
 	gAgentManager.SetContextOptimizerConfig(resolveContextOptimizerConfig(cfg))
@@ -74,14 +84,14 @@ func InitAgentTools(ctx context.Context, appConfig *appcfg.Config, db *gorm.DB) 
 
 	// 2) ✨ 先注册内置 handlers（core.debug.* / core.response.format）
 	if err := RegisterBuiltinHandlers(); err != nil {
-		return fmt.Errorf("RegisterBuiltinHandlers failed: %w", err)
+		return nil, fmt.Errorf("RegisterBuiltinHandlers failed: %w", err)
 	}
 
 	// 注册一个意图识别的Agent，加载blueprint的意图识别配置
 	// * 注意，一定要先注册agent，然后在注册agent的意图识别
 	err = RegisterIntentsForAgent(config.AgentSysKey, cfg.FlowSpec.BusinessDir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	// 从数据库加载已发布 skill/tooling 候选，并在内存中缓存用于 LLM tool-calling。
@@ -144,7 +154,7 @@ func InitAgentTools(ctx context.Context, appConfig *appcfg.Config, db *gorm.DB) 
 		})
 		authzSvc := agentauthz.NewService(db)
 		runtimeEnv := firstNonEmptyString(strings.TrimSpace(os.Getenv("POWERX_ENV")), "dev")
-		definitionRun := skillsvc.NewDefinitionInvokeService(
+		definitionRun = skillsvc.NewDefinitionInvokeService(
 			definitionRepo,
 			newDefinitionManifestExecutor(db, runtimeEnv, capInvoker, authzSvc),
 			nil,
@@ -188,7 +198,7 @@ func InitAgentTools(ctx context.Context, appConfig *appcfg.Config, db *gorm.DB) 
 		})
 		gAgentManager.SetToolingInvoker(func(ctx context.Context, in agent.ToolingInvokeInput) (*agent.ToolingInvokeOutput, error) {
 			if err := authorizeToolingCapabilityInvoke(ctx, authzSvc, in); err != nil {
-				return nil, err
+				return nil, agent.DenyTask(err)
 			}
 			result, err := capInvoker.Invoke(ctx, capservice.InvocationInput{
 				CapabilityID:      in.CapabilityID,
@@ -214,7 +224,7 @@ func InitAgentTools(ctx context.Context, appConfig *appcfg.Config, db *gorm.DB) 
 	// 向量器（OpenAI/Ollama 任选其一）
 	vec, err := intent2.NewVectorizerFromConfig(cfg.IntentRecognizer.Embedding)
 	if err != nil {
-		return fmt.Errorf("init vectorizer: %w", err)
+		return nil, fmt.Errorf("init vectorizer: %w", err)
 	}
 	//diagEmbedding(ctx, vec)
 
@@ -259,7 +269,7 @@ func InitAgentTools(ctx context.Context, appConfig *appcfg.Config, db *gorm.DB) 
 	// 接线 DB RunLogger → Manager
 	WireAgentRunLogger(db)
 
-	return err
+	return definitionRun, err
 }
 
 func enrichSkillContext(ctxMap map[string]any, in agent.SkillInvokeInput) map[string]any {
@@ -304,9 +314,9 @@ func authorizeSkillCapabilityInvoke(ctx context.Context, svc *agentauthz.Service
 	res, err := svc.AuthorizeCapability(ctx, agentauthz.AuthorizeInput{
 		Env:            firstNonEmptyString(in.Env, asStringFromMap(enrichedCtx, "env")),
 		TenantUUID:     firstNonEmptyString(in.TenantUUID, asStringFromMap(enrichedCtx, "tenant_uuid")),
-		UserUUID:       firstNonEmptyString(in.UserUUID, asStringFromMap(enrichedCtx, "user_uuid")),
-		MemberID:       firstPositiveUint64(reqctx.GetMemberID(ctx), uint64FromMap(enrichedCtx, "member_id"), uint64FromMap(enrichedCtx, "current_member_id")),
-		IsRoot:         reqctx.IsRoot(ctx) || boolFromMap(enrichedCtx, "is_root"),
+		UserUUID:       reqctx.GetUserUUID(ctx),
+		MemberID:       reqctx.GetMemberID(ctx),
+		IsRoot:         reqctx.IsRoot(ctx),
 		AgentID:        in.AgentID,
 		CapabilityID:   capabilityID,
 		PermissionCode: firstNonEmptyString(asStringFromMap(enrichedCtx, "permission_code"), asStringFromMap(enrichedCtx, "scope")),
@@ -317,7 +327,22 @@ func authorizeSkillCapabilityInvoke(ctx context.Context, svc *agentauthz.Service
 	if !res.Allowed {
 		return fmt.Errorf("agent.capability_denied: reason=%s capability_id=%s permission_code=%s", res.DenyReason, strings.TrimSpace(capabilityID), res.PermissionCode)
 	}
-	return nil
+	// A delegated call needs the grant on both agents at execution time.
+	if task, ok := agent.ExecutingTask(ctx); ok && task.NodeKind == "agent_handoff" {
+		parentID := uint64FromMap(enrichedCtx, "parent_agent_id")
+		if parentID == 0 || parentID == in.AgentID {
+			return agent.ErrTaskScope
+		}
+		parent, err := svc.AuthorizeCapability(ctx, agentauthz.AuthorizeInput{
+			Env: in.Env, TenantUUID: in.TenantUUID, UserUUID: reqctx.GetUserUUID(ctx),
+			MemberID: reqctx.GetMemberID(ctx), IsRoot: reqctx.IsRoot(ctx), AgentID: parentID,
+			CapabilityID: capabilityID, PermissionCode: res.PermissionCode,
+		})
+		if err != nil || !parent.Allowed || parent.CapabilityUUID != res.CapabilityUUID {
+			return agent.ErrTaskScope
+		}
+	}
+	return agentruntime.CheckLiveCapability(ctx, res.CapabilityUUID, capabilityID, res.Policy, in.Payload)
 }
 
 func authorizeToolingCapabilityInvoke(ctx context.Context, svc *agentauthz.Service, in agent.ToolingInvokeInput) error {
@@ -327,10 +352,10 @@ func authorizeToolingCapabilityInvoke(ctx context.Context, svc *agentauthz.Servi
 	res, err := svc.AuthorizeCapability(ctx, agentauthz.AuthorizeInput{
 		Env:            firstNonEmptyString(in.Env, asStringFromMap(in.Context, "env")),
 		TenantUUID:     firstNonEmptyString(in.TenantUUID, asStringFromMap(in.Context, "tenant_uuid")),
-		UserUUID:       firstNonEmptyString(asStringFromMap(in.Context, "user_uuid"), reqctx.GetUserUUID(ctx)),
-		MemberID:       firstPositiveUint64(reqctx.GetMemberID(ctx), uint64FromMap(in.Context, "member_id"), uint64FromMap(in.Context, "current_member_id")),
-		IsRoot:         reqctx.IsRoot(ctx) || boolFromMap(in.Context, "is_root"),
-		AgentID:        firstPositiveUint64FromString(asStringFromMap(in.Context, "agent_id")),
+		UserUUID:       reqctx.GetUserUUID(ctx),
+		MemberID:       reqctx.GetMemberID(ctx),
+		IsRoot:         reqctx.IsRoot(ctx),
+		AgentID:        uint64FromMap(in.Context, "agent_id"),
 		CapabilityID:   in.CapabilityID,
 		PermissionCode: firstNonEmptyString(asStringFromMap(in.Context, "permission_code"), asStringFromMap(in.Context, "scope")),
 	})
@@ -340,7 +365,7 @@ func authorizeToolingCapabilityInvoke(ctx context.Context, svc *agentauthz.Servi
 	if !res.Allowed {
 		return fmt.Errorf("agent.capability_denied: reason=%s capability_id=%s permission_code=%s", res.DenyReason, strings.TrimSpace(in.CapabilityID), res.PermissionCode)
 	}
-	return nil
+	return agentruntime.CheckLiveCapability(ctx, res.CapabilityUUID, in.CapabilityID, res.Policy, in.Payload)
 }
 
 func resolveSkillPreferredProtocol(payload map[string]any, ctx map[string]any) string {
@@ -470,10 +495,10 @@ func newDefinitionManifestExecutor(
 			}
 			authzInput := agent.SkillInvokeInput{
 				TenantUUID: in.TenantUUID, Env: env, AgentID: agentID, SkillID: in.SkillID,
-				TraceID: in.TraceID, Context: in.Context,
+				TraceID: in.TraceID, Context: in.Context, Payload: in.Payload,
 			}
 			if err := authorizeSkillCapabilityInvoke(ctx, authz, authzInput, in.CapabilityID, in.Context); err != nil {
-				return nil, err
+				return nil, agent.DenyTask(err)
 			}
 			out, err := capabilities.Invoke(ctx, capservice.InvocationInput{
 				CapabilityID: in.CapabilityID, TenantUUID: in.TenantUUID, PreferredProtocol: "core_internal",

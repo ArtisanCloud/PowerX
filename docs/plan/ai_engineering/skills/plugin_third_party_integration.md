@@ -12,6 +12,8 @@
 
 ## 2. 插件接入流程
 
+拟议的[业务分发接入](../../../guides/develop/agent-business-routing.md)在能力与 Skill 发布后进行。Framework 校验包、解析引用、同步版本并回读生效状态。自定义业务判断通过只读 Capability 实现，禁止在分发阶段调用写入型执行器。
+
 1. 插件准备 Skill Bundle 与 `SKILL.md`。
 2. 插件在安装/启用时暴露 `GET /api/v1/plugin/skills` 供 PowerX 发现。
 3. PowerX 校验插件 Skill 源定义并导入为治理态 Skill。

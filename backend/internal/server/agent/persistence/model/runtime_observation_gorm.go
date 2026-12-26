@@ -135,6 +135,9 @@ type AgentCapabilityApproval struct {
 	ApprovedByUserUUID  *string    `gorm:"size:64;index" json:"approved_by_user_uuid,omitempty"`
 	Status              string     `gorm:"size:16;not null;index:agent_capability_approval_scope,priority:7" json:"status"`
 	EvidenceRef         string     `gorm:"type:text;not null" json:"evidence_ref"`
+	TaskDigest          string     `gorm:"size:64;not null;default:''" json:"-"`
+	ExpiresAt           *time.Time `gorm:"index" json:"expires_at,omitempty"`
+	ConsumedAt          *time.Time `gorm:"index" json:"consumed_at,omitempty"`
 	ApprovedAt          *time.Time `gorm:"index" json:"approved_at,omitempty"`
 	RejectedAt          *time.Time `gorm:"index" json:"rejected_at,omitempty"`
 }

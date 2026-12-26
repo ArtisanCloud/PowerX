@@ -32,6 +32,10 @@ func (m *managerImpl) SwitchVersion(ctx context.Context, id, version string, ena
 			plugin_mgr.WithPlugin(id), plugin_mgr.WithVersion(version),
 		)
 	}
+	current, hasCurrent := m.opts.Registry.Get(ctx, id)
+	if hasCurrent && current.InstallOrigin.PurchaseRequired && (!target.InstallOrigin.PurchaseRequired || !target.InstallOrigin.SameSource(current.InstallOrigin)) {
+		return plugin_mgr.Plugin{}, installConflict("PLUGIN_MARKETPLACE_PURCHASE_SOURCE_REQUIRED", "付费插件须通过原 Marketplace 来源更新")
+	}
 	if err := m.validatePluginDatabaseBinding(id, target.HostConfig); err != nil {
 		return plugin_mgr.Plugin{}, plugin_mgr.Wrap(
 			plugin_mgr.CodeConflict,
@@ -43,7 +47,7 @@ func (m *managerImpl) SwitchVersion(ctx context.Context, id, version string, ena
 	}
 
 	// 2) 如当前启用，先停
-	if cur, ok := m.opts.Registry.Get(ctx, id); ok && cur.State == plugin_mgr.StateEnabled {
+	if cur := current; hasCurrent && cur.State == plugin_mgr.StateEnabled {
 		if m.opts.TenantInstanceCount != nil {
 			count, err := m.opts.TenantInstanceCount(ctx, id)
 			if err != nil {

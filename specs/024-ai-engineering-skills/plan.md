@@ -281,6 +281,20 @@ Reference: [`docs/plan/ai_engineering/agent/agent_run_state_protocol.md`](../../
 
 目标规格、数据模型、实施顺序和验收门槛统一见 [`specs/031-agent-runtime-durable-scheduling`](../031-agent-runtime-durable-scheduling/spec.md)。Phase 22 已交付的是 UI 状态协议和当前快照，不代表 Redis RunStore、带租约的 Worker、共享模型池、跨实例恢复或归档已经完成。现有 SSE 执行入口需迁移为提交 Run 后订阅；同一消息的串行/并行任务仍归属于一个 Run。
 
+## Phase 26 – 可扩展业务任务分发（实施中）
+
+对应 US9、FR-087～096、SC-032～034。参见[主设计](../../docs/plan/ai_engineering/agent/agent_business_task_routing.md)、[合同](contracts/business-routing-contract.md)和[任务清单](tasks.md#business-routing)。
+
+| 顺序 | 交付 | 进入下一步的证据 |
+| --- | --- | --- |
+| A | 校验合同、授权范围、同步与 Worker 审批 | 三份 Schema 正反例，未授权操作零副作用 |
+| B | 注册、版本、绑定和只读决策 | 隔离租户两种入口命中同一真实查询 |
+| C | Resolver、复合计划、确认及恢复 | 失效证据、变更条件、结果未知均安全处置 |
+| D | Framework 对齐、事件与生命周期 | 跨插件、撤权、升级和回滚记录 |
+| E | [业务回复和只读补参](contracts/business-routing-contract.md#business-reply) | 同步与后台执行结果一致，历史回放不发起业务操作，未执行与查空清晰可辨 |
+
+T210～T217 已在 Core 接入[离线预检与决定校验](quickstart.md#routing-offline)、精确授权、不可变注册、只读判断、多目标执行及回复验证。现有 Session、OpenAPI 和 Proto 保持原有传输约定。运行时复用 031 持久化任务调度。隔离用例使用进程内数据、固定模型输出与测试能力，[T219](business-routing-acceptance.md#routing-live) 在隔离租户运行两个发布者的原生插件，验证安装、跨插件授权、停用、升级、原包回滚和逻辑卸载。T218 已按[Framework 021 合同与样例](../../docs/guides/develop/agent-business-routing.md#framework-routing)完成双模式隔离联测。路由发布仍由受信任的 Core 管理上下文执行，外部按钮传输和插件自助发布未开放。
+
 ## Implementation Backwrite (2026-03-19)
 
 - 已完成 `T046`：新增 `backend/internal/service/skills/lifecycle_integrity_invoke_test.go`，覆盖状态机、完整性策略、默认版本解析单元测试。
@@ -292,3 +306,7 @@ Reference: [`docs/plan/ai_engineering/agent/agent_run_state_protocol.md`](../../
 
 
 2026-10-15 T205 完成：真实 Ollama 两组材料六次请求、真实 native 插件十八次成功计算与一次 HTTP 超时、依赖/漂移/来源防伪/撤权拒绝及原件前端回归通过。本机 PostgreSQL 已集中迁移并幂等发布 V5；临时同源 Core 的真实页面得到 1.35/0.85，替换材料得到 3/0.5，完成实时展示、刷新后历史回读及 Trace 200。验收修复中文单位边界、通用原文传递、任务结果原始字节摘要和 Planner 异常协议处理；测试数据与临时进程已清理。日常 JWT 公开默认值仍须单独修复，远程部署和其他插件各自安装升级未执行；详见 [验收记录](evidence-acceptance.md)。
+
+### 业务分发持久化
+
+定义、当前指针、租户约束和[执行记录](data-model.md#routing-execution)通过 `pkg/corex/db/database/migration.go` 的 `MigrateCoreModels` 统一挂载。Agent 审批表继续由既有 `MigrateAgentModels` 注册。部署前需在获准环境验证增量迁移、有效授权范围、旧审批重新申请和回退。隔离验证只在测试内存库建表。

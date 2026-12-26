@@ -340,7 +340,13 @@ func (m *Manager) executePlanWithResults(ctx context.Context, plan, referencePla
 				})
 				traceMeta, traceSeq := m.startPlanTraceNode(egCtx, mt, plan.PlanID, task, taskKind, nodeRef, flowID, start, finalParams)
 
+				materialized := task
+				materialized.Params = finalParams
 				runOnce := func(runCtx context.Context) (*aschema.ExecutionResult, error) {
+					runCtx, checkErr := authorizePlanTask(runCtx, materialized, mt)
+					if checkErr != nil {
+						return nil, &taskGuardError{checkErr}
+					}
 					if taskKind == "workflow" {
 						return ag.Invoke(runCtx, task.FlowID, ctxVars, mt)
 					}
@@ -349,7 +355,8 @@ func (m *Manager) executePlanWithResults(ctx context.Context, plan, referencePla
 				// 执行：workflow 走 Agent；其余节点走统一节点执行器
 				attempts := 1
 				out, err := runOnce(egCtx)
-				if err != nil && planTaskFailurePolicy(task) == "retry-once" {
+				var denied *taskGuardError
+				if err != nil && !errors.As(err, &denied) && planTaskFailurePolicy(task) == "retry-once" {
 					attempts++
 					out, err = runOnce(egCtx)
 				}
@@ -368,7 +375,7 @@ func (m *Manager) executePlanWithResults(ctx context.Context, plan, referencePla
 					})
 					m.failPlanTraceNode(egCtx, traceMeta, traceSeq, task, taskKind, nodeRef, start, err)
 					policy := planTaskFailurePolicy(task)
-					if policy == "continue" {
+					if policy == "continue" && !errors.As(err, &denied) {
 						stageOut[i] = &aschema.ExecutionResult{
 							Success: false,
 							StepID:  task.TaskID,
@@ -945,6 +952,9 @@ func (m *Manager) executeToolingTask(ctx context.Context, t flowschema.PlanTask,
 	in.Context["plan_id"] = in.PlanID
 	in.Context["node_id"] = in.NodeID
 	in.Context["capability_id"] = in.CapabilityID
+	if id := asUint64(mt.Metadata["agent_id"]); id != 0 {
+		in.Context["agent_id"] = id
+	}
 	out, err := inv(ctx, in)
 	if err != nil {
 		return nil, err

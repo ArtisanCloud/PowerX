@@ -23,6 +23,10 @@ func optionalInvocation(in InvocationAuditInput) bool {
 	if err != nil || tenant == uuid.Nil || tenant.String() != in.TenantUUID {
 		return false
 	}
+	if in.CapabilityID == realtimeStreamID {
+		end, ok := in.ResponsePayload["stream_end"].(subscriptionEnd)
+		return ok && (end == "reconnect" || end == "caller_canceled")
+	}
 	if in.CapabilityID == "com.corex.iam.identity_context.service_read" {
 		return in.verifiedIdentityRead
 	}

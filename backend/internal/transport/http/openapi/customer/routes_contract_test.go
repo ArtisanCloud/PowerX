@@ -1,7 +1,9 @@
 package customer
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -18,6 +20,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/bcrypt"
 	"gorm.io/datatypes"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -108,11 +111,73 @@ func membershipTestDB(t *testing.T) *gorm.DB {
 }
 func seedMembershipAuthorization(t *testing.T, db *gorm.DB, granted bool) {
 	t.Helper()
-	require.NoError(t, db.Create(&capmodels.CapabilityRecord{CapabilityID: customersvc.CustomerMembershipsDelegatedReadCapabilityID, PluginID: "com.corex", PluginVersion: "1", Title: "membership", CapabilitiesHash: "membership", ProtocolHash: "membership", Status: "published"}).Error)
-	require.NoError(t, db.Create(&capmodels.CapabilityRegistration{CapabilityID: customersvc.CustomerMembershipsDelegatedReadCapabilityID, TenantUUID: membershipTenant, ContractRef: "test", Status: "published", Version: 1, RoutingPolicyID: uuid.New()}).Error)
+	seedCustomerCapability(t, db, customersvc.CustomerMembershipsDelegatedReadCapabilityID, granted)
+}
+func seedCustomerCapability(t *testing.T, db *gorm.DB, capability string, granted bool) {
+	t.Helper()
+	require.NoError(t, db.Create(&capmodels.CapabilityRecord{CapabilityID: capability, PluginID: "com.corex", PluginVersion: "1", Title: "membership", CapabilitiesHash: "membership", ProtocolHash: "membership", Status: "published"}).Error)
+	require.NoError(t, db.Create(&capmodels.CapabilityRegistration{CapabilityID: capability, TenantUUID: membershipTenant, ContractRef: "test", Status: "published", Version: 1, RoutingPolicyID: uuid.New()}).Error)
 	allowed := `[]`
 	if granted {
-		allowed = `["com.corex.customer.memberships.delegated_read"]`
+		encoded, err := json.Marshal([]string{capability})
+		require.NoError(t, err)
+		allowed = string(encoded)
 	}
 	require.NoError(t, db.Create(&settingmodel.PluginInstanceConfig{TenantUUID: membershipTenant, PluginID: "com.powerx.plugins.scrm", Key: "auth.credentials", Enabled: true, ValueJSON: datatypes.JSON([]byte(`{"allowed_capabilities":` + allowed + `}`))}).Error)
+}
+
+func TestTenantPasswordLoginReturnsExistingCustomerAndAuditsOnlyIdentifier(t *testing.T) {
+	db := membershipTestDB(t)
+	seedCustomerCapability(t, db, "com.corex.customer.auth.login", true)
+	for _, ddl := range []string{
+		`CREATE TABLE main.customer_auth_identities (id INTEGER PRIMARY KEY, deleted_at DATETIME, customer_uuid TEXT, provider TEXT, email TEXT, status TEXT, password_hash TEXT)`,
+		`CREATE TABLE main.customer_login_events (id INTEGER PRIMARY KEY, created_at DATETIME, updated_at DATETIME, deleted_at DATETIME, tenant_uuid TEXT, customer_uuid TEXT, identity_provider TEXT, plugin_id TEXT, channel TEXT, identifier_hash TEXT, event_type TEXT, ok BOOLEAN, error_code TEXT, ip TEXT, user_agent TEXT, trace_id TEXT, metadata TEXT)`,
+	} {
+		require.NoError(t, db.Exec(ddl).Error)
+	}
+	require.NoError(t, db.Exec(`INSERT INTO customer_accounts(uuid,status) VALUES(?, 'active')`, membershipCustomer).Error)
+	member := uuid.NewString()
+	require.NoError(t, db.Exec(`INSERT INTO customer_tenant_memberships(uuid,tenant_uuid,customer_uuid,status,source,roles,scopes) VALUES(?,?,?,'active','fixture','[]','[]')`, member, membershipTenant, membershipCustomer).Error)
+	hash, err := bcrypt.GenerateFromPassword([]byte("fixture password"), bcrypt.MinCost)
+	require.NoError(t, err)
+	require.NoError(t, db.Exec(`INSERT INTO customer_auth_identities(customer_uuid,provider,email,status,password_hash) VALUES(?,'email','user@example.test','active',?)`, membershipCustomer, string(hash)).Error)
+	tokens := customersvc.NewCustomerTokenService(db, []byte("fixture-signing-key"), "customer-test", time.Minute)
+	h := &handler{memberships: customersvc.NewMembershipService(db), tokens: tokens, auth: customersvc.NewCustomerAuthService(db, tokens)}
+	claims := &reqctx.CoreXClaims{TenantUUID: membershipTenant, PluginID: "com.powerx.plugins.scrm", RegisteredClaims: jwt.RegisteredClaims{Issuer: "powerx-sts", Audience: jwt.ClaimStrings{"powerx:api"}}}
+	engine := gin.New()
+	const route = "/api/v1/tenant/customer/auth/login"
+	engine.POST(route, func(c *gin.Context) {
+		c.Request = c.Request.WithContext(reqctx.WithClaims(c.Request.Context(), claims))
+		h.login(c)
+	})
+	for _, attempt := range []struct {
+		password string
+		want     int
+	}{{"wrong", 401}, {"fixture password", 200}} {
+		payload, err := json.Marshal(gin.H{"channel": "email_password", "credential": gin.H{"type": "email_password", "identifier": "User@example.test", "value": attempt.password}})
+		require.NoError(t, err)
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, route, bytes.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		engine.ServeHTTP(rec, req)
+		require.Equal(t, attempt.want, rec.Code)
+		if attempt.want == 200 {
+			var result struct {
+				Data struct {
+					Token   string                 `json:"access_token"`
+					Context customersvc.Membership `json:"context"`
+				} `json:"data"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
+			require.Equal(t, member, result.Data.Context.MembershipUUID)
+			verified, err := tokens.Validate(context.Background(), result.Data.Token)
+			require.NoError(t, err)
+			require.Equal(t, membershipCustomer, verified.CustomerUUID)
+		}
+	}
+	var audits []string
+	require.NoError(t, db.Table("customer_login_events").Order("id").Pluck("identifier_hash", &audits).Error)
+	require.Len(t, audits, 2)
+	require.NotEmpty(t, audits[0])
+	require.Equal(t, audits[0], audits[1])
 }

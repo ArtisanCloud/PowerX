@@ -148,4 +148,39 @@ describe("session workspace isolation", () => {
       "agent.chat.sessionScopeMismatch",
     );
   });
+
+  it("reads old records without replacing the active team, its selected chat or its agent", async () => {
+    const scope = ref<ChatSessionScope>({ sessionType: "team", teamId: "3" });
+    const chat = useChatSessions({ scope });
+    chat.selectSession("leader", 88);
+    const store = useAgentSessionStore();
+    const history = useChatSessions({
+      scope: ref<ChatSessionScope>({ sessionType: "legacy" }),
+      activateScope: false,
+    });
+    expect(api.get).not.toHaveBeenCalled();
+    api.get.mockResolvedValueOnce({
+      code: 200,
+      data: { items: [{ id: 19, sessionType: "legacy" }, { id: 88, sessionType: "team", teamId: 3 }] },
+    }).mockResolvedValueOnce({
+      code: 200,
+      data: { items: [{ id: 191, sessionId: 19, role: "user", content: "earlier" }] },
+    });
+    await history.listSessions("leader", true);
+    expect(history.sessionsByAgent.value.leader?.map((s) => s.id)).toEqual([19]);
+    expect(await history.loadSessionMessages(19, true)).toMatchObject([{ content: "earlier" }]);
+    for (const [, options] of api.get.mock.calls) {
+      expect(options.params.session_type).toBe("legacy");
+      expect(options.params).not.toHaveProperty("team_id");
+      expect(options.useGlobalLoading).toBe(false);
+    }
+    expect(store.activeScopeKey).toBe(chat.scopeKey.value);
+    expect(store.currentAgentId).toBe("leader");
+    expect(store.currentSessionId).toBe(88);
+    expect(store.sessionsByAgent).toEqual({});
+    expect(history.getLastSelectedAgentId()).toBeNull();
+    expect(api.post).not.toHaveBeenCalled();
+    expect(api.patch).not.toHaveBeenCalled();
+    expect(api.delete).not.toHaveBeenCalled();
+  });
 });

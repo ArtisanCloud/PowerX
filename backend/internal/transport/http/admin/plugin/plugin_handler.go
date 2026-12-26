@@ -14,6 +14,7 @@ import (
 	pmimplnotify "github.com/ArtisanCloud/PowerX/internal/infra/plugin/manager/notify"
 	"github.com/ArtisanCloud/PowerX/internal/infra/plugin/manager/supervisor"
 	pluginservice "github.com/ArtisanCloud/PowerX/internal/service/plugin"
+	marketsvc "github.com/ArtisanCloud/PowerX/internal/service/plugin_marketplace"
 	reposetting "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/setting"
 	dtoRequest "github.com/ArtisanCloud/PowerX/pkg/dto"
 	pluginDto "github.com/ArtisanCloud/PowerX/pkg/dto/plugin_mgr"
@@ -143,6 +144,12 @@ func PluginEnableHandler(deps *shared.Deps) gin.HandlerFunc {
 		tenantUUID := optionalTenantContext(c)
 		if deps.PluginMarketplace != nil {
 			if current, err := mgr.Get(ctx, id); err == nil {
+				if tenantUUID != "" {
+					if err := deps.PluginMarketplace.RequireEntitlement(ctx, tenantUUID, current); err != nil {
+						dtoRequest.RespondErrorFrom(c, err)
+						return
+					}
+				}
 				defer func() {
 					logMarketplaceReportError(ctx, deps.PluginMarketplace.RecordPluginEnableResult(current, tenantUUID, c.Writer.Status() < 400))
 				}()
@@ -157,6 +164,11 @@ func PluginEnableHandler(deps *shared.Deps) gin.HandlerFunc {
 		}
 		c.Request = c.Request.WithContext(ctx)
 		if err := enablePluginForCurrentTenantIfPresent(c, deps, id); err != nil {
+			switch dtoRequest.CodeOf(err) {
+			case "plugin_purchase_required", "plugin_entitlement_inactive", "plugin_purchase_unavailable":
+				dtoRequest.RespondErrorFrom(c, err)
+				return
+			}
 			dtoRequest.ResponseError(c, http.StatusInternalServerError, "启用插件失败：租户插件启用失败", err)
 			return
 		}
@@ -214,12 +226,16 @@ func ensureEnabledTenantEventFabricTopics(c *gin.Context, deps *shared.Deps, plu
 		return 0, err
 	}
 	seeded := 0
+	currentTenant := optionalTenantContext(c)
 	for _, binding := range bindings {
 		tenantUUID := strings.TrimSpace(binding.TenantUUID)
 		if tenantUUID == "" {
 			return seeded, fmt.Errorf("empty tenant uuid for plugin %s", pluginID)
 		}
 		if err := ensureTenantEventFabricTopics(c, deps, tenantUUID, pluginID); err != nil {
+			if tenantUUID != currentTenant && marketsvc.PurchaseDenied(err) {
+				continue
+			}
 			return seeded, err
 		}
 		seeded++

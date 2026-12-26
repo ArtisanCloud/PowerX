@@ -74,21 +74,22 @@ func (p ProviderIdentity) SameProvider(other ProviderIdentity) bool {
 
 // InstallOrigin 是版本级来源凭据；老记录没有来源时必须保持 unknown。
 type InstallOrigin struct {
-	Type     string `json:"type"`
-	SourceID string `json:"source_id,omitempty"`
-	Channel  string `json:"channel,omitempty"`
-	SHA256   string `json:"sha256,omitempty"`
-	OS       string `json:"os,omitempty"`
-	Arch     string `json:"arch,omitempty"`
+	Type             string `json:"type"`
+	SourceID         string `json:"source_id,omitempty"`
+	Channel          string `json:"channel,omitempty"`
+	SHA256           string `json:"sha256,omitempty"`
+	OS               string `json:"os,omitempty"`
+	Arch             string `json:"arch,omitempty"`
+	PurchaseRequired bool   `json:"purchase_required,omitempty"`
 }
 
 // Normalized 将缺失或无法确认的来源明确表示为 unknown。
 func (o InstallOrigin) Normalized() InstallOrigin {
 	if o.Type != "local" && o.Type != "marketplace" {
-		return InstallOrigin{Type: "unknown"}
+		return InstallOrigin{Type: "unknown", PurchaseRequired: o.PurchaseRequired}
 	}
 	if o.Type == "marketplace" && o.SourceID == "" {
-		return InstallOrigin{Type: "unknown"}
+		return InstallOrigin{Type: "unknown", PurchaseRequired: o.PurchaseRequired}
 	}
 	if o.Type == "local" {
 		o.SourceID = "local"
@@ -187,6 +188,8 @@ const (
 
 // 运行期模型（用于对外返回）
 type Plugin struct {
+	// ActivationID 只用于宿主内部区分两次启用，不代替安装修订或对外授权。
+	ActivationID              string                            `json:"-" yaml:"-"`
 	DataLifecycle             map[string]DatasetObservationSpec `json:"-"`
 	NotificationPresentations []NotificationPresentationSpec    `json:"notification_presentations,omitempty"`
 	Provider                  ProviderIdentity                  `json:"provider"`

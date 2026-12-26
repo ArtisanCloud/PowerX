@@ -140,3 +140,10 @@ func (r *ProviderProfileRepository) UpdateHealthScore(ctx context.Context, id uu
 		Where("uuid = ?", id).
 		Update("health_score", score).Error
 }
+
+// QuotaTargets exposes only the UUID and display name of this tenant's cost scopes.
+func (r *ProviderProfileRepository) QuotaTargets(ctx context.Context, env, tenant string) ([]model.ProviderProfile, error) {
+	var rows []model.ProviderProfile
+	err := r.db.WithContext(ctx).Select("uuid", "name").Where("env = ? AND tenant_uuid = ?", env, tenant).Order("name").Find(&rows).Error
+	return rows, err
+}

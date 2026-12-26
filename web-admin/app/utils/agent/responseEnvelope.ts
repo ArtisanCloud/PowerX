@@ -2,6 +2,7 @@ export type AgentResponseDatum = { key: string; label: string; value: string; un
 export type AgentResponseCalculation = { uuid: string; tool_key: string; tool_version: string; display_value: string; request: { key: string; label: string; expression: string }; operands: Record<string, AgentResponseDatum> }
 export type AgentResponseEnvelopeV4 = {
   schema: 'powerx.agent.response/v4'
+  source_digest?: string
   kind: string
   outcome: 'completed' | 'needs_action' | 'blocked' | 'failed'
   presentation: {

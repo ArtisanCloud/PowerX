@@ -2,13 +2,14 @@ package bootstrap
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 
 	"github.com/ArtisanCloud/PowerX/config"
 	"github.com/ArtisanCloud/PowerX/internal/app/shared"
 	notify "github.com/ArtisanCloud/PowerX/internal/infra/plugin/manager/notify"
-	pluginservice "github.com/ArtisanCloud/PowerX/internal/service/plugin"
 	install "github.com/ArtisanCloud/PowerX/internal/service/plugin_install"
+	marketsvc "github.com/ArtisanCloud/PowerX/internal/service/plugin_marketplace"
 	iam "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/iam"
 	tenant "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/tenant"
 	setting "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/setting"
@@ -23,7 +24,8 @@ func configurePluginInstallations(ctx context.Context, deps *shared.Deps, cfg *c
 		return
 	}
 	svc, e := install.NewService(deps.DB, install.Options{
-		Disabled: config.BackgroundWorkersDisabled(cfg), RequireWorker: true,
+		PackageInbox: os.Getenv("POWERX_PLUGIN_INSTALL_INBOX"),
+		Disabled:     config.BackgroundWorkersDisabled(cfg), RequireWorker: true,
 		Root: filepath.Join(filepath.Dir(abs(cfg.Plugin.InstalledDir)), "install-tasks"), InstanceID: cfg.EnvironmentID, Secret: []byte(cfg.Server.SecretKey), Queue: deps.EventFabric.StreamTasks, Manager: mgr,
 		Authorize: func(run context.Context, tenantUUID string, actor uint64) error {
 			var user iam.User
@@ -41,7 +43,7 @@ func configurePluginInstallations(ctx context.Context, deps *shared.Deps, cfg *c
 			return nil
 		},
 		Finalize: func(run context.Context, tenantUUID string, p pm.Plugin) error {
-			svc := pluginservice.NewTenantPluginInstanceService(deps.DB).WithEventFabricNamespaceOwners(cfg.Plugin.EventFabricNamespaceOwners)
+			svc := deps.TenantPluginService().WithEventFabricNamespaceOwners(cfg.Plugin.EventFabricNamespaceOwners)
 			_, cid, secret, e := svc.Enable(run, tenantUUID, p, nil)
 			if e != nil {
 				return e
@@ -54,7 +56,13 @@ func configurePluginInstallations(ctx context.Context, deps *shared.Deps, cfg *c
 				return e
 			}
 			for _, binding := range bindings {
+				if binding.TenantUUID == tenantUUID {
+					continue
+				}
 				if _, _, _, e := svc.Enable(run, binding.TenantUUID, p, nil); e != nil {
+					if marketsvc.PurchaseDenied(e) {
+						continue
+					}
 					return e
 				}
 			}

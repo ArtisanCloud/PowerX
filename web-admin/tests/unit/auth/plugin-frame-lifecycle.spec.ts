@@ -117,6 +117,7 @@ describe('plugin frame lifecycle',()=>{
   it('captures the deep link once instead of navigating by document src',async()=>{
     const route=reactive({params:{pluginId:'com.powerx.plugins.ai-craft'},fullPath:'/_p/com.powerx.plugins.ai-craft/admin/current?q=1#part'});
     vi.stubGlobal('useRoute',()=>route);vi.stubGlobal('computed', (await import('vue')).computed);
+    vi.stubGlobal('useRouter', () => ({ currentRoute: { value: route }, push: vi.fn() }));
     wrapper=mount(PluginPage,{global:{stubs:{PluginWebView:{props:['src','navigatePath','pluginId'],template:'<div :data-src="src" :data-path="navigatePath" />'}}}});
     const src=wrapper.find('div').attributes('data-src');route.fullPath='/_p/com.powerx.plugins.ai-craft/admin/other?q=2';await nextTick();
     expect(wrapper.find('div').attributes('data-src')).toBe(src);expect(wrapper.find('div').attributes('data-path')).toBe('/other?q=2');

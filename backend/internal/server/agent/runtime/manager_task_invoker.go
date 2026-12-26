@@ -29,6 +29,17 @@ func (m *ManagerTaskInvoker) InvokeTask(ctx context.Context, plan flowschema.Exe
 	if len(parts) != 4 || parts[0] != "agent" || parts[3] != taskID {
 		return nil, agent_run.ErrInvalid
 	}
+	if strings.HasPrefix(plan.PlanID, routePlanPrefix) {
+		if parts[2] != "1" {
+			return nil, agent_run.ErrInvalid
+		}
+		return invokeBusinessTask(ctx, m.Manager, plan, parts[1], taskID)
+	}
+	for _, task := range plan.Tasks {
+		if task.NodeRef == routeGoalRef || task.NodeRef == routeReplyRef || task.NodeRef == routeStateRef {
+			return nil, agent_run.ErrInvalid
+		}
+	}
 	plan.Tasks = append([]flowschema.PlanTask(nil), plan.Tasks...)
 	var selected flowschema.PlanTask
 	for i, task := range plan.Tasks {

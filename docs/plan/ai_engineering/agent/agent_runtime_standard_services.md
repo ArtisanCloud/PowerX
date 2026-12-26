@@ -75,6 +75,16 @@ ContextService 输出的是 `context_ref/context_package`，Skill 可以读取�
 
 它不允许 Agent 直接查询任意表、读取任意文件路径或访问插件私有 URL。
 
+### 2.2.2 业务任务分发服务（目标职责）
+
+| 职责 | 输入 | 输出与限制 |
+| --- | --- | --- |
+| 路由注册 | 已认证的来源、版本化定义、依赖 | 只发布校验通过的不可变版本 |
+| 路由解析 | 已限定范围的资源快照、动作或语义目标 | 每个目标一份决定，可调用受控只读 Resolver |
+| 策略合并 | 分类、目标、平台与租户限制 | 最低风险、确认、审批和拒绝原因，执行前仍要实时复核 |
+
+这些职责可由现有 Controller 组合实现。服务内部读取可信上下文，禁止让调用方传入可执行端点。见 [v1 合同](../../../../specs/024-ai-engineering-skills/contracts/business-routing-contract.md)。
+
 ### 2.3 SkillStateService
 
 负责保存 Skill 在某个 Agent session 内的工作状态。它是多轮任务参数收集、确认、恢复和执行状态的权威通用服务。

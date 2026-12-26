@@ -11,7 +11,7 @@
             alt=""
             class="w-12 h-12 object-cover"
             @error="handleImageError"
-          />
+          >
           <UIcon
             v-else
             name="i-heroicons-puzzle-piece-20-solid"
@@ -132,7 +132,7 @@
           <div class="text-sm text-[var(--text-secondary)] space-y-2">
             <div>
               系统启用：<UBadge
-                :color="sysEnabled ? 'green' : 'neutral'"
+                :color="sysEnabled ? 'success' : 'neutral'"
                 size="xs"
                 >{{ sysEnabled ? "是" : "否" }}</UBadge
               >
@@ -226,7 +226,7 @@
           <div class="text-sm text-[var(--text-secondary)] space-y-2">
             <div>
               订阅：
-              <UBadge :color="tenantEnabled ? 'green' : 'neutral'" size="xs">{{
+              <UBadge :color="tenantEnabled ? 'success' : 'neutral'" size="xs">{{
                 tenantEnabled ? "已订阅" : "未订阅"
               }}</UBadge>
             </div>
@@ -289,8 +289,7 @@
 
     <!-- 安装对话框 -->
     <InstallDialog
-      :model-value="installOpen"
-      @update:modelValue="(v) => (installOpen.value = v)"
+      v-model="installOpen"
       :plugin="plugin"
       @installed="onInstalled"
     />
@@ -411,7 +410,7 @@
                     <td class="px-3 py-2">
                       <UCheckbox
                         :model-value="selectedDrainEventTaskIDs.has(Number(task.id))"
-                        @update:modelValue="(checked) => toggleDrainEventTask(task.id, Boolean(checked))"
+                        @update:model-value="(checked) => toggleDrainEventTask(task.id, Boolean(checked))"
                       />
                     </td>
                     <td class="px-3 py-2 font-mono">{{ task.id || task.task_id }}</td>
@@ -468,7 +467,7 @@
                     <td class="px-3 py-2">
                       <UCheckbox
                         :model-value="selectedDrainSchedulerJobUUIDs.has(String(job.uuid || ''))"
-                        @update:modelValue="(checked) => toggleDrainSchedulerJob(job.uuid, Boolean(checked))"
+                        @update:model-value="(checked) => toggleDrainSchedulerJob(job.uuid, Boolean(checked))"
                       />
                     </td>
                     <td class="px-3 py-2 font-mono">{{ job.uuid || "-" }}</td>
@@ -500,14 +499,9 @@
   </div>
 </template>
 
-<script lang="ts">
-const pluginDetailMetaRefreshPromises = new Map<string, Promise<void>>();
-const pluginDetailLifecycleRefreshPromises = new Map<string, Promise<void>>();
-const pluginDetailLastLifecycleRefreshAt = new Map<string, number>();
-const pluginDetailDrainNotificationState = new Map<string, { key: string; at: number }>();
-</script>
-
 <script setup lang="ts">
+import type { DrainBlocker, DrainSummary, PluginDrainJob } from "~/composables/api/services/adminPluginsService";
+import { installErrorMessage } from "~/utils/plugin-install-recovery";
 import InstallDialog from "~/components/plugins/InstallDialog.vue";
 import type { MarketplacePlugin } from "~/components/plugins/PluginCard.vue";
 import { useUserStore } from "~/stores/user";
@@ -541,8 +535,8 @@ const currentVersion = ref<string>("");
 const tenantEnabled = ref<boolean>(false);
 const tenantStatus = ref<string>("");
 const clientId = ref<string>("");
-const drainJobs = ref<any[]>([]);
-const pendingStopDrainJob = ref<any | null>(null);
+type LifecycleNotification = PluginDrainJob & { kind?: string; purge?: boolean };
+const drainJobs = ref<PluginDrainJob[]>([]);
 
 const showSecret = ref(false);
 const oneTimeSecret = ref<string>("");
@@ -552,8 +546,8 @@ const loadingDrainBlockers = ref(false);
 const cancellingDrainBlockers = ref(false);
 const selectedDrainEventTaskIDs = ref<Set<number>>(new Set());
 const selectedDrainSchedulerJobUUIDs = ref<Set<string>>(new Set());
-const drainBlockerEventTaskRows = ref<any[]>([]);
-const drainBlockerSchedulerJobRows = ref<any[]>([]);
+const drainBlockerEventTaskRows = ref<DrainBlocker[]>([]);
+const drainBlockerSchedulerJobRows = ref<DrainBlocker[]>([]);
 const eventTaskPagination = reactive({
   page: 1,
   pageSize: 20,
@@ -587,12 +581,12 @@ const DRAIN_TERMINAL_JOB_STATUSES = new Set([
   "canceled",
 ]);
 
-function normalizeDrainJobStatus(job: any) {
+function normalizeDrainJobStatus(job: PluginDrainJob) {
   return String(job?.status || "").toLowerCase();
 }
 
 const blockingDrainJob = computed(() =>
-  drainJobs.value.find((job: any) => {
+  drainJobs.value.find((job) => {
     const status = normalizeDrainJobStatus(job);
     return DRAIN_ACTIVE_JOB_STATUSES.has(status) || DRAIN_READY_JOB_STATUSES.has(status);
   }) || null
@@ -602,7 +596,7 @@ const currentDrainJob = computed(() => {
   return blockingDrainJob.value || latestDrainJob.value || null;
 });
 const currentOperationalDrainJob = computed(() => blockingDrainJob.value || null);
-const drainBlockerData = computed(() => {
+const drainBlockerData = computed<DrainSummary | null>(() => {
   const summary = currentDrainJob.value?.last_blocker_summary || currentDrainJob.value?.LastBlockerSummary;
   if (summary && typeof summary === "object") return summary;
   const raw = currentDrainJob.value?.last_blocker_json || currentDrainJob.value?.LastBlockerJSON;
@@ -662,7 +656,6 @@ const drainBlockerRecommendation = computed(() => {
   }
   return "当前没有检测到阻断任务。";
 });
-const normalizedTenantStatus = computed(() => (tenantStatus.value || "").toLowerCase());
 const normalizedDrainJobStatus = computed(() =>
   String(currentDrainJob.value?.status || "").toLowerCase()
 );
@@ -748,10 +741,10 @@ const tenantStatusBadge = computed(() => {
   if (DRAIN_ACTIVE_TENANT_STATUSES.has(status)) {
     return { label: status, color: "warning" as const };
   }
-  return { label: status, color: tenantEnabled.value ? ("green" as const) : ("neutral" as const) };
+  return { label: status, color: tenantEnabled.value ? ("success" as const) : ("neutral" as const) };
 });
 
-function safeParseJSON(value: string) {
+function safeParseJSON(value: string): DrainSummary | null {
   try {
     return JSON.parse(value);
   } catch {
@@ -759,7 +752,7 @@ function safeParseJSON(value: string) {
   }
 }
 
-function toggleDrainEventTask(taskID: any, checked: boolean) {
+function toggleDrainEventTask(taskID: unknown, checked: boolean) {
   const id = Number(taskID);
   if (!Number.isFinite(id) || id <= 0) return;
   const next = new Set(selectedDrainEventTaskIDs.value);
@@ -768,7 +761,7 @@ function toggleDrainEventTask(taskID: any, checked: boolean) {
   selectedDrainEventTaskIDs.value = next;
 }
 
-function toggleDrainSchedulerJob(jobUUID: any, checked: boolean) {
+function toggleDrainSchedulerJob(jobUUID: unknown, checked: boolean) {
   const uuid = String(jobUUID || "").trim();
   if (!uuid) return;
   const next = new Set(selectedDrainSchedulerJobUUIDs.value);
@@ -781,7 +774,7 @@ function selectCurrentDrainBlockerPage(kind?: "event_task" | "scheduler_job") {
   if (!kind || kind === "event_task") {
     const next = new Set(selectedDrainEventTaskIDs.value);
     drainBlockerEventTasks.value
-      .map((task: any) => Number(task.id))
+      .map((task) => Number(task.id))
       .filter((taskID: number) => Number.isFinite(taskID) && taskID > 0)
       .forEach((taskID: number) => next.add(taskID));
     selectedDrainEventTaskIDs.value = next;
@@ -789,7 +782,7 @@ function selectCurrentDrainBlockerPage(kind?: "event_task" | "scheduler_job") {
   if (!kind || kind === "scheduler_job") {
     const next = new Set(selectedDrainSchedulerJobUUIDs.value);
     drainBlockerSchedulerJobs.value
-      .map((job: any) => String(job.uuid || "").trim())
+      .map((job) => String(job.uuid || "").trim())
       .filter(Boolean)
       .forEach((jobUUID: string) => next.add(jobUUID));
     selectedDrainSchedulerJobUUIDs.value = next;
@@ -841,7 +834,7 @@ async function loadDrainBlockers(kind: "event_task" | "scheduler_job") {
     );
     const svc = useAdminPluginsService();
     const pagination = kind === "event_task" ? eventTaskPagination : schedulerJobPagination;
-    const resp: any = await svc.listDrainBlockers(id.value, {
+    const resp = await svc.listDrainBlockers(id.value, {
       kind,
       page: pagination.page,
       page_size: pagination.pageSize,
@@ -860,7 +853,7 @@ async function loadDrainBlockers(kind: "event_task" | "scheduler_job") {
     console.error("load drain blockers failed:", err);
     toast.add({
       title: "加载阻断任务失败",
-      description: err?.message || String(err),
+      description: installErrorMessage(err) || String(err),
       color: "error",
       icon: "i-heroicons-exclamation-triangle",
     });
@@ -873,8 +866,9 @@ async function refreshStatus() {
       "~/composables/api/services/adminPluginsService"
     );
     const svc = useAdminPluginsService();
-    const s: any = await svc.status(id.value);
-    sysStatus.value = typeof s === "string" ? s : s?.state || s?.status || "";
+    const status = await svc.status(id.value);
+    const s = typeof status === "string" ? { state: status } : status;
+    sysStatus.value = s?.state || s?.status || "";
     currentVersion.value = typeof s?.version === "string" ? s.version : "";
     // 优先后端字段，其次根据状态推断：仅 enabled/running 视为启用，installed/default 视为未启用
     if (s?.enabled !== undefined) {
@@ -885,6 +879,7 @@ async function refreshStatus() {
       const st = (sysStatus.value || "").toLowerCase();
       sysEnabled.value = st === "enabled" || st === "running" || st === "active";
     }
+    return sysEnabled.value;
   } catch (e) {
     console.warn("load status failed:", e);
   }
@@ -925,10 +920,11 @@ async function toggleEnable() {
         });
         if (!ok) return;
         const job = await createDrainJobForPurpose("disable");
-        pendingStopDrainJob.value = job;
         await refreshLatestDrainJobProgress();
         await refreshDrainJobs();
-        const stopDrainStatus = String(job?.status || pendingStopDrainJob.value?.status || currentOperationalDrainJob.value?.status || "").toLowerCase();
+        const jobID = String(job?.job_id || job?.id || "");
+        const refreshed = jobID && drainJobs.value.find(row => String(row.job_id || row.id) === jobID);
+        const stopDrainStatus = normalizeDrainJobStatus(refreshed || job);
         if (!DRAIN_READY_JOB_STATUSES.has(stopDrainStatus)) {
           toast.add({
             title: "等待 drain 完成",
@@ -958,7 +954,6 @@ async function toggleEnable() {
       });
       if (!ok) return;
       await svc.disable(id.value);
-      pendingStopDrainJob.value = null;
     } else {
       if (isReadyForFinalUninstall.value) {
         const { useConfirm } = await import("~/composables/useConfirm");
@@ -973,21 +968,35 @@ async function toggleEnable() {
         });
         if (!ok) return;
       }
-      // 启用：先提示，再调用接口并轮询状态
+      const restoring = isReadyForFinalUninstall.value;
       const pending = toast.add({
-        title: isReadyForFinalUninstall.value ? "正在恢复启用插件…" : "正在启用插件…",
+        title: restoring ? "正在恢复启用插件…" : "正在启用插件…",
         color: "info",
         icon: "i-heroicons-arrow-path",
-        timeout: 0,
+        duration: 0,
       });
-      await svc.enable(id.value);
-      await pollStatusUntil(true);
-      toast.remove(pending.id);
-      toast.add({
-        title: isReadyForFinalUninstall.value ? "插件已恢复启用" : "插件已启用",
-        color: "success",
-        icon: "i-heroicons-check-circle",
-      });
+      let confirmed: boolean | undefined;
+      try {
+        await svc.enable(id.value);
+        confirmed = await refreshPluginLifecycleState({ force: true });
+      } finally {
+        toast.remove(pending.id);
+      }
+      menuRefreshToken.value += 1;
+      if (confirmed) {
+        toast.add({
+          title: restoring ? "插件已恢复启用" : "插件已启用",
+          color: "success",
+          icon: "i-heroicons-check-circle",
+        });
+      } else {
+        toast.add({
+          title: "启用请求已提交，暂未确认运行状态，请刷新核对",
+          color: "warning",
+          icon: "i-heroicons-exclamation-triangle",
+        });
+      }
+      return;
     }
 
     menuRefreshToken.value += 1;
@@ -1005,25 +1014,15 @@ async function toggleEnable() {
     }
     toast.add({
       title: "操作失败",
-      description: e?.message || String(e),
+      description: installErrorMessage(e) || String(e),
       color: "error",
     });
   }
 }
 
-async function pollStatusUntil(targetEnabled: boolean, maxAttempts = 15, delayMs = 2000) {
-  for (let i = 0; i < maxAttempts; i++) {
-    await refreshStatus();
-    const ok = targetEnabled ? sysEnabled.value : !sysEnabled.value;
-    if (ok) return;
-    await new Promise((res) => setTimeout(res, delayMs));
-  }
-}
-
 let unsubscribePluginLifecycleNotification: (() => void) | null = null;
-let lastDrainNotificationKey = "";
 
-function upsertDrainJob(raw: any) {
+function upsertDrainJob(raw: PluginDrainJob) {
   if (!raw || typeof raw !== "object") return;
   const jobID = String(raw.job_id || raw.id || "").trim();
   if (!jobID) return;
@@ -1033,14 +1032,14 @@ function upsertDrainJob(raw: any) {
     plugin_id: String(raw.plugin_id || id.value || "").trim(),
     status: String(raw.status || "").trim(),
   };
-  const rows = drainJobs.value.filter((job: any) => {
+  const rows = drainJobs.value.filter((job) => {
     const existingJobID = String(job?.job_id || job?.id || "").trim();
     return existingJobID !== jobID;
   });
   drainJobs.value = [next, ...rows];
 }
 
-function applyDrainStatusNotification(payload: any) {
+function applyDrainStatusNotification(payload: LifecycleNotification) {
   const pluginID = id.value;
   const status = String(payload?.status || "").trim();
   const jobID = String(payload?.job_id || "").trim();
@@ -1050,7 +1049,6 @@ function applyDrainStatusNotification(payload: any) {
   const globalState = pluginDetailDrainNotificationState.get(pluginID);
   if (globalState?.key === key && now - globalState.at < 60_000) return;
   pluginDetailDrainNotificationState.set(pluginID, { key, at: now });
-  lastDrainNotificationKey = key;
   upsertDrainJob({
     job_id: jobID,
     plugin_id: pluginID,
@@ -1061,7 +1059,7 @@ function applyDrainStatusNotification(payload: any) {
   });
 }
 
-async function applyUninstallStatusNotification(payload: any) {
+async function applyUninstallStatusNotification(payload: LifecycleNotification) {
   const pluginID = String(payload?.plugin_id || "").trim();
   const status = String(payload?.status || "").trim();
   if (!pluginID || pluginID !== id.value || status !== "completed") return;
@@ -1079,7 +1077,7 @@ async function applyUninstallStatusNotification(payload: any) {
 onMounted(async () => {
   await loadPluginMeta({ updateDetail: true });
   await refreshPluginLifecycleState({ refreshMeta: false });
-  unsubscribePluginLifecycleNotification = wsBus.subscribe("_topic.system.notification", async (payload: any) => {
+  unsubscribePluginLifecycleNotification = wsBus.subscribe("_topic.system.notification", async (payload: LifecycleNotification) => {
     if (!payload) return;
     const pluginID = String(payload.plugin_id || "").trim();
     if (pluginID !== id.value) return;
@@ -1112,7 +1110,7 @@ async function loadPluginMeta(options?: { updateDetail?: boolean }) {
     const svc = useAdminPluginsService();
     const list = await svc.getMarketplace();
     const item = Array.isArray(list)
-      ? (list as any[]).find(
+      ? list.find(
           (p) => String(p.id || p.slug || p.name || "") === id.value
         )
       : undefined;
@@ -1131,9 +1129,9 @@ async function loadPluginMeta(options?: { updateDetail?: boolean }) {
           tags: Array.isArray(item.tags) ? item.tags : [],
         };
       }
-      sysInstalled.value = !!(item as any).isSystemInstalled;
-      if ((item as any).isSystemEnabled !== undefined)
-        sysEnabled.value = !!(item as any).isSystemEnabled;
+      sysInstalled.value = !!item.isSystemInstalled;
+      if (item.isSystemEnabled !== undefined)
+        sysEnabled.value = !!item.isSystemEnabled;
     } else {
       pluginMissing.value = true;
       sysInstalled.value = false;
@@ -1160,7 +1158,11 @@ async function refreshPluginLifecycleState(options?: { refreshMeta?: boolean; fo
   const pluginID = id.value;
   if (!pluginID) return;
   const existing = pluginDetailLifecycleRefreshPromises.get(pluginID);
-  if (existing) return existing;
+  if (existing) {
+    if (!options?.force) return existing;
+    await existing;
+    if (id.value !== pluginID) return;
+  }
   const lastRefreshAt = pluginDetailLastLifecycleRefreshAt.get(pluginID) || 0;
   if (!options?.force && Date.now() - lastRefreshAt < 1000) return;
   const promise = (async () => {
@@ -1174,7 +1176,7 @@ async function refreshPluginLifecycleState(options?: { refreshMeta?: boolean; fo
       clientId.value = "";
       return;
     }
-    await refreshStatus();
+    const enabled = await refreshStatus();
     await refreshDrainJobs();
     if (options?.refreshDrainProgress) {
       await refreshLatestDrainJobProgress();
@@ -1186,6 +1188,7 @@ async function refreshPluginLifecycleState(options?: { refreshMeta?: boolean; fo
     eventTaskPagination.total = 0;
     schedulerJobPagination.total = 0;
     clearSelectedDrainBlockers();
+    return enabled;
   })().finally(() => {
     pluginDetailLastLifecycleRefreshAt.set(pluginID, Date.now());
     pluginDetailLifecycleRefreshPromises.delete(pluginID);
@@ -1218,7 +1221,7 @@ async function refreshDrainJobs() {
       "~/composables/api/services/adminPluginsService"
     );
     const svc = useAdminPluginsService();
-    const resp: any = await svc.listDrainJobs(id.value);
+    const resp = await svc.listDrainJobs(id.value);
     const rows = Array.isArray(resp)
       ? resp
       : Array.isArray(resp?.items)
@@ -1239,7 +1242,7 @@ async function refreshTenant() {
       "~/composables/api/services/adminPluginsService"
     );
     const svc = useAdminPluginsService();
-    const conf: any = await svc.getTenantConfig(id.value);
+    const conf = await svc.getTenantConfig(id.value);
     tenantEnabled.value = Boolean(conf?.enabled ?? conf?.isEnabled);
     tenantStatus.value = conf?.status || "";
     clientId.value = conf?.client_id || conf?.clientId || conf?.config?.client_id || clientId.value || "";
@@ -1285,7 +1288,7 @@ async function toggleTenant() {
       await svc.setTenantEnabled(id.value, false);
       tenantEnabled.value = false;
     } else {
-      const resp: any = await svc.setTenantEnabled(id.value, true);
+      const resp = await svc.setTenantEnabled(id.value, true);
       // 首次启用可能返回一次性明文 secret
       const secret = resp?.client_secret || resp?.secret || "";
       const cid = resp?.client_id || resp?.clientId || resp?.instance?.config?.client_id;
@@ -1301,7 +1304,7 @@ async function toggleTenant() {
     console.error("toggle tenant failed:", e);
     toast.add({
       title: "租户订阅操作失败",
-      description: e?.message || String(e),
+      description: installErrorMessage(e) || String(e),
       color: "error",
       icon: "i-heroicons-exclamation-triangle",
     });
@@ -1336,7 +1339,7 @@ async function rotateTenantSecret() {
       "~/composables/api/services/adminPluginsService"
     );
     const svc = useAdminPluginsService();
-    const resp: any = await svc.rotateCredentials(id.value);
+    const resp = await svc.rotateCredentials(id.value);
     const secret = resp?.client_secret || resp?.secret || "";
     const cid = resp?.client_id || resp?.clientId || resp?.instance?.config?.client_id;
     if (cid) clientId.value = cid;
@@ -1439,10 +1442,7 @@ function formatCount(n: number) {
   return String(n);
 }
 
-async function onInstalled(_payload?: {
-  plugin: MarketplacePlugin | null;
-  state: any;
-}) {
+async function onInstalled() {
   try {
     installOpen.value = false;
     await refreshPluginLifecycleState({ force: true });
@@ -1506,11 +1506,11 @@ async function uninstallPlugin() {
       cancelLabel: "仅卸载",
       tone: "warning",
     });
-    const payload: Record<string, any> = { purge };
+    const payload: { purge: boolean; version?: string } = { purge };
     if (version && version !== "-") {
       payload.version = version;
     }
-    const result: any = await svc.uninstall(id.value, payload);
+    const result = await svc.uninstall(id.value, payload);
     await applyUninstallStatusNotification({
       kind: "plugin.uninstall.status",
       plugin_id: result?.id || id.value,
@@ -1531,7 +1531,7 @@ async function uninstallPlugin() {
     }
     toast.add({
       title: "卸载失败",
-      description: e?.message || String(e),
+      description: installErrorMessage(e) || String(e),
       color: "error",
       icon: "i-heroicons-exclamation-triangle",
     });
@@ -1558,7 +1558,10 @@ async function handleUninstallAction() {
   }
 }
 
-function isPluginDrainRequiredError(error: any) {
+function isPluginDrainRequiredError(input: unknown) {
+  if (!input || typeof input !== "object") return false;
+  type ApiFailure = { data?: Record<string, unknown>; response?: { _data?: Record<string, unknown> } };
+  const error = input as ApiFailure & { cause?: ApiFailure; message?: string };
   const data = error?.cause?.data ?? error?.cause?.response?._data ?? error?.response?._data ?? error?.data;
   const text = [
     error?.message,
@@ -1572,68 +1575,14 @@ function isPluginDrainRequiredError(error: any) {
   return text.includes("PLUGIN_DRAIN_REQUIRED");
 }
 
-async function startDrain(options?: { confirm?: boolean }) {
-  if (!canStartDrain.value) {
-    const description = isDrainActive.value
-      ? "插件已经处于 drain 中。"
-      : isDrained.value
-        ? "插件已 drained，可直接执行最终卸载。"
-        : "当前状态不允许发起 drain。";
-    toast.add({
-      title: "不能发起 drain",
-      description,
-      color: "warning",
-      icon: "i-heroicons-exclamation-triangle",
-    });
-    return;
-  }
-  if (options?.confirm !== false) {
-    const { useConfirm } = await import("~/composables/useConfirm");
-    const { confirm } = useConfirm();
-    const ok = await confirm({
-      title: "发起插件 drain",
-      description: "系统将停止该插件的新使用入口，并等待现有租户实例完成退出。完成后才能最终卸载。",
-      message: "是否现在发起 drain？",
-      confirmLabel: "发起 drain",
-      cancelLabel: "取消",
-      tone: "warning",
-    });
-    if (!ok) return null;
-  }
-  try {
-    const job = await createDrainJobForPurpose("manual");
-    toast.add({
-      title: "已发起 drain",
-      description: "新增订阅、调度任务和事件写入会被阻断；存量任务可继续完成。",
-      color: "success",
-      icon: "i-heroicons-check-circle",
-    });
-    return job;
-  } catch (err) {
-    console.error("create drain job failed:", err);
-    toast.add({
-      title: "发起 drain 失败",
-      description: err?.message || String(err),
-      color: "error",
-      icon: "i-heroicons-exclamation-triangle",
-    });
-    return null;
-  }
-}
-
-async function createDrainJobForPurpose(purpose: "uninstall" | "disable" | "manual") {
+async function createDrainJobForPurpose(purpose: "uninstall" | "disable") {
   const { useAdminPluginsService } = await import(
     "~/composables/api/services/adminPluginsService"
   );
   const svc = useAdminPluginsService();
   const version = (currentVersion.value || plugin.value?.version || "").trim();
-  const reason =
-    purpose === "disable"
-      ? "root disable requested"
-      : purpose === "uninstall"
-        ? "root uninstall requested"
-        : "root drain requested";
-  const result: any = await svc.createDrainJob(id.value, {
+  const reason = purpose === "disable" ? "root disable requested" : "root uninstall requested";
+  const result = await svc.createDrainJob(id.value, {
     version: version && version !== "-" ? version : undefined,
     reason,
     mode: "normal",
@@ -1670,7 +1619,7 @@ async function cancelDrainBlockers() {
       "~/composables/api/services/adminPluginsService"
     );
     const svc = useAdminPluginsService();
-    const result: any = await svc.cancelDrainBlockers(id.value, {
+    const result = await svc.cancelDrainBlockers(id.value, {
       reason: "cancelled by root drain operation",
       event_task_ids: Array.from(selectedDrainEventTaskIDs.value),
       scheduler_job_uuids: Array.from(selectedDrainSchedulerJobUUIDs.value),
@@ -1690,7 +1639,7 @@ async function cancelDrainBlockers() {
     console.error("cancel drain blockers failed:", err);
     toast.add({
       title: "取消阻断任务失败",
-      description: err?.message || String(err),
+      description: installErrorMessage(err) || String(err),
       color: "error",
       icon: "i-heroicons-exclamation-triangle",
     });
@@ -1705,4 +1654,11 @@ async function openLogs() {
   const modal = overlay.create(LazyPluginsLogsModal);
   modal.open({ pluginId: id.value });
 }
+</script>
+
+<script lang="ts">
+const pluginDetailMetaRefreshPromises = new Map<string, Promise<void>>();
+const pluginDetailLifecycleRefreshPromises = new Map<string, Promise<boolean | undefined>>();
+const pluginDetailLastLifecycleRefreshAt = new Map<string, number>();
+const pluginDetailDrainNotificationState = new Map<string, { key: string; at: number }>();
 </script>

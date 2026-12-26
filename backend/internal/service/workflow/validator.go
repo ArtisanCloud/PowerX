@@ -18,6 +18,7 @@ var allowedStepTypes = map[string]struct{}{
 
 // StepDefinition 描述工作流定义中的单个步骤。
 type StepDefinition struct {
+	plan          *SkillPlanTask
 	ID            string                 `json:"id" yaml:"id"`
 	DisplayName   string                 `json:"display_name,omitempty" yaml:"display_name,omitempty"`
 	Type          string                 `json:"type" yaml:"type"`
@@ -34,6 +35,7 @@ type StepDefinition struct {
 
 // ValidationResult 返回校验后便于执行所需的派生数据。
 type ValidationResult struct {
+	skillPlan        bool
 	Steps            []StepDefinition
 	StartStepIDs     []string
 	AllStepIDs       map[string]struct{}
@@ -83,6 +85,11 @@ func ValidateStepDefinitions(rawSteps []StepDefinition) (*ValidationResult, erro
 		normalized := normalizeStep(step)
 		if err := router.Validate(normalized); err != nil {
 			return nil, fmt.Errorf("step %s: %w", step.ID, err)
+		}
+		if normalizeNodeKind(normalized.NodeKind) == "skill.invoke" {
+			if err := NewSkillAdapter(nil).Validate(normalized); err != nil {
+				return nil, fmt.Errorf("step %s: %w", step.ID, err)
+			}
 		}
 		stepMap[step.ID] = normalized
 		steps = append(steps, normalized)
@@ -147,7 +154,7 @@ func ValidateStepDefinitions(rawSteps []StepDefinition) (*ValidationResult, erro
 		}
 	}
 
-	return &ValidationResult{
+	validation := &ValidationResult{
 		Steps:            steps,
 		StartStepIDs:     startSteps,
 		Adjacency:        adj,
@@ -155,7 +162,11 @@ func ValidateStepDefinitions(rawSteps []StepDefinition) (*ValidationResult, erro
 		AllStepIDs:       idSet,
 		HasCompensatable: hasComp,
 		StepIndex:        stepMap,
-	}, nil
+	}
+	if err := compileSkillPlan(validation); err != nil {
+		return nil, err
+	}
+	return validation, nil
 }
 
 // StepByID 根据步骤 ID 返回定义及其存在性标记。

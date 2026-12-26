@@ -39,13 +39,12 @@ services:
     profiles: [tools]
     environment:
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://127.0.0.1:18080}
+      # init.py 读取首装身份，复用此服务的 Go 迁移工具读取运行环境。
       DEPLOYMENT_ENV: ${DEPLOYMENT_ENV:-dev}
       POWERX_ENV: ${DEPLOYMENT_ENV:-dev}
       POWERX_UPGRADE_MODE: ${POWERX_UPGRADE_MODE:-0}
       POWERX_BACKEND_PORT: '8080'
       POWERX_WEB_ADMIN_PORT: '3000'
-      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
-      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
     volumes:
       - ./config:/etc/powerx
       - ${POWERX_DATA_DIR:-./data}/runtime:/data
@@ -58,7 +57,6 @@ services:
     restart: unless-stopped
     environment:
       POWERX_ENV: ${DEPLOYMENT_ENV:-dev}
-      POWERX_MODE: docker
       POWERX_CONFIG: /etc/powerx/config.yaml
       POWERX_ADMIN_PROFILE_ID: ${POWERX_ADMIN_PROFILE_ID:-}
       POWERX_ADMIN_WORKSPACE: ${POWERX_ADMIN_WORKSPACE:-}

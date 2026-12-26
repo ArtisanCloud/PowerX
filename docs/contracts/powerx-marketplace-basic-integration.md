@@ -4,15 +4,16 @@
 
 当前源码还实现了服务端实例登记、基于环境身份的指纹、心跳和下载／安装结果回报，详见下文“实例分发跟踪”。公钥验许可证、离线宽限、账单归集及完整宿主控制器仍属于后续范围。本实现不代表 Marketplace `specs/013-marketplace-control-and-host-controller` 全部完成。替换已有安装需要用户明确确认；安装后是否启用由请求中的 `enable` 决定。
 
-**阅读状态**：本文对齐当前源码的首次安装、单安装替换和共享启用链路。真实 Core 安装验收仍受下文 `min_core` 限制，受控测试不等同于用户登录后的真实安装。
+本文覆盖同一宿主的一份安装、按租户购买和多租户访问。插件能否在当前宿主安装取决于具体版本的 `min_core` 和平台。文末的历史环境记录只适用于当时的构建。
 
 部署识别的共同协议见[版本化协议包](../../contracts/deployment-fingerprint/v1/README.md)。PowerX 已接入发行清单、匿名产品信息、内存证明、原登记/心跳 worker 的能力协商及 Nitro 固定证明代理；旧市场保持原格式。配置、构建和市场后台步骤见[部署识别手册](../guides/deploy/powerx-deployment-fingerprint/guide.md)。源码及受控验证与真实双部署验收分开记录，不能据此关闭 A01–A24。
 
-## 当前调试范围：本地上传保持原流程
+## 本地安装任务
 
-当前先测试本地上传，页面入口调整为 **本地插件 → 本地安装 → 本地上传 → 选择本地来源 → 安装**。上传继续使用原 `InstallDialog` 和 `POST /admin/plugins/install/local`，不请求 Marketplace，不需要市场下载凭证，也不会用线上目录的 `min_core` 阻断本地包。宿主原有的平台、数据库、STS 等本地校验仍按原安装器执行。
+在 **本地插件 → 本地安装** 选择本地来源或自备 URL。页面先向 `POST /admin/plugins/installations` 提交安装意图，包含 `request_id`、`source_kind`、启用和覆盖选项以及元数据。URL 任务由宿主获取安装包。本地上传需要在创建任务时提供清单中的插件 ID 与版本，等宿主返回 `awaiting_upload` 后向 `PUT /admin/plugins/installations/{task_id}/package` 提交文件。页面按任务回执显示结果，上传成功后仍需等待宿主完成安装。详见[安装任务与恢复](plugin-install-request-recovery.md)。
 
-- 默认保留“安装后立即启用”和覆盖安装选项；选择目录或目录中的 `.tar.gz/.tgz` 包后，点击一次安装即可提交。多文件目录仍用 `files + file_paths_json`，大目录仍由原前端逻辑打包为 `file` 上传；`enable`、`force`、`metadata` 保持原参数语义。
+- 目录有独立的 `plugin.yaml` 时，普通目录上传 `files` 和 `file_paths_json`，大目录可以打成单个 `file` 上传。目录没有独立清单时，可以选择包含一个 `.tar.gz` 或 `.tgz` 的目录。浏览器从压缩包根目录或第一层目录读取清单，上传原始压缩包到 `file` 字段。多个候选压缩包或同层清单会被拒绝。Core 独立检查压缩包、目标 ID、版本和运行平台。
+- 默认启用和覆盖选项保留在任务中。手工安装不依赖市场下载凭证。替换需要确认时，从失败回执进入“查看原因并调整安装”，核对原修订号和发布者，确认后使用新的请求 ID 提交。
 - 原本地及来源未知的历史安装，不要求给旧包补 `provider`，也不增加 `expected_revision` 或发布者绑定确认步骤。取消覆盖时，同版本保留原产物并同步权限；勾选覆盖时按原用户操作重装。安装器在内部读取当前修订号，仍保证单份安装登记和失败恢复。
 - 已有发布者而上传的旧包没有该字段时，保留原安装记录中的发布者信息；双方都没有时仍保持未知，不声称完成签名或身份验证。已有明确的不同发布者仍禁止相互覆盖；从市场安装切回本地依旧走跨来源确认。
 - 上传后的链路仍为解包／定位 Manifest → 平台检查 → 配置与凭证 → 迁移 → 权限登记 → 可选运行时启用 → 当前租户实例、凭证下发及 Topic 注册。单安装规则仍保留，原版不会作为第二份可运行安装出现；不新增卸载或重新初始化业务数据的步骤。
@@ -143,9 +144,31 @@ sequenceDiagram
 | --- | --- |
 | `GET /admin/plugins/marketplace/catalog?page=1&size=12&installation=all` | 远端目录和连接状态；未配置时明确返回 `configured=false`，不冒充本地市场 |
 | `GET /admin/plugins/marketplace/catalog/{plugin_id}/versions?page=1&size=20` | 当前平台的已发布版本 |
+| `GET /admin/plugins/marketplace/entitlements/{plugin_id}` | Root 或当前租户管理员可查询该租户的授权。使用已登记宿主的凭证和指纹向 Marketplace 查询，返回状态及可用报价 |
 | `POST /admin/plugins/marketplace/install` | 接收 `plugin_id`、明确版本、`enable` 及替换确认字段，不接收 URL、SHA256、客户端 provider 或平台选择 |
 
-上述接口均限 Root 用户 JWT；它们在 `capability_audit_ignore.yaml` 中按 `root_runtime_control` 明确登记，不作为插件／Agent 的服务能力发布。
+目录、版本和安装接口使用 Root 用户 JWT。授权查询使用 Root 或当前租户管理员的用户 JWT，租户 UUID 取自登录上下文。这些管理入口在 `capability_audit_ignore.yaml` 登记，供管理页面使用。
+
+### 付费插件授权
+
+市场目录的 `purchase_required` 表示插件需要购买。PowerX 从市场详情读取该字段，与市场来源一同写入安装记录。后续替换保留原市场及其付费限制。首次接入付费分发前，已有同 ID 的历史安装需要通过市场替换补齐付费标记。
+
+目录上下架控制版本是否可下载。租户授权单独查询。付费插件仅在 Marketplace 返回 `entitled` 时允许该租户启用或继续访问。每次受保护请求和 WebSocket 业务复核都会核实授权，单次市场查询最多等待 2 秒。授权失效或市场不可用时阻断该租户的访问，保留宿主安装、租户配置和业务数据。匿名公开入口缺少可验证的租户上下文时，付费插件走正常认证入口。
+
+安装和升级仍由 `POST /downloads` 核发制品。它返回的 `plugin_purchase_required` 和 `plugin_entitlement_inactive` 分别表示当前租户未完成购买、授权已失效，后者属于租户级拒绝。付费沙箱付款由 Marketplace 管理端处理。PowerX 的市场详情和已安装插件订阅页提供授权查询及手动刷新。
+
+### 市场版本、宿主安装与租户授权
+
+| 事件 | 插件市场 | 已安装与订阅 |
+| --- | --- | --- |
+| 发布 0.1.9，宿主仍装有 0.1.8 | 显示市场可安装 0.1.9。已核实发布者且兼容版本更高时提供升级 | 仍显示本机 0.1.8。升级付费包需要当前租户有有效授权，并明确确认替换 |
+| 宿主已装 0.1.9，该版本下架，0.1.8 仍上架 | 显示市场可安装 0.1.8、本机已安装 0.1.9 和本机版本已下架。旧版不显示为升级 | 宿主保持原版本，租户按已有授权使用 |
+| 全部版本下架 | 刷新后该插件从目录消失 | 继续保留已安装版本和原数据 |
+| A 已付款，B 未付款 | 购买状态按当前登录租户查询。切换租户会清除前一个租户的替换及绑定确认 | B 在自己的租户内购买后才可订阅，撤销 A 的授权不影响 B |
+
+`availability.compatible_version` 表示当前平台可安装版本，`installation.version` 表示宿主版本，`availability.installed_delisted` 标记本机版本已下架。升级按钮按 `upgrade_version` 精确加载目标版本。市场临时不可用时，已安装的免费插件继续运行。付费插件无法核实授权时返回 503，恢复后沿用原登记和数据库。
+
+免费插件也需要通过 IAM。共享进程使用[请求身份合同](plugin-request-identity.md)按当前请求票据或 WS 复核句柄交换短期凭证。若 B 已订阅但模板 API 返回 `IAM_CONTEXT_TENANT_FORBIDDEN`，且 Core 记录 `proof_tenant_mismatch`，应核对宿主与插件是否都已接入该合同。补订单或给 B 增加角色无法修正错配的凭证。
 
 ## 插件身份与单安装替换规则
 
@@ -157,7 +180,7 @@ sequenceDiagram
 | --- | --- |
 | 尚未安装该身份的插件 | 首次安装 |
 | 已安装，市场或跨来源目标是其他版本／来源 | 明确显示“替换当前安装”；用户确认后替换，成功后仅保留目标安装记录；纯本地上传沿用原覆盖开关 |
-| 同版本、同制品，能够核对身份及校验和 | 返回已安装，无需重复安装，不重写原安装来源 |
+| 同版本、同制品，能够核对身份及校验和，付费标记一致 | 返回现有安装 |
 | 同版本、不同制品或无法比较制品 | 明确说明会覆盖当前代码，走替换流程，不能并列登记 |
 | provider 不同、plugin ID 相同 | 属于不同插件，禁止当作原插件替换 |
 | 市场／URL 替换中，旧安装缺少 provider、目标身份明确 | Root 核对显示的目标发布者后，分别确认身份绑定和替换；后台同时要求当前 `revision` |
@@ -226,6 +249,8 @@ curl --noproxy '*' -X POST 'http://127.0.0.1:8077/api/v1/admin/plugins/marketpla
 自备 URL 或从市场切回本地时，先按普通请求提交。需要确认已有安装时返回 HTTP 409，`details.code=PLUGIN_REPLACEMENT_REQUIRED`，同时返回 `current`、`target` 和 `requires_provider_confirmation`。页面展示前后身份和版本，确认后用原接口重提 `force=true`、`expected_revision`，必要时附带 `confirm_legacy_provider=true`。自备 URL 默认不强制覆盖；纯本地上传沿用原默认覆盖开关。
 
 替换前验证身份与宿主平台，读取并保留原配置、凭证，要求活跃租户实例已完成 Drain。暂存和原包备份放在 `InstalledRoot` 的父目录 `.powerx-install-backups/replace-*/`，权限 0700，恢复日志 0600；它们不参与安装扫描，也不会登记成另一安装版本。提交后原子写入单份安装记录；中断恢复在 Bootstrap 扫描前进行，已提交的修订不会被误回滚。备份可能包含配置和凭证，不应提交仓库或公开下载；本次不自动清理用户原始数据及历史备份。
+
+200 的发布机在替换后确认插件启用、租户授权、业务入口及上一版可回退，再按[发布验收后的产物回收](../../scripts/ops/powerx-release-retention/README.md)调用对应插件组。只允许归档该插件已确认的更早替换副本，保留当前安装、上一回滚副本和受保护目录。存在恢复记录、未完成验收或盘外校验失败时不回收。
 
 远程替换遇到活跃租户实例会显示 Drain 提示并链接插件详情，不会自动强制停止租户任务。完成 Drain 后重新确认替换。
 

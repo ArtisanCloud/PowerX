@@ -8,6 +8,7 @@ import (
 	"github.com/ArtisanCloud/PowerX/internal/server/agent/contract"
 	"github.com/ArtisanCloud/PowerX/internal/server/agent/handler"
 	aschema "github.com/ArtisanCloud/PowerX/internal/server/agent/schemas"
+	routing "github.com/ArtisanCloud/PowerX/internal/service/agent_routing"
 	agenttrace "github.com/ArtisanCloud/PowerX/internal/service/agent_trace"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/flow/run_log"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/flow/schemas"
@@ -168,6 +169,8 @@ type Manager struct {
 	toolingInvoker    ToolingInvoker
 	handoffInvoker    AgentHandoffInvoker
 	contextRefAuthz   ContextRefAuthorizer
+	businessRouter    *routing.Router
+	businessSelector  routing.Selector
 
 	// —— 意图字段（方法挪到 manager_intent.go，需要这些字段作为状态） —— //
 	intentStrategies []contract.IntentStrategy

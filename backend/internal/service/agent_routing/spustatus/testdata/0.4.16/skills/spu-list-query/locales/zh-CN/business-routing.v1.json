@@ -1,0 +1,32 @@
+{
+  "api_version": "powerx.routing/v1",
+  "namespace": "com.powerx.plugins.ecommerce",
+  "revision": 2,
+  "routes": [
+    {
+      "id": "com.powerx.plugins.ecommerce.product.spu.list.lookup",
+      "category": "fact_query",
+      "description": "统计当前获准查看的商品总数，按最近更新时间列出前 1 至 10 件。无需商品编码。单件状态、按创建时间或上架时间排序、销量排名均不适用。",
+      "actions": [
+        "com.powerx.plugins.ecommerce.product.spu.list.show"
+      ],
+      "examples": [
+        "目前我们有多少个商品？",
+        "给我最近更新的十个商品。",
+        "目前我们最新的有多少个商品，给我前十个就行。",
+        "商品一共有多少件，列出最近更新的十件",
+        "最近更新的 3 个商品"
+      ],
+      "target": {
+        "type": "capability",
+        "id": "com.powerx.plugins.ecommerce.product.spu.list.read"
+      },
+      "policy": {
+        "effect": "read",
+        "risk": "low",
+        "confirmation": false,
+        "approval": false
+      }
+    }
+  ]
+}

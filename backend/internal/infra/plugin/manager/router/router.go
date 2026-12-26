@@ -49,6 +49,7 @@ type DynamicRouter struct {
 	apiMiddleware  []gin.HandlerFunc
 	tenantGuard    TenantPluginGuard
 	usageGuard     PluginUsageGuard
+	purchasePolicy func(context.Context, string) (bool, error)
 	identityIssuer RequestIdentityIssuer
 }
 
@@ -265,6 +266,11 @@ func (r *DynamicRouter) BindPluginUsageGuard(guard PluginUsageGuard) {
 	r.usageGuard = guard
 }
 
+// BindPluginPurchasePolicy protects paid routes that would otherwise be anonymous.
+func (r *DynamicRouter) BindPluginPurchasePolicy(check func(context.Context, string) (bool, error)) {
+	r.purchasePolicy = check
+}
+
 func (r *DynamicRouter) InstallPolicy(pluginID string, pol *Policy) {
 	if r.gate != nil && pol != nil {
 		r.gate.InstallPolicy(pluginID, pol)
@@ -276,10 +282,21 @@ func (r *DynamicRouter) publicAwareAPIAuth() gin.HandlerFunc {
 		pluginID := c.Param("id")
 		clientPath := c.Param("filepath")
 		if r.isPublicAPIRequest(pluginID, c.Request.Method, clientPath) {
-			c.Set("powerx_plugin_public_route", true)
-			c.Writer.Header().Set("X-PowerX-Plugin-Public-Route", "1")
-			c.Next()
-			return
+			var purchaseRequired bool
+			if r.purchasePolicy != nil {
+				var err error
+				purchaseRequired, err = r.purchasePolicy(c.Request.Context(), pluginID)
+				if err != nil {
+					abortTenantPluginGuard(c, err)
+					return
+				}
+			}
+			if !purchaseRequired {
+				c.Set("powerx_plugin_public_route", true)
+				c.Writer.Header().Set("X-PowerX-Plugin-Public-Route", "1")
+				c.Next()
+				return
+			}
 		}
 		if strings.EqualFold(c.GetHeader("Upgrade"), "websocket") {
 			q, e := url.ParseQuery(c.Request.URL.RawQuery)
@@ -332,7 +349,18 @@ func (r *DynamicRouter) isPublicAPIRequest(pluginID, method, clientPath string) 
 
 func (r *DynamicRouter) adminAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if isAdminStaticAssetRequest(c.Request, c.Param("filepath")) {
+		path := c.Param("filepath")
+		var paid bool
+		if r.purchasePolicy != nil {
+			var err error
+			paid, err = r.purchasePolicy(c.Request.Context(), c.Param("id"))
+			if err != nil {
+				abortTenantPluginGuard(c, err)
+				return
+			}
+			c.Set("powerx_plugin_purchase_required", paid)
+		}
+		if isAdminStaticAssetRequest(c.Request, path) && (!paid || isPaidAdminBuildAsset(path)) {
 			c.Writer.Header().Set("X-PowerX-Plugin-Admin-Asset", "1")
 			c.Next()
 			return
@@ -360,8 +388,10 @@ func (r *DynamicRouter) serveAdmin(c *gin.Context) {
 		clientPath = clean
 	}
 
-	adminStaticAsset := isAdminStaticAssetRequest(c.Request, clientPath)
-	if r.tryServeAdminStaticAsset(c, pluginID, clientPath) {
+	purchaseRequired, _ := c.Get("powerx_plugin_purchase_required")
+	paid := purchaseRequired == true
+	adminStaticAsset := isAdminStaticAssetRequest(c.Request, clientPath) && (!paid || isPaidAdminBuildAsset(clientPath))
+	if !paid && r.tryServeAdminStaticAsset(c, pluginID, clientPath) {
 		return
 	}
 	if !adminStaticAsset {
@@ -369,6 +399,12 @@ func (r *DynamicRouter) serveAdmin(c *gin.Context) {
 			abortTenantPluginGuard(c, err)
 			return
 		}
+	}
+	if paid && !adminStaticAsset {
+		c.Header("Cache-Control", "private, no-store")
+	}
+	if paid && r.tryServeAdminStaticAsset(c, pluginID, clientPath) {
+		return
 	}
 	if r.requiresAdminPagePermission(c.Request, clientPath) {
 		claims := claimsFromGinContext(c)
@@ -588,6 +624,10 @@ func abortTenantPluginGuard(c *gin.Context, err error) {
 		status = e.status
 		reason = e.reason
 		code = e.code
+	} else if appCode := dto.CodeOf(err); appCode != "" {
+		status = dto.StatusCode(err)
+		reason = dto.MessageOf(err)
+		code = appCode
 	} else if err != nil && strings.TrimSpace(err.Error()) != "" {
 		reason = err.Error()
 	}
@@ -663,6 +703,19 @@ func isAdminStaticAssetRequest(req *http.Request, clientPath string) bool {
 		return true
 	}
 	return strings.ToLower(filepath.Ext(lower)) != ""
+}
+
+func isPaidAdminBuildAsset(path string) bool {
+	lower := strings.ToLower(path)
+	if !strings.HasPrefix(lower, "/_nuxt/") && !strings.HasPrefix(lower, "/assets/") {
+		return false
+	}
+	switch filepath.Ext(lower) {
+	case ".js", ".mjs", ".css", ".woff", ".woff2", ".ttf", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".ico":
+		return true
+	default:
+		return false
+	}
 }
 
 // ===== API 反代（带授权预检 + 短期 Token） =====

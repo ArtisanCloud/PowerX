@@ -16,6 +16,13 @@ func (e *Engine) BuildInvokePlan(ctx context.Context, msg string, reqCfg *dto.Ch
 	if e == nil || strings.TrimSpace(msg) == "" {
 		return nil, fmt.Errorf("agent planner requires a message")
 	}
+	business, routingErr := e.planBusiness(ctx, msg, explicitFlow)
+	if routingErr != nil {
+		return nil, routingErr
+	}
+	if business != nil {
+		return business.schedule(), nil
+	}
 	if flowID := strings.TrimSpace(explicitFlow); flowID != "" {
 		return &flowschema.ExecutionPlan{PlanID: "invoke_explicit", Tasks: []flowschema.PlanTask{{
 			TaskID: "default", FlowID: flowID, NodeKind: "workflow", Stage: 1,

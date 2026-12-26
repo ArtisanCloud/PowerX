@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	spu "github.com/ArtisanCloud/PowerX/internal/contract/spustatus"
 	eventbus "github.com/ArtisanCloud/PowerX/internal/event_bus"
 	registryservice "github.com/ArtisanCloud/PowerX/internal/service/capability_registry/registry"
 	"github.com/ArtisanCloud/PowerX/pkg/cache"
@@ -163,13 +164,16 @@ func (w *SyncWorker) ProcessArtifact(ctx context.Context, path string) error {
 	if pluginMeta.Name == "" {
 		pluginMeta.Name = manifest.Name
 	}
+	if err := prepareRoutingCatalog(root, manifest, pluginMeta, catalog.Capabilities); err != nil {
+		return err
+	}
 	if err := validateCatalogAPIKeyPermissionOwnership(pluginMeta, catalog.Capabilities); err != nil {
 		return err
 	}
 
 	var errs []error
 	for _, capability := range catalog.Capabilities {
-		if err := w.syncCapability(ctx, artifactPath, root, pluginMeta, capability); err != nil {
+		if err := w.syncCapability(ctx, artifactPath, root, pluginMeta, capability, true); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", capability.capabilityID(), err))
 		}
 	}
@@ -211,7 +215,7 @@ func (w *SyncWorker) raiseAssetAlert(ctx context.Context, artifactPath string, p
 	return alertErr
 }
 
-func (w *SyncWorker) syncCapability(ctx context.Context, artifactPath, root string, plugin pluginMetadata, capability catalogCapability) error {
+func (w *SyncWorker) syncCapability(ctx context.Context, artifactPath, root string, plugin pluginMetadata, capability catalogCapability, syncIAM bool) error {
 	capabilityID := capability.capabilityID()
 	if capabilityID == "" {
 		return errors.New("capability id missing")
@@ -286,7 +290,16 @@ func (w *SyncWorker) syncCapability(ctx context.Context, artifactPath, root stri
 		return syncErr
 	}
 
+	var prior *models.CapabilityRecord
 	if existing, err := w.recordRepo.GetByCapabilityID(ctx, capabilityID); err == nil {
+		if capability.routingProtocol != nil {
+			op, ok := spu.LookupAt(capabilityID, existing.PluginVersion)
+			if !ok || !op.Matches(existing) {
+				syncErr = spu.ErrUnavailable
+				return syncErr
+			}
+			prior = existing
+		}
 		if updateErr := w.jobRepo.UpdateFields(ctx, job.UUID, map[string]interface{}{
 			"hash_before": existing.CapabilitiesHash,
 		}); updateErr != nil {
@@ -298,10 +311,19 @@ func (w *SyncWorker) syncCapability(ctx context.Context, artifactPath, root stri
 		return syncErr
 	}
 
+	// The plugin declares its local REST permission. Only the reviewed Core
+	// adapter may replace its execution protocol, after validating the source.
+	if capability.routingProtocol != nil {
+		capability.Protocols = []models.ProtocolBinding{*capability.routingProtocol}
+	}
 	record, err := buildCapabilityRecord(plugin, capability, w.now())
 	if err != nil {
 		syncErr = err
 		return syncErr
+	}
+	if prior != nil {
+		// Existing agent grants and published revisions reference this UUID.
+		record.UUID = prior.UUID
 	}
 	saved, err := w.recordRepo.Upsert(ctx, record)
 	if err != nil {
@@ -324,6 +346,9 @@ func (w *SyncWorker) syncCapability(ctx context.Context, artifactPath, root stri
 		syncErr = err
 		return syncErr
 	}
+	if !syncIAM {
+		return nil
+	}
 	if err := w.syncCapabilityPermissions(ctx, plugin, capability); err != nil {
 		syncErr = err
 		return syncErr
@@ -341,6 +366,11 @@ func (w *SyncWorker) syncCapabilityPermissions(ctx context.Context, plugin plugi
 		return errors.New("plugin id missing")
 	}
 	codes := permissionCodesFromCatalogCapability(pluginID, capability)
+	if capability.declaredPermissionsOnly {
+		// A reviewed package already declares the entire IAM surface. Neither
+		// V5 tool scopes nor qualified agent grant IDs are local permissions.
+		codes = nil
+	}
 	explicitCodes := map[string]bool{}
 	for _, declaration := range capability.Permissions {
 		explicitCodes[strings.TrimSpace(declaration.PermissionCode)] = true
@@ -387,6 +417,9 @@ func (w *SyncWorker) syncCapabilityPermissions(ctx context.Context, plugin plugi
 	accepted, err := w.permissionRepo.UpsertPluginCapabilityPermissions(ctx, rows)
 	if err != nil {
 		return err
+	}
+	if capability.declaredPermissionsOnly {
+		return nil
 	}
 	for _, row := range accepted {
 		if err := w.grantCapabilityPermissionsToDefaultRoles(ctx, []iammodel.Permission{row}, roleGrants[pluginPermissionRowKey(row)]); err != nil {
@@ -928,6 +961,9 @@ func (w *SyncWorker) syncCapabilityRegistration(ctx context.Context, pluginID st
 			Strategy: "weighted_round_robin",
 		},
 	}
+	if capability.routingProtocol != nil {
+		payload.ContractRef = capability.routingContract
+	}
 	if err == nil {
 		payload.Version = latest.Version
 		_, err = w.registrySvc.UpdateRegistration(ctx, registryservice.UpdateRegistrationInput{
@@ -1448,6 +1484,10 @@ func loadDescriptorCapability(root string, provide capabilityManifestProvide) (c
 		return catalogCapability{}, fmt.Errorf("read capability descriptor %s: %w", descriptor, err)
 	}
 
+	return parseDescriptorCapability(raw, descriptor, provide)
+}
+
+func parseDescriptorCapability(raw []byte, descriptor string, provide capabilityManifestProvide) (catalogCapability, error) {
 	var descriptorDoc struct {
 		ID              string            `yaml:"id"`
 		Type            string            `yaml:"type"`
@@ -1720,29 +1760,32 @@ type pluginMetadata struct {
 }
 
 type catalogCapability struct {
-	ID                string                        `json:"id"`
-	CapabilityIDAlias string                        `json:"capability_id"`
-	Type              string                        `json:"-"`
-	Version           string                        `json:"version,omitempty"`
-	Title             string                        `json:"title"`
-	TitleI18n         map[string]string             `json:"title_i18n"`
-	Description       string                        `json:"description"`
-	DescriptionI18n   map[string]string             `json:"description_i18n"`
-	PermissionCode    string                        `json:"permission_code"`
-	AgentUsable       *bool                         `json:"agent_usable"`
-	RiskLevel         string                        `json:"risk_level"`
-	DefaultRoleGrants []string                      `json:"default_role_grants"`
-	Categories        []string                      `json:"categories"`
-	Intents           []string                      `json:"intents"`
-	ToolScope         []string                      `json:"tool_scope"`
-	Policy            json.RawMessage               `json:"policy"`
-	Protocols         []models.ProtocolBinding      `json:"protocols"`
-	Permissions       []pluginPermissionDeclaration `json:"permissions"`
-	WorkflowTemplates []catalogWorkflowTemplate     `json:"workflow_templates"`
-	CompositeGraphs   json.RawMessage               `json:"composite_graphs"`
-	Annotations       json.RawMessage               `json:"annotations"`
-	Status            string                        `json:"status"`
-	PublishedAt       *time.Time                    `json:"published_at"`
+	routingProtocol         *models.ProtocolBinding
+	routingContract         string
+	declaredPermissionsOnly bool
+	ID                      string                        `json:"id"`
+	CapabilityIDAlias       string                        `json:"capability_id"`
+	Type                    string                        `json:"-"`
+	Version                 string                        `json:"version,omitempty"`
+	Title                   string                        `json:"title"`
+	TitleI18n               map[string]string             `json:"title_i18n"`
+	Description             string                        `json:"description"`
+	DescriptionI18n         map[string]string             `json:"description_i18n"`
+	PermissionCode          string                        `json:"permission_code"`
+	AgentUsable             *bool                         `json:"agent_usable"`
+	RiskLevel               string                        `json:"risk_level"`
+	DefaultRoleGrants       []string                      `json:"default_role_grants"`
+	Categories              []string                      `json:"categories"`
+	Intents                 []string                      `json:"intents"`
+	ToolScope               []string                      `json:"tool_scope"`
+	Policy                  json.RawMessage               `json:"policy"`
+	Protocols               []models.ProtocolBinding      `json:"protocols"`
+	Permissions             []pluginPermissionDeclaration `json:"permissions"`
+	WorkflowTemplates       []catalogWorkflowTemplate     `json:"workflow_templates"`
+	CompositeGraphs         json.RawMessage               `json:"composite_graphs"`
+	Annotations             json.RawMessage               `json:"annotations"`
+	Status                  string                        `json:"status"`
+	PublishedAt             *time.Time                    `json:"published_at"`
 }
 
 func (c catalogCapability) capabilityID() string {

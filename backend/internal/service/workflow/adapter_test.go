@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"errors"
+	"github.com/google/uuid"
 	"testing"
 
 	modelworkflow "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/workflow"
@@ -77,15 +78,18 @@ func TestSkillAdapterValidatesAndInvokes(t *testing.T) {
 
 	invoker := &testSkillInvoker{}
 	adapter = NewSkillAdapter(invoker)
+	instance := &modelworkflow.WorkflowInstance{TenantUUID: "tenant-a", InitiatorUserUUID: uuid.New(), TraceID: "trace", RuntimeContext: []byte(`{"skill_env":"dev","skill_member":"` + uuid.NewString() + `"}`)}
+	instance.UUID = uuid.New()
 	result, err := adapter.Execute(context.Background(), NodeExecutionContext{
 		TenantUUID: "tenant-a",
-		Step: StepDefinition{NodeRef: "skill.ref", Config: map[string]any{
+		Step: StepDefinition{ID: "read", NodeRef: "skill.ref", Config: map[string]any{
+			"agent_uuid": uuid.NewString(), "skill_version": uuid.NewString(),
 			"skill_id":    "knowledge.extract",
 			"entrypoint":  "default",
 			"input_path":  "$.in",
 			"output_path": "$.out",
 		}},
-		Payload: map[string]any{"source": "demo"},
+		Payload: map[string]any{"source": "demo"}, Instance: instance, TraceID: instance.TraceID,
 	})
 	if err != nil {
 		t.Fatalf("execute skill: %v", err)

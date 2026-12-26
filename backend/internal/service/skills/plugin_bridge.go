@@ -11,8 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ArtisanCloud/PowerX/pkg/corex/agent/requirements/skillcontract"
 	"gorm.io/datatypes"
 
+	spu "github.com/ArtisanCloud/PowerX/internal/contract/spustatus"
 	skillmodel "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/skills"
 )
 
@@ -44,6 +46,7 @@ type PluginSkillManifest struct {
 }
 
 type PluginExecutorSpec struct {
+	CoverageSHA256    string            `json:"coverage_sha256,omitempty"`
 	Type              string            `json:"type"`
 	Method            string            `json:"method,omitempty"`
 	Path              string            `json:"path,omitempty"`
@@ -123,6 +126,16 @@ func (s *PluginSkillDiscoveryService) DiscoverAndImport(ctx context.Context, in 
 		if manifest.Provider != provider {
 			return nil, fmt.Errorf("manifest provider %q does not match plugin %q", manifest.Provider, provider)
 		}
+		// Discovery omits the signed-off registry fields. Keep this reserved
+		// Skill on the explicit registry path, including after a restart.
+		if manifest.SkillID == spu.Skill || manifest.SkillID == spu.ListSkill {
+			spec, ok := spu.ForSkill(manifest.SkillID, manifest.Version)
+			if !ok || provider != spu.Plugin || manifest.Executor.Capability != spec.Read ||
+				manifest.Executor.PrepareCapability != spec.Prepare || len(manifest.Executor.ActionMap) != 1 || manifest.Executor.ActionMap["lookup"] != spec.Read {
+				return nil, spu.ErrUnavailable
+			}
+			continue
+		}
 		raw, err := json.Marshal(manifest)
 		if err != nil {
 			return nil, err
@@ -168,8 +181,15 @@ func ValidatePluginSkillManifest(m PluginSkillManifest) error {
 	if len(m.InputSchema) == 0 {
 		return errors.New("plugin skill manifest invalid: input_schema is required")
 	}
-	if typ := strings.TrimSpace(m.Executor.Type); typ == "" || typ != "capability" {
+	if typ := strings.TrimSpace(m.Executor.Type); typ != "capability" && typ != skillcontract.Executor {
 		return fmt.Errorf("plugin skill manifest invalid: unsupported executor.type %q", typ)
+	}
+	ex, input, output, err := skillcontract.Fields(m.Executor, m.InputSchema, m.OutputSchema)
+	if err != nil {
+		return err
+	}
+	if err := skillcontract.Verify(ex, input, output); err != nil {
+		return err
 	}
 	if len(m.ActionCapabilities) == 0 && len(m.Executor.ActionMap) == 0 {
 		return errors.New("plugin skill manifest invalid: action_capabilities is required")

@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://powerx.local/agent/coverage.v1.schema.json",
+  "oneOf": [
+    {"$ref":"#/$defs/revision"}, {"$ref":"#/$defs/snapshot"},
+    {"$ref":"#/$defs/report"}, {"$ref":"#/$defs/verification"}
+  ],
+  "$defs": {
+    "id": {"type":"string","maxLength":128,"pattern":"^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
+    "number": {"type":"string","pattern":"^-?(0|[1-9][0-9]{0,17})([.][0-9]{1,12})?$"},
+    "version": {"type":"integer","minimum":1,"maximum":9007199254740991},
+    "refs": {"type":"array","items":{"$ref":"#/$defs/id"},"uniqueItems":true,"maxItems":64},
+    "revision": {
+      "type":"object","additionalProperties":false,
+      "required":["schema","task","revision","source","items"],
+      "properties":{
+        "schema":{"const":"powerx.requirements/v1"},
+        "task":{"$ref":"#/$defs/id"}, "revision":{"$ref":"#/$defs/version"}, "source":{"$ref":"#/$defs/id"},
+        "items":{"type":"array","minItems":1,"maxItems":64,"items":{"$ref":"#/$defs/requirement"}}
+      }
+    },
+    "requirement": {
+      "type":"object","additionalProperties":false,
+      "required":["id","quote","term","unit","required"],
+      "properties":{
+        "id":{"$ref":"#/$defs/id"}, "quote":{"type":"string","minLength":1,"maxLength":512},
+        "term":{"$ref":"#/$defs/id"}, "unit":{"$ref":"#/$defs/id"},
+        "value":{"type":"string","minLength":1,"maxLength":128},
+        "required":{"type":"boolean"}, "depends_on":{"$ref":"#/$defs/refs"}
+      }
+    },
+    "snapshot": {
+      "type":"object","additionalProperties":false,
+      "required":["schema","snapshot","terms"],
+      "properties":{
+        "schema":{"const":"powerx.consumers/v1"}, "snapshot":{"$ref":"#/$defs/id"},
+        "terms":{"type":"array","maxItems":256,"items":{"$ref":"#/$defs/term"}}
+      }
+    },
+    "term": {
+      "type":"object","additionalProperties":false,"required":["term"],
+      "oneOf":[{"required":["binding"]},{"required":["blocker"]},{"required":["extension"]},{"required":["excluded_by"]}],
+      "properties":{
+        "term":{"$ref":"#/$defs/id"}, "binding":{"$ref":"#/$defs/binding"},
+        "blocker":{"enum":["denied","missing_data","conflict","unavailable","approval","version_changed","ambiguous"]},
+        "extension":{"enum":["L2","L3","L4","L5"]},
+        "excluded_by":{"$ref":"#/$defs/id"}
+      }
+    },
+    "binding": {
+      "type":"object","additionalProperties":false,
+      "required":["kind","ref","version","input","unit"],
+      "oneOf":[
+        {"required":["values"],"properties":{"unit":{"const":"enum"},"min":false,"max":false,"integer":false}},
+        {"required":["min","max","integer"],"properties":{"unit":{"not":{"const":"enum"}},"values":false}}
+      ],
+      "properties":{
+        "kind":{"enum":["capability","rule"]}, "ref":{"$ref":"#/$defs/id"},
+        "version":{"$ref":"#/$defs/id"}, "input":{"type":"string","maxLength":256,"pattern":"^(/[A-Za-z_][A-Za-z0-9_]*)+$"},
+        "unit":{"$ref":"#/$defs/id"}, "values":{"type":"array","minItems":1,"maxItems":64,"uniqueItems":true,"items":{"$ref":"#/$defs/id"}},
+        "min":{"$ref":"#/$defs/number"}, "max":{"$ref":"#/$defs/number"}, "integer":{"type":"boolean"}
+      }
+    },
+    "report": {
+      "type":"object","additionalProperties":false,
+      "required":["schema","task","revision","source","snapshot","required_covered","counts","items"],
+      "properties":{
+        "schema":{"const":"powerx.coverage/v1"}, "task":{"$ref":"#/$defs/id"},
+        "revision":{"$ref":"#/$defs/version"}, "source":{"$ref":"#/$defs/id"}, "snapshot":{"$ref":"#/$defs/id"},
+        "required_covered":{"type":"boolean"},
+        "counts":{"type":"object","minProperties":1,"propertyNames":{"$ref":"#/$defs/status"},"additionalProperties":{"type":"integer","minimum":1,"maximum":64}},
+        "items":{"type":"array","minItems":1,"maxItems":64,"items":{"$ref":"#/$defs/decision"}}
+      }
+    },
+    "status":{"enum":["ready","needs_input","needs_extension","blocked","not_applicable"]},
+    "decision": {
+      "type":"object","additionalProperties":false,
+      "required":["id","start_byte","end_byte","status","reason"],
+      "properties":{
+        "id":{"$ref":"#/$defs/id"}, "start_byte":{"type":"integer","minimum":0}, "end_byte":{"type":"integer","minimum":1},
+        "status":{"$ref":"#/$defs/status"},
+        "reason":{"enum":["matched","missing_value","invalid_number","unsupported_value","unit_mismatch","missing_consumer","dependency","excluded","denied","missing_data","conflict","unavailable","approval","version_changed","ambiguous"]},
+        "level":{"enum":["L0","L1","L2","L3","L4","L5"]}, "blocked_by":{"$ref":"#/$defs/refs"}
+      }
+    },
+    "verification": {
+      "type":"object","additionalProperties":false,
+      "required":["schema","task","revision","source","snapshot","item","run","plan_revision","usage","outcome"],
+      "properties":{
+        "schema":{"const":"powerx.coverage-verification/v1"}, "task":{"$ref":"#/$defs/id"},
+        "revision":{"$ref":"#/$defs/version"}, "source":{"$ref":"#/$defs/id"}, "snapshot":{"$ref":"#/$defs/id"},
+        "item":{"$ref":"#/$defs/id"}, "run":{"$ref":"#/$defs/id"}, "plan_revision":{"$ref":"#/$defs/id"},
+        "usage":{"enum":["applied","not_applied","unverified","not_applicable"]},
+        "outcome":{"enum":["satisfied","unsatisfied","unverified","not_applicable"]},
+        "evidence":{"$ref":"#/$defs/refs","minItems":1}
+      },
+      "allOf":[
+        {"if":{"properties":{"usage":{"enum":["applied","not_applied","not_applicable"]}}},"then":{"required":["evidence"]}},
+        {"if":{"properties":{"outcome":{"const":"satisfied"}}},"then":{"properties":{"usage":{"const":"applied"}}}},
+        {"if":{"properties":{"usage":{"const":"not_applicable"}}},"then":{"properties":{"outcome":{"const":"not_applicable"}}}},
+        {"if":{"properties":{"outcome":{"const":"not_applicable"}}},"then":{"properties":{"usage":{"const":"not_applicable"}}}}
+      ]
+    }
+  }
+}

@@ -136,11 +136,19 @@ func TestCanonicalProviderRecordWinsWithoutCombiningSecretsOrParameters(t *testi
 
 func TestLegacyProfilesAndSecretsSurviveCanonicalSaveWithoutRetypingKey(t *testing.T) {
 	s := environmentAliasFixture(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer fixture-key" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		fmt.Fprint(w, `{"data":[{"id":"gpt-4o"}]}`)
+	}))
+	t.Cleanup(srv.Close)
 	tenant := onlineTestTenant
 	ctx := context.Background()
-	savedOnlineCredential(t, s, tenant, "default", "openai", "https://fixture.invalid/v1")
+	savedOnlineCredential(t, s, tenant, "default", "openai", srv.URL+"/v1")
 	// 未知敏感字段也必须保持密封，不能因为规范环境改变而落成普通 JSON。
-	extra, err := s.tks.SealSensitive(ctx, "default", tenant, datatypes.JSONMap{"api_key": "fixture-key", "custom_secret": "fixture-custom-secret", "base_url": "https://fixture.invalid/v1"}, "api_key", "custom_secret")
+	extra, err := s.tks.SealSensitive(ctx, "default", tenant, datatypes.JSONMap{"api_key": "fixture-key", "custom_secret": "fixture-custom-secret", "base_url": srv.URL + "/v1"}, "api_key", "custom_secret")
 	require.NoError(t, err)
 	require.NoError(t, s.db.Model(&am.AIProviderCredential{}).Where("tenant_uuid=? AND env=?", tenant, "default").Update("data", extra).Error)
 	old, err := s.credRepo.FindByScopeNameProvider(ctx, "default", &tenant, "default-openai", "openai")
@@ -186,7 +194,7 @@ func TestLegacyOnlineSnapshotAndTenantEnvironmentUseCanonicalIdentity(t *testing
 	savedOnlineCredential(t, s, tenant, "default", "openai", "https://fixture.invalid/v1")
 	connection, err := s.savedCatalogConnection(ctx, "default", tenant, "openai")
 	require.NoError(t, err)
-	legacy := storedOnlineCatalog{OnlineModelCatalog: OnlineModelCatalog{Env: "default", Provider: "openai", App: "", Protocol: "openai", Source: "https://fixture.invalid/v1/models", UpdatedAt: "2026-10-30T00:00:00Z", Revision: "legacy-revision", Models: []OnlineCatalogModel{{ID: "brand-new-id", Modalities: []string{}, ManualModalities: []string{}, Match: "unmatched"}}}, Fingerprint: connectionFingerprint(connection)}
+	legacy := storedOnlineCatalog{OnlineModelCatalog: OnlineModelCatalog{Env: "default", Provider: "openai", App: "", Protocol: "openai", Source: "https://fixture.invalid/v1/models", UpdatedAt: time.Now().UTC().Format(time.RFC3339), Revision: "legacy-revision", Models: []OnlineCatalogModel{{ID: "brand-new-id", Modalities: []string{}, ManualModalities: []string{}, Match: "unmatched"}}}, Fingerprint: connectionFingerprint(connection)}
 	raw, _ := json.Marshal(legacy)
 	require.NoError(t, s.settingRepo.Upsert(ctx, &setting.TenantSetting{TenantUUID: tenant, Key: onlineCatalogKey("default", "openai", ""), ValueJSON: raw}))
 	result, err := s.SyncOnlineModels(ctx, tenant, OnlineModelSyncRequest{Env: "dev", Provider: "openai", Modality: "llm", Action: "assign", ConfirmUnknown: true, Revision: "legacy-revision", Models: []string{"brand-new-id"}})

@@ -1,0 +1,23 @@
+{
+  "case": "E1.sales",
+  "text": "按近 30 天销量列出我能查看的前 10 件商品",
+  "revision": {
+    "schema": "powerx.requirements/v1", "task": "products", "revision": 2, "source": "e1.sales",
+    "items": [
+      {"id":"scope","quote":"我能查看的","term":"products.scope","unit":"enum","value":"visible","required":true},
+      {"id":"window","quote":"近 30 天","term":"sales.window","unit":"day","value":"30","required":true,"depends_on":["scope"]},
+      {"id":"order","quote":"销量","term":"products.order","unit":"enum","value":"sales_desc","required":true,"depends_on":["window"]},
+      {"id":"limit","quote":"前 10 件","term":"products.limit","unit":"item","value":"10","required":true,"depends_on":["order"]}
+    ]
+  },
+  "snapshot": "products",
+  "expected": {
+    "required_covered": false,
+    "items": {
+      "scope": ["ready","matched","L0"],
+      "window": ["needs_extension","missing_consumer","L5"],
+      "order": ["needs_extension","unsupported_value",""],
+      "limit": ["blocked","dependency","L0"]
+    }
+  }
+}

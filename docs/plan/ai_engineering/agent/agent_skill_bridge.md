@@ -136,6 +136,8 @@ PowerX Agent Session / Stream
 
 ## 4. PowerXPlugin Framework 分层
 
+拟议的[路由包](agent_business_task_routing.md)由 Framework 读取并预检。插件定义分类、候选目标和判断能力，Core 验证归属、解析生效版本并作最终选择。Framework 同步失败必须保留上次有效版本及明确错误。
+
 PowerXPlugin 需要提供两层封装。
 
 ### 4.1 Framework Runtime
@@ -180,6 +182,8 @@ client.Agent().ConnectWS(ctx, req)
 ```
 
 ## 5. 统一执行契约
+
+路由结果只能约束规划。Skill 仍通过已有 prepare 和正式能力调用链完成补参、确认与执行。Resolver 只返回合同允许的选项，不得承载正式写操作。
 
 PowerX 不直接调用插件 Capability Handler。PowerX Agent Runtime 命中 Agent 已绑定 Skill 后，必须读取治理态 Skill Manifest 中的 `action_capabilities` 或 `executor.action_map`，把本轮 action 解析为 `capability_id`，再调用统一 Capability Invocation。
 
@@ -278,6 +282,8 @@ PowerX Agent List / Session / Stream API
 未同步、同步失败、绑定未发布 Skill、PowerX 侧已禁用的 Agent 只能在插件管理页展示为草稿或异常状态，不得出现在可运行 Agent 下拉框中。
 
 ## 6.1 插件 Agent/Skill 同步流程
+
+路由扩展顺序为发布 Capability → 同步 Skill → 创建或更新插件托管 Agent → 校验并绑定路由修订 → 核对实际授权后启用。启用前失败不得暴露半成品。现行接口和待增加部分见[接入指南](../../../guides/develop/agent-business-routing.md)。
 
 插件侧创建模板对象 CRUD Skill 的推荐流程：
 

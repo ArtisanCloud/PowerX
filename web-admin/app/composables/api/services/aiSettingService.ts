@@ -64,6 +64,8 @@ export interface TenantModelCatalog {
   catalog_source: 'online' | 'instance' | 'local' | 'unknown';
   source?: string;
   updated_at?: string;
+  stale?: boolean;
+  refresh_error?: string;
   items?: OnlineCatalogModel[];
 }
 
@@ -167,6 +169,7 @@ export interface AgentCredential extends PowerModel {
   authScheme: string;
   has_credentials?: boolean;
   data: {
+    secret_id?: string;
     azure_deployment: string;
     base_url: string;
     organization: string;

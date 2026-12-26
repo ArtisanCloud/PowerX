@@ -60,6 +60,15 @@ func RegisterAPIRoutes(publicGroup *gin.RouterGroup, protectedGroup *gin.RouterG
 		agentAdminGroup.GET("/models", settingH.listModels)
 		agentAdminGroup.POST("/models/sync", requireOnlineModelCatalogAdmin(deps), settingH.syncOnlineModels)
 
+		agentAdminGroup.GET("/settings/connections", requireOnlineModelCatalogAdmin(deps), settingH.listProtocolConnections)
+		agentAdminGroup.POST("/settings/connections/probe", requireOnlineModelCatalogAdmin(deps), settingH.probeProtocolConnection)
+		agentAdminGroup.PUT("/settings/connections", requireOnlineModelCatalogAdmin(deps), settingH.saveProtocolConnection)
+		agentAdminGroup.GET("/settings/model-bindings", requireOnlineModelCatalogAdmin(deps), settingH.listProtocolBindings)
+		agentAdminGroup.POST("/settings/model-bindings/refresh", requireOnlineModelCatalogAdmin(deps), settingH.refreshProtocolBindings)
+		agentAdminGroup.POST("/settings/model-bindings/check", requireOnlineModelCatalogAdmin(deps), settingH.checkProtocolBinding)
+		agentAdminGroup.PUT("/settings/model-bindings", requireOnlineModelCatalogAdmin(deps), settingH.saveProtocolBinding)
+		agentAdminGroup.POST("/settings/model-bindings/trials", requireOnlineModelCatalogAdmin(deps), settingH.submitProtocolTrial)
+
 		agentAdminGroup.POST("/settings/save", settingH.saveSettings)     // 先占位：以后接DB
 		agentAdminGroup.POST("/test/connection", settingH.testConnection) // 真连通测试
 		agentAdminGroup.POST("/test/call", settingH.testQuickCall)        // 试跑一下

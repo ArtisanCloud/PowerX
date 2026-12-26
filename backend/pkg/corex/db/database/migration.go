@@ -58,7 +58,7 @@ func MigrateCoreModels(db *gorm.DB) (err error) {
 		return err
 	}
 
-	if err = db.AutoMigrate(&modelAIMedia.MediaTask{}); err != nil {
+	if err = db.AutoMigrate(&modelAIMedia.MediaTask{}, &modelAIMedia.ModelBinding{}); err != nil {
 		return err
 	}
 	if err = migratePluginInstallModels(db); err != nil {
@@ -286,6 +286,9 @@ func MigrateCoreModels(db *gorm.DB) (err error) {
 		return err
 	}
 	if err = migrateAgentA2AModels(db); err != nil {
+		return err
+	}
+	if err = db.AutoMigrate(AgentRoutingModels()...); err != nil {
 		return err
 	}
 	if err = migrateAgentServiceSessionModels(db); err != nil {
@@ -816,6 +819,33 @@ func migrateIntegrationGatewayModels(db *gorm.DB) error {
 		&modelIntegrationGateway.IntegrationGatewayAPIKeyPermission{},
 		&modelIntegrationGateway.IntegrationGatewayAPIKeyAuditLog{},
 	)
+}
+
+// AgentRoutingModels 为全量迁移和开发环境的限定迁移提供相同的业务分发表清单。
+func AgentRoutingModels() []any {
+	return []any{
+		&modelAgent.RoutingRevision{}, &modelAgent.RoutingBinding{}, &modelAgent.RoutingOverride{},
+		&modelAgent.RoutingPlan{}, &modelAgent.RoutingTask{}, &modelAgent.RoutingOperation{}, &modelAgent.RoutingEvent{},
+	}
+}
+
+// MigrateAgentRoutingTables 仅在调用方事务内创建缺失的路由表。既有表只核对，不改列、不重建。
+func MigrateAgentRoutingTables(tx *gorm.DB) error {
+	if tx == nil || tx.Statement == nil {
+		return gorm.ErrInvalidTransaction
+	}
+	if _, ok := tx.Statement.ConnPool.(gorm.TxCommitter); !ok {
+		return gorm.ErrInvalidTransaction
+	}
+	m := tx.Migrator()
+	for _, model := range AgentRoutingModels() {
+		if !m.HasTable(model) {
+			if err := m.CreateTable(model); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func migrateAgentServiceSessionModels(db *gorm.DB) error {

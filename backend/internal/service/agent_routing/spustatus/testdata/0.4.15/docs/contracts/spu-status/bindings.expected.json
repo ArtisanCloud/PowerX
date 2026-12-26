@@ -1,0 +1,105 @@
+{
+  "stage": "preflight_only",
+  "expected_bindings": [
+    {
+      "capability_id": "com.powerx.plugins.ecommerce.product.spu.status.inspect",
+      "plugin_id": "com.powerx.plugins.ecommerce",
+      "plugin_version": "0.4.15",
+      "version": "1.0.0",
+      "annotations": {
+        "agent_usable": true,
+        "risk_level": "low",
+        "permission_codes": [
+          "com.powerx.plugins.ecommerce.commerce.spu_status_inspection:read"
+        ]
+      },
+      "protocols": [
+        {
+          "channel": "core_internal",
+          "method": "INVOKE",
+          "endpoint": "core://plugin-routing/v1/inspect",
+          "actor_context": "service_actor",
+          "resource_scope": "tenant"
+        }
+      ],
+      "policy": {
+        "business_routing": {
+          "version": 1,
+          "role": "inspect",
+          "permission_code": "com.powerx.plugins.ecommerce.commerce.spu_status_inspection:read",
+          "minimum": {
+            "effect": "read",
+            "risk": "low",
+            "confirmation": false,
+            "approval": false
+          },
+          "fields": {
+            "spu_code": {
+              "type": "string",
+              "required": true
+            }
+          }
+        }
+      },
+      "plugin_post": "/api/v1/plugin/commerce/spu-status/inspect",
+      "sha256": {
+        "descriptor": "2d8b8bf9d3dc0e42bac449e177d66686bcd0acc1ade17d40f27756cb55e30f99",
+        "input": "7aafea319071ea1a67d45d6bfe92c5f58bd704a764db9d409e2484910d24fddf",
+        "output": "a24952fec17d7e2578a098e00d215c24434220d44fbd1b3951fa13563a66b580"
+      }
+    },
+    {
+      "capability_id": "com.powerx.plugins.ecommerce.product.spu.status.read",
+      "plugin_id": "com.powerx.plugins.ecommerce",
+      "plugin_version": "0.4.15",
+      "version": "1.0.0",
+      "annotations": {
+        "agent_usable": true,
+        "risk_level": "low",
+        "permission_codes": [
+          "com.powerx.plugins.ecommerce.commerce.spu_status:read"
+        ]
+      },
+      "protocols": [
+        {
+          "channel": "core_internal",
+          "method": "INVOKE",
+          "endpoint": "core://plugin-routing/v1/target",
+          "actor_context": "service_actor",
+          "resource_scope": "tenant"
+        }
+      ],
+      "policy": {
+        "business_routing": {
+          "version": 1,
+          "role": "target",
+          "permission_code": "com.powerx.plugins.ecommerce.commerce.spu_status:read",
+          "minimum": {
+            "effect": "read",
+            "risk": "low",
+            "confirmation": false,
+            "approval": false
+          },
+          "fields": {
+            "spu_code": {
+              "type": "string",
+              "required": true
+            }
+          },
+          "inspect_capability_id": "com.powerx.plugins.ecommerce.product.spu.status.inspect",
+          "public_values": {
+            "draft": "草稿",
+            "reviewing": "审核中",
+            "published": "已发布"
+          }
+        }
+      },
+      "plugin_post": "/api/v1/plugin/commerce/spu-status/read",
+      "sha256": {
+        "descriptor": "08bc516d8683a19730f94da5b5538be4687f67738594d71d505e29c97c4630ca",
+        "input": "8fa377fab0bcf1e91a3be1891182e33e1adbe0990a30beffbcea12a927e6e6ec",
+        "output": "75be04bddbf6870c2e9186109b6cd3f9a9d661ef495683e14e0ff3eadae4856b"
+      }
+    }
+  ]
+}

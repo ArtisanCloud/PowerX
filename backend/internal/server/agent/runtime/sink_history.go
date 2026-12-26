@@ -8,6 +8,7 @@ import (
 
 	dbmodel "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/model"
 	agentSvc "github.com/ArtisanCloud/PowerX/internal/service/agent"
+	routing "github.com/ArtisanCloud/PowerX/internal/service/agent_routing"
 	"github.com/ArtisanCloud/PowerX/pkg/dto"
 	"github.com/gin-gonic/gin"
 	"gorm.io/datatypes"
@@ -103,6 +104,11 @@ func (h *HistorySink) captureRunStateTask(event string, payload any) {
 	task["event"] = event
 	tasks = upsertHistoryRunStateTask(tasks, task)
 	h.runState["tasks"] = tasks
+	if _, ok := task["result"].(routing.Event); ok {
+		// Business routing persists per-goal SkillState itself. Never store
+		// the last pending goal as a second, generic resumable skill.
+		return
+	}
 	if event == dto.EventAgentRunAwaitingParams || strings.EqualFold(readTraceMetaString(task["status"]), dto.AgentTaskStatusAwaitingParams) {
 		task["status"] = dto.AgentTaskStatusAwaitingParams
 		h.pending = task
@@ -300,6 +306,7 @@ func mapFromAny(payload any) map[string]any {
 			"capability_id":    v.CapabilityID,
 			"action":           v.Action,
 			"failure_policy":   v.FailurePolicy,
+			"reason_code":      v.ReasonCode,
 			"status":           v.Status,
 			"message":          v.Message,
 			"summary":          v.Summary,
@@ -430,6 +437,13 @@ func extractAssistantTraceMeta(payload any) datatypes.JSONMap {
 	if data := mapFromAny(m["data"]); len(data) > 0 {
 		if envelope, ok := data["response_envelope"].(map[string]any); ok {
 			out["response_envelope"] = envelope
+			// Only the Core planner produces this private Go type. Ordinary
+			// plugin JSON cannot add instructions to a historical report.
+			if view, ok := data["business_reply"].(businessReplyView); ok && md["task_id"] == routeReplyID &&
+				md["durable_response_verified"] == true && md["outcome"] == view.Outcome &&
+				envelope["source_digest"] == view.SourceDigest {
+				out["business_reply"] = view
+			}
 			for _, key := range []string{"response_labels", "response_evidence"} {
 				if v, ok := data[key]; ok {
 					out[key] = v

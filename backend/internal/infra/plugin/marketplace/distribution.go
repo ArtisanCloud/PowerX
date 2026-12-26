@@ -30,7 +30,9 @@ func Retryable(err error) bool {
 }
 func AuthenticationRejected(err error) bool {
 	var request *RequestError
-	return errors.As(err, &request) && (request.HTTPStatus == 401 || request.HTTPStatus == 403)
+	return errors.As(err, &request) &&
+		(request.HTTPStatus == 401 || request.HTTPStatus == 403) &&
+		request.UpstreamCode != "plugin_entitlement_inactive" && request.UpstreamCode != "installation_auth_required"
 }
 
 type Registration struct {

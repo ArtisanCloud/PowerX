@@ -5,6 +5,7 @@
   "scripts": {
     "build": "nuxt build",
     "build:admin-entries": "node ./scripts/build-admin-entries.mjs",
+    "postbuild": "node ./scripts/prepare-nitro-export.mjs",
     "dev": "nuxt dev --open=false",
     "predev": "node ./scripts/cleanup-dev-artifacts.mjs --apply",
     "artifacts:preview": "node ./scripts/cleanup-dev-artifacts.mjs",
@@ -35,6 +36,7 @@
     "echarts": "^5.6.0",
     "eslint": "^9.33.0",
     "file-saver": "^2.0.5",
+    "modern-tar": "0.7.2",
     "nuxt": "^4.0.3",
     "papaparse": "^5.5.3",
     "pinia": "^3.0.3",

@@ -25,13 +25,9 @@ const ignoreGeneratedOutput = createGeneratedWatchIgnore(
  *
  * 若 POWERX_BACKEND 含 path，则自动把该 path 作为 apiBase（可被 NUXT_PUBLIC_API_BASE 覆盖）。
  */
-const POWERX_ENV = (process.env.POWERX_ENV || "").toLowerCase();
-const POWERX_BUILD_TARGET = (process.env.POWERX_BUILD_TARGET || "").toLowerCase();
-const isProdEnv =
-  POWERX_BUILD_TARGET === "prod" ||
-  POWERX_BUILD_TARGET === "production" ||
-  POWERX_ENV === "prod" ||
-  POWERX_ENV === "production";
+const isProdEnv = ["prod", "production"].includes(
+  (process.env.POWERX_ENV || "").trim().toLowerCase(),
+);
 const DEFAULT_HTTP_UPSTREAM = isProdEnv
   ? "http://127.0.0.1:8080"
   : "http://127.0.0.1:8077";
@@ -39,10 +35,7 @@ const DEFAULT_WS_ORIGIN = isProdEnv
   ? "ws://127.0.0.1:8080"
   : "ws://127.0.0.1:8077";
 
-const UPSTREAM_RAW =
-  process.env.POWERX_BACKEND ||
-  process.env.POWERX_BACKEND ||
-  DEFAULT_HTTP_UPSTREAM;
+const UPSTREAM_RAW = process.env.POWERX_BACKEND || DEFAULT_HTTP_UPSTREAM;
 let upstreamOrigin = UPSTREAM_RAW;
 let inferredApiBase = "";
 try {

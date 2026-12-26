@@ -42,5 +42,5 @@ func (s *DefinitionService) CheckRunnableForAgent(ctx context.Context, tenantUUI
 	if asStringInterface(nestedManifestMap(definition, "executor")["type"]) == "instruction_only" {
 		return fmt.Errorf("skill.executor_instruction_only_not_runnable")
 	}
-	return s.dependencies.Check(ctx, DependencyCheckInput{TenantUUID: tenantUUID, Stage: DependencyBind, Env: env, AgentID: agentID, Definition: definition})
+	return s.dependencies.Check(ctx, DependencyCheckInput{TenantUUID: tenantUUID, Stage: DependencyBind, Env: env, AgentID: agentID, Definition: definition, skillID: draft.SkillID, checksum: revision.PublishedChecksum})
 }

@@ -256,7 +256,7 @@ func (s *Service) runDatabaseRetentionCycle(ctx context.Context, onError func(er
 		}
 		run, cancelBatch := context.WithTimeout(cycle, batchTimeout)
 		expiryOnly := (batch%2 == 0) == expiryFirst
-		out, err := s.databaseBatchConfirmed(run, 0, uuid.NewString(), "", true, true, expiryOnly)
+		out, err := s.runRetentionBatch(run, 0, uuid.NewString(), "", true, true, expiryOnly, batch == 0)
 		cancelBatch()
 		if err != nil {
 			if onError != nil {

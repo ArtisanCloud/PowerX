@@ -73,6 +73,12 @@ User Goal -> Runtime Controller -> Resource Observation Plane
 | Runtime Controller | Observe -> Plan -> Act -> Verify -> Re-plan 循环 | 在预算内推进下一小步、追问、部分交付、停止 | 步数/时间/成本限制、HITL、不可无限循环 |
 | Evolution Governance | 质量评估、Skill 草稿、测试、灰度、发布、回滚 | 归纳缺口、生成草稿和评测建议 | 不得由生产任务自动修改或发布业务规则、公式、权限 |
 
+### 3.2 业务任务分发扩展（拟议）
+
+[业务任务分发](agent_business_task_routing.md)位于 Runtime Controller 内。控制面指令继续走原确定性处理器，业务动作按已注册标识匹配，自然语言由模型识别子目标。候选受资源快照约束，分发决定交给 Planner 展开。执行器不按分类名、插件 ID 或业务话术分支。
+
+[业务任务与需求覆盖](agent_requirement_coverage.md)规定 Observe 阶段保留输入来源及未匹配要求，Plan 阶段检查必要条件与依赖，Verify 阶段按实际证据核对结果。重规划沿用原始要求或记录用户确认的修订。能力缺口经脱敏进入演进流程，不能在当前 Run 内自动修改已发布能力。
+
 ## 4. 资源观察与能力发现
 
 ### 4.1 资源不是裸访问权
@@ -140,6 +146,8 @@ Goal + Constraints + ResourceSnapshotRef + CapabilitySnapshotRef
 
 Runtime 不是追求无法证明的“全局最优解”，而是在当前证据和策略下选择最合理下一步。每轮必须设定最大步骤数、总超时、Token/调用预算、同类重试数和任务并发上限；资源池另设实际模型/能力容量。排队等待、单次请求与整轮预算分别计时；达到上限时输出可解释的 `partial` 或 `blocked`，不能静默循环。
 
+启用路由包时，在步骤 2 和 3 之间按子目标解析。新观察引发修订时保留用户原始条件、旧决策引用和变更原因。缺参先进入 SkillState，不能用另一个插件的同名路由补位。
+
 ### 5.3 计划修订
 
 Plan 是版本化的工作假设，不是一次生成后不可改变的命令。每次修订必须记录：
@@ -180,6 +188,8 @@ cancelled   用户或策略取消。
 Run 结束不等于业务任务完成；最终自然语言回复不等于有执行证据。该规则补充现有 Run State 协议。
 
 ## 7. 风险与人工协同
+
+路由 v1 要求在真实副作用发生前复核有效策略、授权、确认与批准证据。执行后仅核验结果与可披露内容。同步、Worker 及恢复执行须使用同一检查，详见[治理边界](agent_business_task_routing.md#9-权限与审核)。
 
 | 风险级别 | 示例 | 默认策略 |
 | --- | --- | --- |

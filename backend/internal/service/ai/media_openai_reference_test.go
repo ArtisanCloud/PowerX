@@ -34,6 +34,7 @@ func referenceServiceKey(t *testing.T, f *mediaFixture) (context.Context, *cap.I
 	require.NoError(t, f.db.Create(&key).Error)
 	var imageGrant *gw.IntegrationGatewayAPIKeyPermission
 	for _, spec := range []struct{ id, scope, action, resourceType, resource, endpoint string }{
+		{"com.corex.ai.catalog.providers.read", "_scope.ai.catalog.providers.read", "read", "api", "ai-catalog-providers", MediaCatalogEndpoint},
 		{MediaCatalogCapability, "_scope.ai.catalog.models.read", "read", "api", "ai-catalog-models", MediaCatalogEndpoint},
 		{InvokeCapability(catalog.ImageGeneration), "_scope.ai.image.invoke", "invoke", "capability", "ai_image", MediaInvokeEndpoint},
 		{MediaTaskReadCapability, "_scope.ai.media.tasks.read", "read", "capability", "ai_media_tasks", MediaTasksEndpoint},
@@ -300,4 +301,113 @@ func TestOpenAIReferenceUnknownSubmissionNeverGeneratesAgain(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, task.TaskUUID, same.TaskUUID)
 	require.EqualValues(t, 1, calls.Load())
+}
+
+func TestOnlineFlareReferenceThroughServiceKey(t *testing.T) {
+	f := newMediaFixture(t)
+	var calls atomic.Int64
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`{"data":[{"id":"openai/gpt-image-2.6-flare"},{"id":"openai/gpt-image-2.6-sunburst"}]}`))
+			return
+		}
+		calls.Add(1)
+		if r.URL.Path != "/v1/images/edits" || r.ParseMultipartForm(1<<20) != nil || r.FormValue("model") != "openai/gpt-image-2.6-flare" || len(r.MultipartForm.File["image[]"]) != 1 {
+			t.Error("invalid multipart edit")
+			w.WriteHeader(400)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]any{"b64_json": base64.StdEncoding.EncodeToString(f.png)}}})
+	}))
+	defer provider.Close()
+	tenant := mediaTestTenant
+	require.NoError(t, f.s.ai.settings.SaveCredentialOnly(f.ctx, "dev", &tenant, &am.AIProviderCredential{Name: "dev-openai", Provider: "openai", Data: datatypes.JSONMap{"api_key": "fixture-only", "base_url": provider.URL + "/v1", "image_edit_max_images": 1}}))
+	ctx, gateway, _ := referenceServiceKey(t, f)
+	key := "openai/openai/gpt-image-2.6-flare"
+	lookup := func() MediaModelItem {
+		items, err := f.s.ai.ListMediaModels(ctx, "dev", tenant, "openai", "", catalog.ImageGeneration)
+		require.NoError(t, err)
+		for _, item := range items {
+			if item.ModelKey == key {
+				return item
+			}
+		}
+		t.Fatal("missing online model")
+		return MediaModelItem{}
+	}
+	require.Equal(t, "AI_MODEL_NOT_CONFIGURED", lookup().ReasonCode)
+	require.NoError(t, f.db.Create(&am.AIModelProfile{Env: "dev", TenantUUID: &tenant, Modality: "image", Provider: "openai", Model: "openai/gpt-image-2.6-flare", Tags: datatypes.JSONSlice[string]{catalog.OnlineUsageSelectedTag}}).Error)
+	model := lookup()
+	require.True(t, model.Configured && model.Available)
+	op := model.Operations[catalog.ImageGeneration]
+	require.Contains(t, op.InputTypes, "image_url")
+	require.Equal(t, 1, op.MaxImages)
+	require.EqualValues(t, 5<<20, op.MaxImageBytes)
+	require.EqualValues(t, 20<<20, op.MaxTotalImageBytes)
+	require.EqualValues(t, 36000000, op.MaxImagePixels)
+	inputs := []ContentItem{{Type: "text", Content: "fixture"}, {Type: "image_url", URL: "data:image/png;base64," + base64.StdEncoding.EncodeToString(f.png)}}
+	result, err := gateway.Invoke(ctx, cap.InvocationInput{CapabilityID: InvokeCapability(catalog.ImageGeneration), TenantUUID: tenant, PreferredProtocol: "core_internal", Payload: map[string]any{"body": map[string]any{"operation": "invoke", "contract_version": 2, "model_key": key, "idempotency_key": "flare-reference", "inputs": inputs, "params": map[string]any{"format": "png", "quality": "auto", "size": "1024x1024"}}}})
+	require.NoError(t, err)
+	task := result.Result["result"].(*MediaTaskView)
+	f.consume(t, f.s)
+	done, err := f.s.Get(ctx, task.TaskUUID)
+	require.NoError(t, err)
+	require.Equal(t, "succeeded", done.Status)
+	require.Len(t, done.Assets, 1)
+	require.EqualValues(t, 1, calls.Load())
+}
+
+func TestLegacyImageCustomPathsRehydrateWithoutRedirection(t *testing.T) {
+	f := newMediaFixture(t)
+	manifest, ok := catalog.GetGlobalAIRegister().Manifest("openai")
+	require.True(t, ok)
+	var model *catalog.ModelManifest
+	models := manifest.Modalities["image"].Models
+	for i := range models {
+		if models[i].ID == "gpt-image-2" {
+			model = &models[i]
+			break
+		}
+	}
+	require.NotNil(t, model)
+	model.Defaults = map[string]any{"api_path": "/v1/fixture-generate"}
+	var calls atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {
+			_, _ = w.Write([]byte(`{"data":[{"id":"gpt-image-2"}]}`))
+			return
+		}
+		n := calls.Add(1)
+		if (n == 1 && r.URL.Path != "/v1/fixture-generate") || (n == 2 && r.URL.Path != "/v1/fixture-edit") || n > 2 {
+			t.Errorf("unexpected request %d to %s", n, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]string{"b64_json": base64.StdEncoding.EncodeToString(f.png)}}})
+	}))
+	t.Cleanup(srv.Close)
+	tenant := mediaTestTenant
+	require.NoError(t, f.s.ai.settings.SaveCredentialOnly(f.ctx, "dev", &tenant, &am.AIProviderCredential{Name: "dev-openai", Provider: "openai", Data: datatypes.JSONMap{"api_key": "fixture-only", "base_url": srv.URL + "/v1", "image_edit_api_path": "/v1/fixture-edit"}}))
+	require.NoError(t, f.db.Create(&am.AIModelProfile{Env: "dev", TenantUUID: &tenant, Modality: "image", Provider: "openai", Model: "gpt-image-2", Defaults: datatypes.JSONMap{"format": "png"}}).Error)
+	for i, key := range []string{"legacy-generate", "legacy-edit", "legacy-drift"} {
+		inputs := fixtureImageInputs(f)
+		if i != 1 {
+			inputs = inputs[:1]
+		}
+		task, err := f.s.Submit(f.ctx, MediaSubmitInput{ModelKey: "openai/gpt-image-2", Capability: catalog.ImageGeneration, Inputs: inputs, IdempotencyKey: key})
+		require.NoError(t, err)
+		if i == 2 {
+			model.Defaults["api_path"] = "/v1/different"
+		}
+		f.consume(t, f.s)
+		done, err := f.s.Get(f.ctx, task.TaskUUID)
+		require.NoError(t, err)
+		if i < 2 {
+			require.Equal(t, "succeeded", done.Status, done.ErrorCode)
+		} else {
+			require.Equal(t, "failed", done.Status)
+			require.Equal(t, "AI_CONNECTION_VERSION_UNAVAILABLE", done.ErrorCode)
+		}
+	}
+	require.EqualValues(t, 2, calls.Load())
 }

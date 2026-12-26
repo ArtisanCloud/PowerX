@@ -24,8 +24,13 @@ const props = withDefaults(
     pluginId: string
     instanceId?: string
     navigatePath?: string
+    requestHostNavigation?: (path: string) => Promise<void>
   }>(),
   {
+    title: undefined,
+    instanceId: undefined,
+    navigatePath: undefined,
+    requestHostNavigation: undefined,
     trust: "trusted",
     min: 400,
     max: 4096,
@@ -37,14 +42,16 @@ const props = withDefaults(
 
 // 从 nuxt.config.ts -> runtimeConfig.public.upstream 读取后端基址
 const runtimeConfig = useRuntimeConfig()
-const { public: { upstream = 'http://127.0.0.1:8077' } } = runtimeConfig
+const upstream = typeof runtimeConfig.public.upstream === 'string'
+  ? runtimeConfig.public.upstream
+  : 'http://127.0.0.1:8077'
 const route = useRoute()
 
 const debugEnabled = computed(() => {
   const q = route.query.px_debug
   if (q === "1" || q === "true") return true
   if (q === "0" || q === "false") return false
-  const flag = (runtimeConfig.public as any)?.pluginConsoleDebug
+  const flag = runtimeConfig.public.pluginConsoleDebug
   return flag === true || flag === "true"
 })
 
@@ -182,7 +189,7 @@ function setObservers() {
 
 function clearObservers() {
   if (ro) {
-    try { ro.disconnect(); } catch {}
+    ro.disconnect();
     ro = null;
   }
   if (pollTimer) {
@@ -269,9 +276,11 @@ async function recoverRejectedDocument() {
         registerFrame();
         return;
       }
-    } catch (cause: any) {
+    } catch (cause) {
       if (!current()) return;
-      if (cause?.code !== 'AUTH_SESSION_CHANGED') code = 'PLUGIN_HOST_AUTH_UNAVAILABLE';
+      if (!(cause && typeof cause === 'object' && 'code' in cause && cause.code === 'AUTH_SESSION_CHANGED')) {
+        code = 'PLUGIN_HOST_AUTH_UNAVAILABLE';
+      }
     }
   }
   if (readAuthSession()?.status !== 'active') code = 'PLUGIN_AUTH_REQUIRED';
@@ -310,11 +319,10 @@ const cleanSrc = computed(() => {
       return `${u.pathname}${u.search}${u.hash}`
     }
 
-    const base = upstream
     const u =
       raw.startsWith("http://") || raw.startsWith("https://")
         ? new URL(raw)
-        : new URL(raw, base)
+        : new URL(raw, upstream)
 
     // 2) /admin 强制补尾斜杠
     u.pathname = u.pathname.replace(/\/admin(?!\/)/, "/admin/")
@@ -334,19 +342,19 @@ const cleanSrc = computed(() => {
 function silenceIframeBridgeLogsIfNeeded() {
   if (debugEnabled.value || !iframeRef.value) return
   try {
-    const win = iframeRef.value.contentWindow as any
+    const win = iframeRef.value.contentWindow as (Window & { console: Console; __PX_CONSOLE_FILTER_INSTALLED__?: boolean }) | null
     if (!win || !win.console) return
     if (win.__PX_CONSOLE_FILTER_INSTALLED__) return
 
     const prefixes = ["[Bridge][Plugin]", "[embedded]"]
-    const shouldDrop = (args: any[]) => {
+    const shouldDrop = (args: unknown[]) => {
       const first = String(args?.[0] ?? "")
       return prefixes.some((p) => first.startsWith(p))
     }
     const patchMethod = (name: "log" | "info" | "debug") => {
       const original = win.console[name]
       if (typeof original !== "function") return
-      win.console[name] = (...args: any[]) => {
+      win.console[name] = (...args: unknown[]) => {
         if (shouldDrop(args)) return
         return original.apply(win.console, args)
       }
@@ -385,6 +393,7 @@ function registerFrame() {
   frameInstanceId.value = crypto.randomUUID();
   register(iframeRef.value, {
     pluginId: props.pluginId, instanceId: frameInstanceId.value,
+    onNavigationRequest: props.requestHostNavigation,
     onStatus: status => {
       if (retryTimer) return;
       loading.value = status.state === 'loading';
@@ -457,6 +466,6 @@ const frameSrc = computed(() => {
       :style="{ height: height + 'px' }"
       @load="onLoad"
       @error="onError"
-    ></iframe>
+    />
   </div>
 </template>

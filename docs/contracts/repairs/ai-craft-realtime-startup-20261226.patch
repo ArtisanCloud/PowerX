@@ -1,0 +1,44 @@
+diff --git a/backend/cmd/plugin/main.go b/backend/cmd/plugin/main.go
+--- a/backend/cmd/plugin/main.go
++++ b/backend/cmd/plugin/main.go
+@@ -550,28 +550,19 @@
+ 	if err := manifest.Register(fwApp, manifestx.Plugin()); err != nil {
+ 		logger.WithError(err).Fatal("Failed to register manifest")
+ 	}
+-	// 宿主模式下注册 WS Bus topic（standalone 不触发）
+-	wsRegisterTopics, err := security.LoadEventFabricTopics(eventLogger)
+-	if err != nil {
+-		eventLogger.WithError(err).Warn("failed to load event_fabric topics; fallback to manifest events")
+-	}
+-	if len(wsRegisterTopics) == 0 && perms.Enforced() {
+-		wsRegisterTopics = perms.Topics()
+-	}
+-	if len(wsRegisterTopics) == 0 {
+-		wsRegisterTopics = fwwsbus.AllowedTopics()
+-	}
+-	// Delegated reliable topics are prepared by Core before launch; a service
+-	// credential must never call Admin topic-management APIs during startup.
++	// Core prepares delegated topics. Only local Event Fabric needs bootstrap.
+ 	if !codeOnly && iamResolver.Mode() == iamservice.ProviderModeLocal {
+-		bootstrapEventFabricTopics(ctx, cfg, wsRegisterTopics, eventFabricTokenProvider(stsTokenProvider), eventLogger)
+-	}
+-	registerResult := fwwsbus.RegisterTopics(fwApp, wsRegisterTopics, fwwsbus.PublishOptions{}, nil)
+-	if !registerResult.OK {
+-		logger.WithFields(logger.Fields{
+-			"code":    registerResult.ErrorCode,
+-			"message": registerResult.ErrorMessage,
+-		}).Warn("WS bus topic registration failed")
++		topics, err := security.LoadEventFabricTopics(eventLogger)
++		if err != nil {
++			eventLogger.WithError(err).Warn("failed to load event_fabric topics; fallback to manifest events")
++		}
++		if len(topics) == 0 && perms.Enforced() {
++			topics = perms.Topics()
++		}
++		if len(topics) == 0 {
++			topics = fwwsbus.AllowedTopics()
++		}
++		bootstrapEventFabricTopics(ctx, cfg, topics, eventFabricTokenProvider(stsTokenProvider), eventLogger)
+ 	}
+ 
+ 	if !dbpkg.IsReadOnly() && !dbpkg.BackgroundWorkersDisabled() {

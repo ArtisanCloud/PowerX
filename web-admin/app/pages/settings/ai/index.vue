@@ -1,76 +1,108 @@
 <template>
-  <div class="space-y-6 p-4">
+  <div class="space-y-3">
     <!-- 标题 -->
-    <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="flex flex-wrap items-center justify-between gap-2">
       <div>
         <h1 class="text-lg font-semibold text-[var(--text-primary)]">
           {{ $t("menu.aiSettingsModel") }}
         </h1>
-        <p class="text-sm text-[var(--text-secondary)]">
-          {{ $t("settings.ai.description") }}
+        <p class="hidden text-sm text-[var(--text-secondary)] md:block">
+          {{ $t(protocolOpen ? "settings.ai.protocols.description" : "settings.ai.description") }}
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <UButton
+          v-if="allowTenantAISettings"
+          :variant="protocolOpen ? 'outline' : 'soft'"
+          :icon="protocolOpen ? 'i-heroicons-arrow-left' : 'i-heroicons-adjustments-vertical'"
+          :aria-expanded="protocolOpen"
+          :title="$t(protocolOpen ? 'settings.ai.protocols.back' : 'settings.ai.protocols.title')"
+          data-testid="ai-protocol-workspace"
+          @click="toggleProtocols"
+        >
+          <span class="sr-only sm:not-sr-only">{{ $t(protocolOpen ? "settings.ai.protocols.back" : "settings.ai.protocols.title") }}</span>
+        </UButton>
+        <UButton
+          v-if="!protocolOpen"
           color="primary"
           icon="i-heroicons-cloud-arrow-up"
           class="whitespace-nowrap"
           :loading="saving"
-          :disabled="!String(currentState.model || '').trim() || selectedVisionUnsupported || imageParameterErrors.length > 0"
+          :disabled="modelSelectionUnavailable || selectedVisionUnsupported || imageParameterErrors.length > 0"
           data-testid="ai-save-settings"
           @click="saveSettings"
         >
           {{ $t("common.save") }}
         </UButton>
         <UButton
+          v-if="!protocolOpen"
           variant="ghost"
           icon="i-heroicons-arrow-path"
+          :title="$t('common.reset')"
           class="whitespace-nowrap"
           @click="resetSettings"
         >
-          {{ $t("common.reset") }}
+          <span class="sr-only sm:not-sr-only">{{ $t("common.reset") }}</span>
         </UButton>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
         <UButton
           variant="soft"
           icon="i-heroicons-banknotes"
+          :title="$t('settings.ai.actions.openCostGuard')"
           class="whitespace-nowrap"
           :to="costGuardLink"
         >
-          {{ $t("settings.ai.actions.openCostGuard") }}
+          <span class="sr-only 2xl:not-sr-only">{{ $t("settings.ai.actions.openCostGuard") }}</span>
         </UButton>
         <UButton
           variant="soft"
           icon="i-heroicons-link"
+          :title="$t('settings.ai.actions.openConnectors')"
           class="whitespace-nowrap"
           :to="connectorsLink"
         >
-          {{ $t("settings.ai.actions.openConnectors") }}
+          <span class="sr-only 2xl:not-sr-only">{{ $t("settings.ai.actions.openConnectors") }}</span>
         </UButton>
         <UButton
           variant="soft"
           icon="i-heroicons-adjustments-horizontal"
+          :title="$t('settings.ai.actions.openContextOptimizer')"
           class="whitespace-nowrap"
           :to="contextOptimizerLink"
         >
-          {{ $t("settings.ai.actions.openContextOptimizer") }}
+          <span class="sr-only 2xl:not-sr-only">{{ $t("settings.ai.actions.openContextOptimizer") }}</span>
         </UButton>
         <UButton
           v-if="isRoot"
           variant="soft"
           icon="i-heroicons-table-cells"
+          :title="$t('settings.ai.actions.openCapabilityRegistry')"
           class="whitespace-nowrap"
           :to="registryLink"
         >
-          {{ $t("settings.ai.actions.openCapabilityRegistry") }}
+          <span class="sr-only 2xl:not-sr-only">{{ $t("settings.ai.actions.openCapabilityRegistry") }}</span>
         </UButton>
       </div>
     </div>
 
-    <div class="grid grid-cols-1 gap-6 lg:grid-cols-4">
+    <ProtocolWorkspace
+      v-if="protocolVisited && allowTenantAISettings"
+      v-show="protocolOpen"
+      :key="protocolScope"
+      :env="env"
+      :env-options="envOptions"
+      :initial-provider="currentState.provider"
+      :initial-modality="modality"
+      :initial-model="currentState.model"
+      @env="env = $event"
+      @changed="refreshProtocolCredentials"
+    />
+    <div v-show="!protocolOpen" class="grid grid-cols-1 gap-3 lg:grid-cols-4 lg:gap-6">
       <div class="lg:col-span-1 min-w-0">
-        <div class="space-y-4">
+        <div class="space-y-2 lg:space-y-4">
           <div
-            class="rounded-lg border border-[var(--border-color)] bg-[var(--card-bg)] p-4"
+            class="rounded-lg border border-[var(--border-color)] bg-[var(--card-bg)] p-3 lg:p-4"
           >
             <div class="mb-3 text-sm font-medium text-[var(--text-primary)]">
               {{ $t("settings.ai.environment") }}
@@ -91,7 +123,7 @@
           </div>
 
           <div
-            class="rounded-lg border border-[var(--border-color)] bg-[var(--card-bg)] p-4"
+            class="rounded-lg border border-[var(--border-color)] bg-[var(--card-bg)] p-3 lg:p-4"
           >
             <div class="mb-3 text-sm font-medium text-[var(--text-primary)]">
               {{ $t("settings.ai.modalityTabsLabel") }}
@@ -133,9 +165,11 @@
             :providers-error="aiSettingsStore.providersError"
             :models-loading="aiSettingsStore.modelsLoading || configurationLoads > 0"
             :models-error="aiSettingsStore.modelsError"
+            :provider-not-configured="aiSettingsStore.providerNotConfigured"
             :dynamic-models="isOllamaProvider(currentState.provider)"
             :catalog-source="aiSettingsStore.modelsCatalog?.catalog_source"
             :catalog-updated-at="aiSettingsStore.modelsCatalog?.updated_at"
+            :catalog-stale="aiSettingsStore.modelsCatalog?.stale"
             :usage-unspecified="selectedModelUsageUnspecified"
             :vision-mode="modality === 'vlm' && aiSettingsStore.modelsCatalog?.catalog_source === 'online'"
             :model-context="`${env}/${modality}/${currentState.provider}/${currentState.app || ''}`"
@@ -146,8 +180,12 @@
             @base-url-changed="retryModels"
             @update-online-models="openOnlineModels"
             @app-changed="onAppChanged"
-          />
-          <p v-if="savedModelMissing" role="status" class="mt-2 text-sm text-warning" data-testid="ai-saved-model-review">{{ $t('settings.ai.onlineModels.savedModelMissing') }}</p>
+          >
+            <template #tenant-recovery>
+              <CatalogTenantRecovery :provider="activeProviderForForm?.name || currentState.provider" @retry="retryModels" />
+            </template>
+          </ProviderModelForm>
+          <p v-if="savedModelMissing && aiSettingsStore.modelsLoaded && !aiSettingsStore.modelsError" role="status" class="mt-2 text-sm text-warning" data-testid="ai-saved-model-review">{{ $t('settings.ai.onlineModels.savedModelMissing') }}</p>
           <OnlineModelCatalogModal
             v-if="onlineModelsContext"
             v-bind="onlineModelsContext"
@@ -196,6 +234,9 @@
       <div class="space-y-6 lg:col-span-1">
         <TestPanel
           data-testid="ai-test-panel"
+          :prompt="modality === 'llm' ? testPrompt : undefined"
+          @update:prompt="testPrompt = $event"
+          @reset-prompt="testPrompt = defaultTestPrompt"
           :current-title="currentTitle"
           :current-state="currentState"
           :last-test-message="lastTestMessage"
@@ -276,6 +317,8 @@
 
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
+import ProtocolWorkspace from "~/components/settings/ai/ProtocolWorkspace.vue";
+import CatalogTenantRecovery from "~/components/settings/ai/CatalogTenantRecovery.vue";
 import ProviderModelForm from "~/components/settings/ai/ProviderModelForm.vue";
 import OnlineModelCatalogModal from "~/components/settings/ai/OnlineModelCatalogModal.vue";
 import ModalityParamsForm from "~/components/settings/ai/ModalityParamsForm.vue";
@@ -283,6 +326,8 @@ import TestPanel from "~/components/settings/ai/TestPanel.vue";
 import VisionTrialModal from "~/components/settings/ai/VisionTrialModal.vue";
 import { useAISettingsStore } from "~/stores/aiSettings";
 import { useEnvStore, ENV_OPTIONS } from "~/stores/envStore";
+import { useToast } from "#imports";
+import { useI18n } from "vue-i18n";
 import { agnesImageSizes, agnesVideoResolutions, isAgnesProvider, syncAgnesMediaSettings } from "~/utils/agnesMediaSettings";
 import { useUserStore } from "~/stores/user";
 import {
@@ -375,6 +420,25 @@ const env = computed({
   set: (value: string) => envStore.setCurrentEnv(value),
 });
 
+const protocolScope = computed(() => [userStore.currentTenantUuid, userStore.currentMemberId, userStore.user?.id, env.value].join("/"));
+const protocolVisited = ref(route.query.view === "protocols");
+const protocolVisible = ref(protocolVisited.value);
+const protocolOpen = computed(() => allowTenantAISettings.value && protocolVisible.value);
+function toggleProtocols() {
+  protocolVisited.value = true;
+  protocolVisible.value = !protocolVisible.value;
+}
+function refreshProtocolCredentials() {
+  void aiSettingsStore.fetchCredentials(env.value, { useGlobalLoading: false }).catch(() => {
+    aiSettingsStore.lastTestMessage = t("settings.ai.protocols.requestFailed");
+  });
+}
+watch(() => [userStore.currentTenantUuid, userStore.user?.id] as const, ([tenant,user],[lastTenant,lastUser]) => {
+  if ((lastTenant && tenant !== lastTenant) || (lastUser && user !== lastUser)) {
+    protocolVisible.value = false;
+    protocolVisited.value = false;
+  }
+});
 const getErrorMessage = (error: unknown) => {
   const compact = (raw: unknown) => {
     const message = String(raw ?? "").trim();
@@ -446,12 +510,7 @@ const activeProviderForForm = computed(() => {
     (aiSettingsStore.providers ?? []).find(
       (p: Provider) => p.id.toLowerCase() === pid.toLowerCase()
     ) ?? null;
-  if (!hit) return null;
-  return {
-    id: hit.id,
-    name: hit.name,
-    auth: hit.auth ?? undefined,
-  };
+  return hit;
 });
 
 // 当前选中的 Provider
@@ -531,7 +590,7 @@ const image = reactive<
 >({
   provider: "openai",
   app: "",
-  model: "gpt-image-1",
+  model: null,
   authMode: "",
   apiKey: "",
   secretId: "",
@@ -550,7 +609,7 @@ const embedding = reactive<
 >({
   provider: "openai",
   app: "",
-  model: "text-embedding-3-small",
+  model: null,
   authMode: "",
   apiKey: "",
   secretId: "",
@@ -574,7 +633,7 @@ const audioTTS = reactive<
 >({
   provider: "openai",
   app: "",
-  model: "gpt-4o-mini-tts",
+  model: null,
   authMode: "",
   apiKey: "",
   secretId: "",
@@ -598,7 +657,7 @@ const audioASR = reactive<
 >({
   provider: "openai",
   app: "",
-  model: "whisper-1",
+  model: null,
   authMode: "",
   apiKey: "",
   secretId: "",
@@ -622,7 +681,7 @@ const video = reactive<
 >({
   provider: "openai",
   app: "",
-  model: "sora-preview",
+  model: null,
   authMode: "",
   apiKey: "",
   secretId: "",
@@ -644,7 +703,7 @@ const model3d = reactive<
 >({
   provider: "hunyuan",
   app: "",
-  model: "HY-3D-Express",
+  model: null,
   authMode: "openai",
   apiKey: "",
   secretId: "",
@@ -665,7 +724,7 @@ const rerank = reactive<
 >({
   provider: "openai",
   app: "",
-  model: "text-embedding-3-large",
+  model: null,
   authMode: "",
   apiKey: "",
   secretId: "",
@@ -764,6 +823,10 @@ const savedModelMissing = computed(() => {
   if (!active || active.env !== env.value || active.modality !== modality.value || active.provider !== state.provider || isOllamaProvider(state.provider)) return false;
   return Boolean(state.model && active.model === state.model && active.app === String(state.app || '') && !aiSettingsStore.models.includes(state.model));
 });
+const modelSelectionUnavailable = computed(() => {
+  const id = currentState.value.model;
+  return !id || aiSettingsStore.modelsLoading || aiSettingsStore.modelsError || !aiSettingsStore.models.includes(id);
+});
 const modelOptions = computed<VisionModelOption[]>(() => {
   const models = aiSettingsStore.models;
 
@@ -788,7 +851,7 @@ const selectedVisionUnsupported = computed(() => selectedVisionUsage.value?.stat
 const selectedParameterProfile = computed(() => {
   const state = currentState.value;
   const item = aiSettingsStore.modelsCatalog?.items?.find(item => item.id === state.model)?.parameter_profile;
-  return item?.provider === state.provider && item.model === state.model ? item : undefined;
+  return item && item.provider === state.provider && item.model === state.model ? item : undefined;
 });
 const selectedImageOperation = computed(() => modality.value === 'image'
   ? aiSettingsStore.modelsCatalog?.items?.find(item => item.id === image.model)?.operations?.image_generation
@@ -1204,7 +1267,7 @@ function buildPayloadForCurrentModality(promptOverride?: string, connectionProbe
       };
       break;
     case "vlm": {
-      const saved = aiSettingsStore.getCredentialByProvider(vlm.provider)?.data as Record<string, any> | undefined;
+      const saved = aiSettingsStore.getCredentialByProvider(baseConn.provider)?.data as Record<string, any> | undefined;
       const sameURL = (value: unknown) => resolveAIFormBaseURL(value, activeProviderForForm.value, vlm.authMode).replace(/\/+$/, "");
       const reuse = !connectionProbe && !!saved && !baseConn.apiKey && !baseConn.secretId && !baseConn.secretKey && sameURL(baseConn.baseURL) === sameURL(saved.base_url) && baseConn.organization === clean(saved.organization) && baseConn.region === clean(saved.region) && baseConn.anthropicVersion === clean(saved.anthropic_version) && baseConn.authMode === clean(saved.auth_mode) && baseConn.azureDeployment === clean(saved.azure_deployment);
       const modern = Boolean(selectedParameterProfile.value?.reasoning_efforts?.length) || vlm.provider === "openai" && vlm.model === "gpt-6-luna";
@@ -1275,7 +1338,7 @@ function buildPayloadForCurrentModality(promptOverride?: string, connectionProbe
       break;
   }
 
-  const payload: Record<string, any> = {
+  const payload: SaveSettingsPayload & { prompt?: string } = {
     env: env.value,
     modality: modality.value,
     [modality.value]: body,
@@ -1297,6 +1360,11 @@ const lastTestMessage = computed(() => aiSettingsStore.lastTestMessage || lastPr
 const lastTestDetail = computed(() => aiSettingsStore.lastTestDetail || "");
 // A test belongs to one form snapshot. Switching context, editing the form or
 // leaving the page invalidates both displayed and in-flight feedback.
+const defaultTestPrompt = "Hello, this is a test message.";
+const testPrompt = ref(defaultTestPrompt);
+watch([env, () => userStore.currentTenantUuid], () => {
+  testPrompt.value = defaultTestPrompt;
+}, { flush: "sync" });
 let testContextRevision = 0;
 function invalidateTestFeedback() {
   testContextRevision++;
@@ -1304,7 +1372,7 @@ function invalidateTestFeedback() {
   lastProbeMessage.value = "";
 }
 invalidateTestFeedback();
-watch([env, modality, () => currentState.value], invalidateTestFeedback, { deep: true, flush: "sync" });
+watch([env, modality, testPrompt, () => userStore.currentTenantUuid, () => currentState.value], invalidateTestFeedback, { deep: true, flush: "sync" });
 onUnmounted(invalidateTestFeedback);
 const skillsPolicyLoading = ref(false);
 const skillsPolicySaving = ref(false);
@@ -1476,7 +1544,7 @@ const syncEmbeddingProbeMessageFromProfiles = () => {
 };
 
 async function saveSettings() {
-  if (selectedVisionUnsupported.value || imageParameterErrors.value.length) return;
+  if (modelSelectionUnavailable.value || selectedVisionUnsupported.value || imageParameterErrors.value.length) return;
   const targetState = currentState.value;
   const targetProvider = targetState.provider;
   const targetEnv = env.value;
@@ -1527,30 +1595,22 @@ async function saveSettings() {
 }
 
 async function resetSettings() {
-  const resetMap: Record<Modality, { provider: string; model: string }> = {
-    llm: { provider: "openai", model: "gpt-4o-mini" },
-    vlm: { provider: "openai", model: "gpt-6-luna" },
-    image: { provider: "openai", model: "gpt-image-1" },
-    embedding: { provider: "openai", model: "text-embedding-3-small" },
-    audio_tts: { provider: "openai", model: "gpt-4o-mini-tts" },
-    audio_asr: { provider: "openai", model: "whisper-1" },
-    video: { provider: "openai", model: "sora-preview" },
-    model3d: { provider: "hunyuan", model: "HY-3D-Express" },
-    rerank: { provider: "openai", model: "text-embedding-3-large" },
-  };
   const cur = currentState.value as BaseConn;
-  const def = resetMap[modality.value];
-
-  // 先设置 provider
-  cur.provider = def.provider;
-  cur.app = "";
-  // 拉取对应的模型列表
-  await onProviderChanged(def.provider);
-  // 最后设置默认模型
-  cur.model = aiSettingsStore.models.includes(def.model) ? def.model : aiSettingsStore.models[0] || "";
+  const mod = modality.value;
+  const targetEnv = env.value;
+  const profile = aiSettingsStore.getProfileByModality(mod);
+  const provider = profile?.provider || cur.provider || aiSettingsStore.providers[0]?.id;
+  if (!provider) return;
+  cur.provider = provider;
+  const stored = profile ? splitAppModelKey(profile.model, provider) : null;
+  cur.app = stored?.app || "";
+  cur.model = stored?.model || "";
+  await onProviderChanged(provider);
+  if (modality.value !== mod || env.value !== targetEnv || cur.provider !== provider || aiSettingsStore.modelsError) return;
+  if (stored && stored.app === (cur.app || "")) cur.model = stored.model;
   resetModelParameters();
 
-  aiSettingsStore.lastTestMessage = "已恢复默认（当前模态）。";
+  aiSettingsStore.lastTestMessage = t("settings.ai.onlineModels.reset");
 }
 
 async function testConnection() {
@@ -1589,14 +1649,16 @@ async function testConnection() {
 async function testQuickCall() {
   if (aiSettingsStore.testing) return;
   const validates = modality.value !== "llm";
+  const prompt = validates ? defaultTestPrompt : testPrompt.value.trim();
+  if (!prompt) return;
   const targetRevision = testContextRevision;
   try {
-    const payload = buildPayloadForCurrentModality("Hello, this is a test message.");
+    const payload = buildPayloadForCurrentModality(prompt);
     const result = await aiSettingsStore.testQuickCall(
       currentState.value.provider || "",
       currentState.value.model || "",
       payload,
-      "Hello, this is a test message."
+      prompt
     );
     if (targetRevision !== testContextRevision) return;
     const message = validates
@@ -1605,7 +1667,7 @@ async function testQuickCall() {
     aiSettingsStore.lastTestMessage = message;
     toast.add({
       title: t(validates ? "settings.ai.connectionTest.validateSuccess" : "settings.ai.connectionTest.quickSuccess"),
-      description: message,
+      description: validates ? message : undefined,
       color: "success",
     });
   } catch (error) {
@@ -1623,11 +1685,12 @@ const visionTrialBlockedReason = computed(() => {
   return !vlm.provider || !vlm.model ? t('settings.ai.visionTrial.selectModel') : '';
 });
 function openVisionTrial() {
+  if (!vlm.provider || !vlm.model || selectedVisionUnsupported.value) return;
   const params = buildPayloadForCurrentModality().vlm!;
   const next: VisionTrialContext = { env: env.value, provider: vlm.provider, model: vlm.model, app: String(vlm.app || ''),
     connection: { baseURL: String(vlm.baseURL || '').trim(), authMode: String(vlm.authMode || '').trim(), organization: String(vlm.organization || '').trim(), region: String(vlm.region || '').trim(), secretId: String(vlm.secretId || '').trim(), azureDeployment: String(vlm.azureDeployment || '').trim(),
       ...(String(vlm.apiKey || '').trim() ? { apiKey: String(vlm.apiKey).trim() } : {}), ...(String(vlm.secretKey || '').trim() ? { secretKey: String(vlm.secretKey).trim() } : {}) },
-    params: { maxTokens: params.maxTokens, jsonMode: Boolean(params.jsonMode),
+    params: { maxTokens: params.maxTokens ?? vlm.maxTokens, jsonMode: Boolean(params.jsonMode),
       ...(params.reasoningEffort ? { reasoningEffort: params.reasoningEffort } : {}),
       ...(params.temperature != null ? { temperature: params.temperature } : {}),
       ...(params.topP != null ? { topP: params.topP } : {}) } };
@@ -1682,10 +1745,18 @@ function reconcileModelSelection(state: Record<string, any>) {
   const models = aiSettingsStore.models ?? [];
   if (state.model && models.includes(state.model)) return;
   if (savedModelMissing.value) return;
-  // 私有实例成功返回后，已消失的型号清空，交由用户重新选择。
-  state.model = isOllamaProvider(state.provider) ? "" : modality.value === 'vlm' && aiSettingsStore.modelsCatalog?.catalog_source === 'online'
-    ? String(visionModelOptions(models, aiSettingsStore.modelsCatalog.items).find(item => item.vision?.status === 'supported')?.value || '')
-    : models[0] || "";
+  // 同一个网关可能同时列出文本、图片和视频型号。未知用途不能按顺序自动选中。
+  const catalog = aiSettingsStore.modelsCatalog;
+  if (isOllamaProvider(state.provider)) {
+    state.model = "";
+  } else if (catalog?.catalog_source === 'online') {
+    state.model = modality.value === 'vlm'
+      ? visionModelOptions(models, catalog.items).find(item => item.vision?.status === 'supported')?.value || ''
+      : catalog.items?.find(item => item.reported_modalities?.includes(modality.value) ||
+        (item.manual_confirmed && item.manual_modalities?.includes(modality.value)))?.id || '';
+  } else {
+    state.model = models.length === 1 ? models[0] : "";
+  }
 }
 
 async function retryModels() {
@@ -1703,20 +1774,36 @@ async function retryModels() {
   }
 }
 
-const onlineModelsContext = ref<{ provider: string; providerName: string; env: string; app: string; modality: string; connection: { base_url: string; api_key: string; auth_mode: string; organization: string; anthropic_version: string; azure_deployment: string } } | null>(null);
+const onlineModelsContext = ref<{ provider: string; providerName: string; env: string; app: string; modality: string; connection?: { base_url: string; api_key: string; auth_mode: string; organization: string; anthropic_version: string; azure_deployment: string } } | null>(null);
 
 function openOnlineModels() {
   const state = currentState.value;
-  onlineModelsContext.value = { provider: state.provider, providerName: activeProviderForForm.value?.name || state.provider, env: env.value, app: String(state.app || ''), modality: modality.value, connection: { base_url: state.baseURL || '', api_key: state.apiKey || '', auth_mode: state.authMode || '', organization: state.organization || '', anthropic_version: state.anthropicVersion || '', azure_deployment: state.azureDeployment || '' } };
+  const connection = {
+    base_url: state.baseURL || "", api_key: state.apiKey || "",
+    auth_mode: state.authMode || "", organization: state.organization || "",
+    anthropic_version: state.anthropicVersion || "", azure_deployment: state.azureDeployment || "",
+  };
+  // 媒体配置使用已保存的同一连接。仅在表单有连接草稿时提交覆盖字段。
+  const stored = aiSettingsStore.getCredentialByProvider(state.provider)?.data as Record<string, unknown> | undefined;
+  const savedMedia = ["image", "vlm", "audio_tts", "video"].includes(modality.value) &&
+    stored && !connection.api_key && Object.entries(connection).every(([name, value]) =>
+      name === "api_key" || String(value).trim() === String(stored[name] ?? "").trim()
+    );
+  onlineModelsContext.value = {
+    provider: state.provider, providerName: activeProviderForForm.value?.name || state.provider,
+    env: env.value, app: String(state.app || ""), modality: modality.value,
+    connection: savedMedia ? undefined : connection,
+  };
 }
 
 async function onOnlineModelsSaved(result: OnlineModelCatalog) {
   const context = onlineModelsContext.value;
   if (!context || result.provider !== currentState.value.provider || result.env !== env.value || result.app !== String(currentState.value.app || '') || context.modality !== modality.value) return;
   // 同步目录不自动换型号、不清空参数或用户草稿。
-  aiSettingsStore.models = result.models.filter(item => !item.modalities.length || item.modalities.includes(context.modality) || item.manual_modalities?.includes(context.modality)).map(item => item.id);
+  aiSettingsStore.models = result.models.map(item => item.id);
   aiSettingsStore.modelsCatalog = { models: aiSettingsStore.models, catalog_source: 'online', source: result.source, updated_at: result.updated_at, items: result.models };
   aiSettingsStore.modelsError = false;
+  aiSettingsStore.providerNotConfigured = false;
 }
 
 watch([env, modality, () => currentState.value.provider, () => currentState.value.app], () => { onlineModelsContext.value = null; });
@@ -1944,7 +2031,7 @@ watch(
     if (!Array.isArray(modes) || modes.length === 0) return;
     if (!currentState.value.authMode) {
       // 默认优先第一个（hunyuan.yaml 里把 openai 放第一个）
-      currentState.value.authMode = modes[0].id;
+      currentState.value.authMode = modes[0]?.id || "";
     }
   }
 );

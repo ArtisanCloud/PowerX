@@ -1,0 +1,50 @@
+id: com.powerx.plugins.ecommerce.product.spu.status.prepare
+type: API
+version: 1.0.0
+status: active
+title_i18n: &title
+  zh-CN: 检查商品状态查询参数
+  en: Validate SPU status parameters
+description_i18n: &description
+  zh-CN: 检查商品状态查询参数，仅供当前租户获准的服务使用。
+  en: Validate SPU status parameters for authorized services in the current tenant.
+rbac:
+  resource: commerce.spu_status_preparation
+  actions: [read]
+permissions:
+  - type: api
+    permission_code: commerce.spu_status_preparation:read
+    module: commerce
+    resource: spu_status_preparation
+    action: read
+    independent: true
+    title_i18n: *title
+    description_i18n: *description
+    risk_level: low
+    data_scope: tenant
+    protocol_bindings:
+      - channel: rest
+        method: POST
+        path: /plugin/commerce/spu-status/prepare
+        actor_context: service_actor
+        resource_scope: tenant
+consumes:
+  - id: schema/input/com.powerx.plugins.ecommerce.product.spu.status.prepare.json
+    path: schema/input/com.powerx.plugins.ecommerce.product.spu.status.prepare.json
+    kind: input
+provides:
+  - id: schema/output/com.powerx.plugins.ecommerce.product.spu.status.prepare.json
+    path: schema/output/com.powerx.plugins.ecommerce.product.spu.status.prepare.json
+    kind: output
+metadata:
+  protocols:
+    rest:
+      - method: POST
+        path: ${POWERX_PLUGIN_HTTP_BASE:-/api/v1}/plugin/commerce/spu-status/prepare
+        auth_type: bearer
+        actor_context: service_actor
+        resource_scope: tenant
+annotations:
+  agent_usable: true
+  risk_level: low
+  permission_codes: ["com.powerx.plugins.ecommerce.commerce.spu_status_preparation:read"]

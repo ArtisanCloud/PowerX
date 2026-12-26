@@ -1,6 +1,6 @@
 # 插件请求身份上下文：正式 Core 合同
 
-日期：2026-10-10。Schema v1。**Core 已实现；Framework / AI Craft 接入及远程部署需按本文完成。**
+更新于 2026-12-12。身份查询和响应沿用 v1，宿主管理的共享进程使用下述短期凭证。
 
 依据：[OpenAPI](../../specs/018-plugin-request-identity/contracts/identity-context.openapi.yaml)、[能力声明](../../backend/config/platform_capabilities/plugin-request-identity.yaml)、[实施与证据](../../specs/018-plugin-request-identity/implementation.md)。
 
@@ -19,7 +19,7 @@ capability：`com.corex.iam.identity_context.service_read`。同一正式能力�
 
 API Key 精确 grant：`_scope.iam.identity_context.service_read / read / capability / iam_identity_context_read / allow`。IAM service permission 必须有 `allow_api_key=true` 和 `api_key_explicit=true`。另校验 Key 的插件 owner policy：`mode=key` 必须明确包含目标插件；旧 permission owner 模式必须有该新 scope 的目标插件精确 binding，不能靠其他权限推导授权。Key/Profile 必须当前有效。
 
-STS：正式 Exchange 签发，issuer `powerx-sts`、audience `powerx:api`、subject 对应当前 client_id、未过期，插件凭据 enabled，allowed_capabilities 包含新能力，且 STS plugin_id 与票据一致。租户由已认证服务凭据派生。
+STS：正式 Exchange 签发，issuer `powerx-sts`、audience `powerx:api`、subject 对应当前 client_id、未过期，插件凭据 enabled，allowed_capabilities 包含新能力，且 STS plugin_id 与票据一致。直接调用的租户由已认证服务凭据派生。共享进程的请求租户由 Core 签发的票据确定。
 
 Admin permission_code `corex.iam.identity_context:read` 对应 IAM `iam / identity_context / read`、source `platform_capability`；Core Root 按当前权威 Root 状态处理。服务凭据不能调用此 Admin 平面。
 
@@ -72,6 +72,21 @@ Framework typed invocation：
 ```
 
 使用 `POST /api/v1/tenant/invocations`。固定 binding 不接受任意 method、endpoint、headers、query 或 raw proxy。内层操作返回 `{result: IdentityResult}`，外层保留 Registry invocation envelope。
+
+### 一个进程服务多个租户
+
+宿主管理的插件进程启动时拿到系统租户的 STS。B 访问插件时，网关签发 B 的票据。将这个票据直接和系统租户的 STS 一起解析会触发 `proof_tenant_mismatch`。Go Framework 通过 `NewRuntimeIdentityClient` 对每次解析执行两次固定的 typed 调用。
+
+| 用途 | 第一次调用 | 第二次调用 | 两次共用的 request |
+| --- | --- | --- | --- |
+| HTTP 和 WS 握手 | `exchange_request_credential` | `resolve_request_identity` | 原始 `schema` 和 `context_ticket` |
+| WS 消息或投递 | `exchange_ws_credential` | `revalidate_ws_identity` | 原始 `schema` 和 `ws_revalidation_handle` |
+
+两次都使用同一枚已由 Core STS 签发的 Bearer 凭证、同一个 capability 和 `core_internal` 绑定。第一次调用只提交 `payload.body.operation` 和 `payload.body.request`。Core 验证进程所属插件、签发记录、当前服务授权、票据的目标租户和插件、会话、订阅及购买授权。只有有效的系统租户插件凭证可以为不同租户的票据交换凭证。
+
+第一次的 `data.result.result` 包含 `schema`、`access_token` 和 `expires_at`。第二次把该 token 放在 `payload.body.access_token`，原样发送同一个 request。Core 将凭证与插件、原始票据或句柄摘要、进程 STS 的 JTI 及租户绑定，解析时再次检查实时授权。有效期最多 30 秒，且不超过原票据或句柄以及进程 STS 的期限。
+
+共享进程不得传用户或租户选择参数，不得缓存短期凭证或写入日志。交换失败直接拒绝请求。此凭证仅可用于对应的身份解析操作。旧的同租户 STS、API Key、Tenant REST、Admin 检查和插件间调用仍遵守原有租户限制。部署时先升级 Core 再升级插件，旧插件的跨租户请求将继续被拒绝。
 
 ## 4. 身份、权限及 Root 规则
 

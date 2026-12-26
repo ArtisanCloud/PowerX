@@ -49,10 +49,13 @@ func (s *Service) ControlInstance(ctx context.Context, input ControlInstanceInpu
 
 	action := strings.ToLower(strings.TrimSpace(input.Action))
 	prevState := instance.State
+	if isPlanInstance(instance) && prevState == "canceled" && action != "cancel" {
+		return nil, errors.New("workflow.instance_canceled")
+	}
 	switch action {
 	case "pause":
 		reason := strings.TrimSpace(input.Reason)
-		if err := s.instances.UpdateState(ctx, instance.TenantUUID, instance.UUID, "suspended", map[string]interface{}{"last_error": reason}); err != nil {
+		if err := s.controlState(ctx, instance, "suspended", reason); err != nil {
 			return nil, err
 		}
 		s.emitInstanceControlEvent(ctx, instance.TenantUUID, instance.UUID, prevState, "suspended", "workflow.instance.paused", fmt.Sprintf("workflow instance %s paused", instance.UUID.String()), input.Operator, map[string]any{
@@ -60,14 +63,14 @@ func (s *Service) ControlInstance(ctx context.Context, input ControlInstanceInpu
 		})
 		s.publishRuntimeEvent(ctx, instance.TenantUUID, instance.UUID, "workflow.instance.paused", instance.CurrentStepID, map[string]any{"reason": reason})
 	case "resume":
-		if err := s.instances.UpdateState(ctx, instance.TenantUUID, instance.UUID, "running", map[string]interface{}{"last_error": ""}); err != nil {
+		if err := s.controlState(ctx, instance, "running", ""); err != nil {
 			return nil, err
 		}
 		s.emitInstanceControlEvent(ctx, instance.TenantUUID, instance.UUID, prevState, "running", "workflow.instance.resumed", fmt.Sprintf("workflow instance %s resumed", instance.UUID.String()), input.Operator, map[string]any{})
 		s.publishRuntimeEvent(ctx, instance.TenantUUID, instance.UUID, "workflow.instance.resumed", instance.CurrentStepID, nil)
 	case "cancel":
 		reason := strings.TrimSpace(input.Reason)
-		if err := s.instances.UpdateState(ctx, instance.TenantUUID, instance.UUID, "canceled", map[string]interface{}{"last_error": reason}); err != nil {
+		if err := s.controlState(ctx, instance, "canceled", reason); err != nil {
 			return nil, err
 		}
 		s.emitInstanceControlEvent(ctx, instance.TenantUUID, instance.UUID, prevState, "canceled", "workflow.instance.canceled", fmt.Sprintf("workflow instance %s canceled", instance.UUID.String()), input.Operator, map[string]any{
@@ -82,6 +85,9 @@ func (s *Service) ControlInstance(ctx context.Context, input ControlInstanceInpu
 			return nil, err
 		}
 	case "trigger_compensation":
+		if isPlanInstance(instance) {
+			return nil, errPlan
+		}
 		if input.StepID == "" {
 			return nil, errors.New("step_id is required for trigger_compensation")
 		}
@@ -135,6 +141,9 @@ func (s *Service) HandleStepFailure(ctx context.Context, input StepFailureInput)
 		return result, fmt.Errorf("step %s not found in definition", input.StepID)
 	}
 
+	if validation.skillPlan {
+		return result, errors.New("workflow.skill_plan_manual_retry_required")
+	}
 	attempt := int(record.Attempt)
 	if attempt < 0 {
 		attempt = 0
@@ -222,6 +231,9 @@ func (s *Service) manualRetryStep(ctx context.Context, tenantUUID string, instan
 		return fmt.Errorf("step %s not found", stepID)
 	}
 
+	if validation.skillPlan {
+		return s.retryPlanStep(ctx, instance, stepDef, payload)
+	}
 	now := s.now().UTC()
 	retryRecord := &modelworkflow.WorkflowStepRecord{
 		InstanceUUID:   instance.UUID,

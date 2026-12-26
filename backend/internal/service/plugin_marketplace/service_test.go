@@ -133,7 +133,7 @@ func TestProviderComesFromServerCatalogOwner(t *testing.T) {
 			}))
 			defer server.Close()
 			svc := NewService(market.NewClient(server.URL+"/api/v1", "private-token", server.Client()), "1.0.0", nil)
-			provider, err := svc.Provider(context.Background(), "com.test.demo")
+			provider, _, err := svc.InstallSource(context.Background(), "com.test.demo")
 			if mode == "valid" {
 				require.NoError(t, err)
 				require.Equal(t, "catalog-developer", provider.ID)

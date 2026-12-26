@@ -6,6 +6,8 @@ import (
 	"math"
 	"sort"
 	"strings"
+
+	"github.com/ArtisanCloud/PowerX/internal/server/ai/protocol"
 )
 
 const (
@@ -24,6 +26,9 @@ type ParameterSchema struct {
 	Default any      `json:"default,omitempty" yaml:"default,omitempty"`
 }
 type MediaOperation struct {
+	EditProtocol       string                     `json:"-" yaml:"edit_protocol,omitempty"`
+	InputFormats       []string                   `json:"input_formats,omitempty" yaml:"input_formats,omitempty"`
+	RequiresImage      bool                       `json:"requires_image,omitempty" yaml:"-"`
 	MaxImageBytes      int64                      `json:"max_image_bytes,omitempty" yaml:"max_image_bytes,omitempty"`
 	MaxTotalImageBytes int64                      `json:"max_total_image_bytes,omitempty" yaml:"max_total_image_bytes,omitempty"`
 	MaxImagePixels     int64                      `json:"max_image_pixels,omitempty" yaml:"max_image_pixels,omitempty"`
@@ -52,11 +57,17 @@ type VisionUsage struct {
 }
 
 type MediaModel struct {
-	Provider string
-	App      string
-	Modality string
-	Model    ModelManifest
-	Vision   *VisionUsage
+	// QualifiedKey 区分同一供应商下的独立连接，绝不作为上游型号。
+	QualifiedKey   string
+	ConnectionUUID string
+	Binding        *protocol.Execution
+	BindingError   string
+	Discovered     bool
+	Provider       string
+	App            string
+	Modality       string
+	Model          ModelManifest
+	Vision         *VisionUsage
 }
 
 // MediaModels 保留 app 与供应商原始型号，通配条目永远不是能力证明。
@@ -101,6 +112,9 @@ func (r *Registry) MediaModels(provider, app, capability string) []MediaModel {
 	return result
 }
 func (m MediaModel) ModelKey() string {
+	if m.QualifiedKey != "" {
+		return m.QualifiedKey
+	}
 	id := m.Model.ID
 	if m.App != "" {
 		id = m.App + ":" + id
@@ -153,7 +167,7 @@ func ValidateMediaParameters(operation MediaOperation, params map[string]any) (s
 		case "number", "integer":
 			raw, e := json.Marshal(value)
 			var n float64
-			if e == nil && json.Unmarshal(raw, &n) == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {
+			if value != nil && e == nil && json.Unmarshal(raw, &n) == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {
 				valid = schema.Type != "integer" || math.Trunc(n) == n
 				if schema.Minimum != nil && n < *schema.Minimum || schema.Maximum != nil && n > *schema.Maximum {
 					return k, "out_of_range"

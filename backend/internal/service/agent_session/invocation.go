@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/ArtisanCloud/PowerX/internal/service/agent_run"
 	"strings"
 	"time"
 
+	"github.com/ArtisanCloud/PowerX/internal/service/agent_run"
 	m "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/agent"
 	repo "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/agent"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
@@ -188,26 +188,12 @@ func (s *Service) execute(ctx context.Context, owner repo.SessionOwner, run *m.S
 	ctx = context.WithValue(ctx, "run_id", run.UUID.String())
 	ctx, cancel := context.WithDeadline(ctx, run.DeadlineAt)
 	defer cancel()
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		ticker := time.NewTicker(250 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				current, err := s.repo.Invocation(ctx, owner, run.SessionUUID, run.UUID)
-				if err != nil || current.CancelRequestedAt != nil {
-					cancel()
-					return
-				}
-			}
-		}
-	}()
+	// Subscribe before the initial read so even cancellation during startup
+	// is observed. Never treat a notification as authority to cancel.
+	stop, watchErr := s.watchCancellation(ctx, owner, run, cancel)
+	if watchErr != nil {
+		cancel()
+	}
 	var output string
 	var err error
 	func() {
@@ -216,8 +202,13 @@ func (s *Service) execute(ctx context.Context, owner repo.SessionOwner, run *m.S
 				err = ErrDependency
 			}
 		}()
-		output, err = s.executor.Execute(ctx, session, message)
+		if ctx.Err() == nil {
+			output, err = s.executor.Execute(ctx, session, message)
+		}
 	}()
+	if stop != nil {
+		stop()
+	}
 	status, reason := "succeeded", ""
 	if err != nil || ctx.Err() != nil {
 		status = "failed"
@@ -267,6 +258,9 @@ func (s *Service) execute(ctx context.Context, owner repo.SessionOwner, run *m.S
 		}
 		return tx.FinishInvocation(finishCtx, owner, run, status, reason, output)
 	})
+	if err == nil {
+		err = s.signals.notify(finishCtx, owner.TenantUUID, run.SessionUUID, run.UUID)
+	}
 	if err != nil {
 		logger.ErrorF(finishCtx, "agent_session.finish_failed invocation_uuid=%s tenant_uuid=%s error=%v", run.UUID, owner.TenantUUID, err)
 	}
@@ -359,6 +353,11 @@ func (s *Service) Cancel(ctx context.Context, sessionID, id uuid.UUID) (Invocati
 	err = s.repo.WithSession(ctx, owner, sessionID, func(tx *repo.ServiceSessionRepository, _ *m.ServiceSession) error {
 		return tx.CancelInvocation(ctx, owner, sessionID, id)
 	})
+	if err == nil {
+		wake, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		err = s.signals.notify(wake, owner.TenantUUID, sessionID, id)
+		stop()
+	}
 	if err != nil {
 		return Invocation{}, translate(err)
 	}

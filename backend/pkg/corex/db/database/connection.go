@@ -2,7 +2,9 @@ package database
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"math"
 	"net/url"
 	"strings"
 	"time"
@@ -117,6 +119,16 @@ func Connect(cfg corexdb.DatabaseConfig) (*gorm.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("获取底层 SQL DB 失败: %w", err)
 	}
+	configureConnectionPool(sqlDB, cfg)
+	if err := authorizationbaseline.Install(gdb); err != nil {
+		_ = sqlDB.Close()
+		return nil, fmt.Errorf("install IAM authorization transaction coordinator: %w", err)
+	}
+
+	return gdb, nil
+}
+
+func configureConnectionPool(sqlDB *sql.DB, cfg corexdb.DatabaseConfig) {
 	if cfg.MaxIdleConns <= 0 {
 		cfg.MaxIdleConns = 10
 	}
@@ -125,13 +137,12 @@ func Connect(cfg corexdb.DatabaseConfig) (*gorm.DB, error) {
 	}
 	sqlDB.SetMaxIdleConns(cfg.MaxIdleConns)
 	sqlDB.SetMaxOpenConns(cfg.MaxOpenConns)
-	sqlDB.SetConnMaxLifetime(1 * time.Hour)
-	if err := authorizationbaseline.Install(gdb); err != nil {
-		_ = sqlDB.Close()
-		return nil, fmt.Errorf("install IAM authorization transaction coordinator: %w", err)
+	// 仅控制单条物理连接的复用期限。旧调用方未填或分钟数溢出时沿用一小时。
+	lifetime := time.Hour
+	if m := cfg.ConnMaxLifetimeMinutes; m > 0 && int64(m) <= math.MaxInt64/int64(time.Minute) {
+		lifetime = time.Duration(m) * time.Minute
 	}
-
-	return gdb, nil
+	sqlDB.SetConnMaxLifetime(lifetime)
 }
 
 // 兼容老调用：GetDB(*cfg) -> Connect(*cfg)

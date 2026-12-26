@@ -16,7 +16,6 @@ import (
 
 	"github.com/ArtisanCloud/PowerX/internal/app/shared"
 	pmimplnotify "github.com/ArtisanCloud/PowerX/internal/infra/plugin/manager/notify"
-	pluginservice "github.com/ArtisanCloud/PowerX/internal/service/plugin"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
 	dtoRequest "github.com/ArtisanCloud/PowerX/pkg/dto"
 	"github.com/ArtisanCloud/PowerX/pkg/plugin_mgr"
@@ -670,7 +669,7 @@ func enableInstalledPluginForCurrentTenant(c *gin.Context, deps *shared.Deps, p 
 	if err != nil {
 		return nil, err
 	}
-	svc := pluginservice.NewTenantPluginInstanceService(deps.DB)
+	svc := configuredTenantPluginService(deps)
 	instance, clientID, clientSecret, err := svc.Enable(c.Request.Context(), tenantUUID, p, nil)
 	if err != nil {
 		return nil, err
@@ -684,11 +683,17 @@ func enableInstalledPluginForCurrentTenant(c *gin.Context, deps *shared.Deps, p 
 func respondPluginInstallError(c *gin.Context, message string, err error) {
 	var pending *plugin_mgr.InstallCompletionError
 	if errors.As(err, &pending) {
-		dtoRequest.ResponseErrorWithDetails(c, http.StatusInternalServerError, pending.Error(), nil, gin.H{
+		details := gin.H{
 			"code": "PLUGIN_INSTALL_FINALIZATION_REQUIRED", "plugin_id": pending.PluginID,
 			"installed": gin.H{"id": pending.PluginID, "version": pending.Version, "revision": pending.Revision, "state": pending.State},
 			"stage":     pending.Stage, "tenant_ready": false, "retry_action": "enable",
-		})
+		}
+		switch dtoRequest.CodeOf(pending.Cause) {
+		case "plugin_purchase_required", "plugin_entitlement_inactive", "plugin_purchase_unavailable":
+			dtoRequest.ResponseErrorWithDetails(c, dtoRequest.StatusCode(pending.Cause), dtoRequest.MessageOf(pending.Cause), pending.Cause, details)
+		default:
+			dtoRequest.ResponseErrorWithDetails(c, http.StatusInternalServerError, pending.Error(), nil, details)
+		}
 		return
 	}
 	var replacement *plugin_mgr.ReplacementRequiredError

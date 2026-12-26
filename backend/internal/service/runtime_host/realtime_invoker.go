@@ -10,6 +10,7 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	cache "github.com/ArtisanCloud/PowerX/internal/infra/cache/runtime_host"
@@ -165,14 +166,25 @@ func (i *RealtimeInvoker) InvokeCoreCapabilityStream(ctx context.Context, in cap
 	if op.Operation != "subscribe" {
 		return nil, cacheInvokeError(400, "REALTIME_INVALID_ARGUMENT")
 	}
+	return openRealtimeSubscription(ctx, op, func(run context.Context) error {
+		_, e := i.authorize(run, in)
+		return e
+	}, func(run context.Context, cursor string) ([]cache.RealtimeEntry, error) {
+		return i.store.ReadRealtime(run, op.TenantKey, subject, op.Namespace, cursor)
+	}), nil
+}
+
+func openRealtimeSubscription(ctx context.Context, op RealtimeOperation, authorize func(context.Context) error, read func(context.Context, string) ([]cache.RealtimeEntry, error)) *realtimeReader {
 	reader, writer := io.Pipe()
 	run, cancel := context.WithCancel(ctx)
+	stream := &realtimeReader{ReadCloser: reader, cancel: cancel}
 	context.AfterFunc(run, func() { _ = writer.CloseWithError(run.Err()) })
 	go func() {
 		defer cancel()
 		defer writer.Close()
 		cursor := *op.Cursor
-		end := time.Now().Add(30 * time.Second)
+		// Leave room for a blocking Redis read and delivery before the client renews.
+		end := time.Now().Add(27 * time.Second)
 		heartbeat := time.Now().Add(5 * time.Second)
 		send := func(kind string, payload any) error {
 			data, e := json.Marshal(payload)
@@ -182,25 +194,40 @@ func (i *RealtimeInvoker) InvokeCoreCapabilityStream(ctx context.Context, in cap
 			_, e = fmt.Fprintf(writer, "event: %s\ndata: %s\n\n", kind, data)
 			return e
 		}
+		fail := func(code string) {
+			// The consumer can close immediately on receipt of the error frame.
+			stream.outcome.Store(&code)
+			_ = send("error", map[string]string{"code": code})
+		}
 		if send("ready", map[string]any{"contract_version": RealtimeContract, "namespace": op.Namespace, "tenant_key": op.TenantKey, "cursor": cursor}) != nil {
 			return
 		}
+		ready := "ready"
+		stream.outcome.Store(&ready)
 		for run.Err() == nil {
-			if _, e := i.authorize(run, in); e != nil {
-				_ = send("error", map[string]string{"code": "REALTIME_GRANT_REQUIRED"})
+			if e := authorize(run); e != nil {
+				if run.Err() == nil {
+					fail("REALTIME_GRANT_REQUIRED")
+				}
 				return
 			}
 			if time.Now().After(end) {
-				_ = send("reconnect", map[string]string{"cursor": cursor})
+				if send("reconnect", map[string]string{"cursor": cursor}) == nil {
+					done := "reconnect"
+					stream.outcome.Store(&done)
+				}
 				return
 			}
-			entries, e := i.store.ReadRealtime(run, op.TenantKey, subject, op.Namespace, cursor)
+			entries, e := read(run, cursor)
 			if e != nil {
+				if run.Err() != nil {
+					return
+				}
 				code := "REALTIME_UNAVAILABLE"
 				if errors.Is(e, cache.ErrRealtimeCursorExpired) {
 					code = "REALTIME_CURSOR_EXPIRED"
 				}
-				_ = send("error", map[string]string{"code": code})
+				fail(code)
 				return
 			}
 			if len(entries) == 0 && time.Now().After(heartbeat) {
@@ -209,14 +236,16 @@ func (i *RealtimeInvoker) InvokeCoreCapabilityStream(ctx context.Context, in cap
 				}
 				heartbeat = time.Now().Add(5 * time.Second)
 			}
-			if _, e := i.authorize(run, in); e != nil {
-				_ = send("error", map[string]string{"code": "REALTIME_GRANT_REQUIRED"})
+			if e := authorize(run); e != nil {
+				if run.Err() == nil {
+					fail("REALTIME_GRANT_REQUIRED")
+				}
 				return
 			}
 			for _, entry := range entries {
 				var event RealtimeEvent
 				if json.Unmarshal(entry.Value, &event) != nil || event.TenantUUID != op.TenantKey {
-					_ = send("error", map[string]string{"code": "REALTIME_ENTRY_INVALID"})
+					fail("REALTIME_ENTRY_INVALID")
 					return
 				}
 				if send("event", map[string]any{"contract_version": RealtimeContract, "namespace": op.Namespace, "cursor": entry.Cursor, "event": event}) != nil {
@@ -226,12 +255,20 @@ func (i *RealtimeInvoker) InvokeCoreCapabilityStream(ctx context.Context, in cap
 			}
 		}
 	}()
-	return &realtimeReader{ReadCloser: reader, cancel: cancel}, nil
+	return stream
 }
 
 type realtimeReader struct {
 	io.ReadCloser
-	cancel context.CancelFunc
+	cancel  context.CancelFunc
+	outcome atomic.Pointer[string]
+}
+
+func (r *realtimeReader) RealtimeAuditOutcome() string {
+	if value := r.outcome.Load(); value != nil {
+		return *value
+	}
+	return ""
 }
 
 func (r *realtimeReader) Close() error { r.cancel(); return r.ReadCloser.Close() }

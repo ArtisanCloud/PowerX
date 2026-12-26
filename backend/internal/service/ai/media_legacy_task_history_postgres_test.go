@@ -45,3 +45,21 @@ func TestMediaSubmissionLegacyTaskHistoryMigrationAndSameKeyRecovery(t *testing.
 	}
 	require.Zero(t, f.generations.Load(), "registration/recovery must not invoke the provider")
 }
+
+func TestProtocolMigrationRejectsWrongTaskIndexOrderAndScope(t *testing.T) {
+	if os.Getenv("POWERX_AI_MEDIA_TEST_DSN") == "" {
+		t.Skip("requires disposable native PostgreSQL")
+	}
+	f := newMediaFixture(t)
+	require.NoError(t, database.CheckTaskHistorySchema(f.db))
+	idx := core.PowerXSchema + ".uidx_event_task_histories_idempotency"
+	for _, ddl := range []string{
+		"CREATE UNIQUE INDEX uidx_event_task_histories_idempotency ON " + core.PowerXSchema + ".event_task_histories(subscriber_id,tenant_key,idempotency_key)",
+		"CREATE UNIQUE INDEX uidx_event_task_histories_idempotency ON " + core.PowerXSchema + ".event_task_histories(tenant_key,subscriber_id,idempotency_key) WHERE idempotency_key IS NOT NULL",
+		"CREATE INDEX uidx_event_task_histories_idempotency ON " + core.PowerXSchema + ".event_task_histories(tenant_key,subscriber_id,idempotency_key)",
+	} {
+		require.NoError(t, f.db.Exec("DROP INDEX "+idx).Error)
+		require.NoError(t, f.db.Exec(ddl).Error)
+		require.ErrorContains(t, database.CheckTaskHistorySchema(f.db), "idempotency_index_invalid")
+	}
+}

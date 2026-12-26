@@ -7,7 +7,6 @@ import (
 	m "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/capability_registry"
 	tenants "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/tenant"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/postgres"
 	"gorm.io/driver/sqlite"
@@ -25,16 +24,7 @@ func retentionDB(t *testing.T) *gorm.DB {
 	core.PowerXSchema = "main"
 	t.Cleanup(func() { core.PowerXSchema = old })
 	var driver gorm.Dialector = sqlite.Open(filepath.Join(t.TempDir(), "retention.db"))
-	if dsn := os.Getenv("POWERX_STORAGE_CONTROL_TEST_DSN"); dsn != "" {
-		cfg, err := pgx.ParseConfig(dsn)
-		require.NoError(t, err)
-		require.Regexp(t, `^/tmp/powerx-control-owned-home\.[A-Za-z0-9]{8}$`, cfg.Host)
-		require.Empty(t, cfg.Fallbacks)
-		require.Equal(t, "storage_control_test", cfg.User)
-		require.Equal(t, "postgres", cfg.Database)
-		driver = postgres.Open(dsn)
-		core.PowerXSchema = "validation_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	} else if file := os.Getenv("POWERX_STORAGE_VALIDATION_CONFIG"); file != "" {
+	if file := os.Getenv("POWERX_STORAGE_VALIDATION_CONFIG"); file != "" {
 		var cfg struct {
 			DSN string `json:"pg_dsn"`
 		}

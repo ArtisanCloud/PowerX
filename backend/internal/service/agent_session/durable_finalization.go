@@ -14,6 +14,7 @@ import (
 
 type DurableOutput struct {
 	Content          string
+	BusinessReply    json.RawMessage
 	ResponseEnvelope json.RawMessage
 	ResponseLabels   json.RawMessage
 	ResponseEvidence json.RawMessage

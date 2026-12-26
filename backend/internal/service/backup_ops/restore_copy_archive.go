@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/ArtisanCloud/PowerX/internal/infra/pgroles"
 	budget "github.com/ArtisanCloud/PowerX/internal/infra/storage_budget"
 	"io"
 	"net/url"
@@ -49,6 +50,7 @@ type RestoreCopyPlan struct {
 	ServerVersion                string   `json:"server_version"`
 	RequiresCompatibilityConsent bool     `json:"requires_compatibility_consent"`
 	Extensions                   []string `json:"extensions"`
+	RequiredRoles                []string `json:"required_roles,omitempty"`
 	Ready                        bool     `json:"ready"`
 	Problems                     []string `json:"problems"`
 }
@@ -255,6 +257,13 @@ func (s *RestoreCopyService) Plan(ctx context.Context, source RestoreSource) (Re
 	}
 	if !super && (!createDB || !createRole) {
 		plan.Problems = append(plan.Problems, "当前数据库账号需要 CREATEDB 和 CREATEROLE 权限")
+	}
+	plan.RequiredRoles, err = pgroles.Inventory(ctx, header.tool, archive.Path, pgroles.Remapped)
+	if err == nil {
+		err = pgroles.Check(ctx, admin, plan.RequiredRoles)
+	}
+	if err != nil {
+		plan.Problems = append(plan.Problems, err.Error())
 	}
 	serverMajor, _ := strconv.Atoi(strings.Split(plan.ServerVersion, ".")[0])
 	plan.RequiresCompatibilityConsent = serverMajor < header.major

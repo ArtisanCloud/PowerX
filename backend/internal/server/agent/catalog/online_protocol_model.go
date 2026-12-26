@@ -35,6 +35,10 @@ func (r *Registry) ProtocolModel(modality, provider, app, id string) *ModelManif
 		if driver != "openai" && driver != "qwen" {
 			return nil
 		}
+		if preset, ok := manifest.OnlinePresets[id]; app == "" && ok && preset.Driver == driver {
+			model.Operations[ImageGeneration] = preset
+			return model
+		}
 		op.Parameters = map[string]ParameterSchema{"n": number("integer", 1, 10), "size": {Type: "string"}, "quality": {Type: "string"}, "format": {Type: "string", Enum: []any{"png", "jpeg", "webp"}}}
 		model.Operations[ImageGeneration] = op
 	case "audio_tts":

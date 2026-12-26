@@ -63,6 +63,37 @@ describe('host bridge contract v2',()=>{
     send('navigation:result',{requestId:returned.requestId,ok:true});
     expect(status).toHaveBeenLastCalledWith({state:'ready'});
   });
+  it('accepts host-route requests only from the current authenticated frame and its plugin mount', async () => {
+    const origin = window.location.origin;
+    const mount = `/_p/${pluginId}/admin`;
+    const push = vi.fn(async (_path: string) => {});
+    frame.setAttribute('src', origin + mount + '/current');
+    post = vi.fn(); vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation(post);
+    host.register(frame, pluginId, instanceId, status, push);
+    const target = `${mount}/products/config`;
+    const message = (path: string, fields: Record<string, unknown> = {}, sender = origin) =>
+      send('navigation:request', { path, ...fields }, sender);
+    send('bridge:ready', { navigationReady: true }, origin);
+    message(target);
+    expect(push).not.toHaveBeenCalled();
+    const auth = packets('auth-token')[0];
+    send('auth:applied', { sequence:auth.sequence, sessionId:auth.sessionId, revision:auth.revision }, origin);
+    message(target, { instanceId:'old-frame' });
+    message(target, { protocolVersion:1 });
+    message(target, {}, 'https://another.invalid');
+    message('/users/login');
+    message('/_p/com.powerx.plugins.other/admin/current');
+    message(mount + 'istrator');
+    message(mount + '/%2f..%2fadmin');
+    message('//another.invalid' + target);
+    message('/\n/');
+    expect(push).not.toHaveBeenCalled();
+    message(target + '?__px_iframe=1&sku=20#variants');
+    expect(push).toHaveBeenCalledExactlyOnceWith(target + '?sku=20#variants');
+    clearAuthSession();
+    message(target);
+    expect(push).toHaveBeenCalledTimes(1);
+  });
   it('joins a repeated pending navigation instead of cancelling the Router operation',()=>{
     send('bridge:ready',{navigationReady:true});host.navigate(frame,'/bulk-orders');
     const request=packets('navigate').at(-1);host.navigate(frame,'/bulk-orders');

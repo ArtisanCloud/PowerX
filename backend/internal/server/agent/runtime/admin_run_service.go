@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	evidencesvc "github.com/ArtisanCloud/PowerX/internal/service/agent_evidence"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
 
 	chatmodel "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/model"
+	evidencesvc "github.com/ArtisanCloud/PowerX/internal/service/agent_evidence"
+	routing "github.com/ArtisanCloud/PowerX/internal/service/agent_routing"
 	"github.com/ArtisanCloud/PowerX/internal/service/agent_run"
 	mediaservice "github.com/ArtisanCloud/PowerX/internal/service/media"
 	model "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/agent"
@@ -97,6 +99,16 @@ func (s *AdminRunService) Admit(ctx context.Context, message string, cfg *dto.Ch
 	var inputRef, checksum string
 	previous, readErr := s.repo.ByKey(ctx, tenant, s.Env, sessionID, key)
 	if readErr == nil {
+		if previous.SubjectUUID != subject || previous.MessageUUID != messageID || previous.AgentUUID != snapshot.AgentUUID {
+			return agent_run.Snapshot{}, agent_run.ErrConflict
+		}
+		// Check the frozen action before acquiring a SQL session lock. A retry
+		// cannot turn a message into an action or change the action's inputs.
+		frozen, err := loadAdminRunInput(ctx, s.Objects, previous)
+		action, _ := ctx.Value(actionKey{}).(*routing.Action)
+		if err != nil || !reflect.DeepEqual(frozen.Action, action) {
+			return agent_run.Snapshot{}, agent_run.ErrConflict
+		}
 		inputRef, checksum = previous.InputRef, previous.InputChecksum
 	} else {
 		if !errors.Is(readErr, gorm.ErrRecordNotFound) {
@@ -120,7 +132,10 @@ func (s *AdminRunService) Admit(ctx context.Context, message string, cfg *dto.Ch
 		}
 		existing, err := tx.ByKey(ctx, tenant, s.Env, sessionID, key)
 		if err == nil {
-			if existing.MessageUUID != messageID || existing.SubjectUUID != subject {
+			if existing.MessageUUID != messageID || existing.SubjectUUID != subject || existing.AgentUUID != snapshot.AgentUUID {
+				return agent_run.ErrConflict
+			}
+			if existing.InputChecksum != checksum {
 				return agent_run.ErrConflict
 			}
 			anchor = existing
@@ -248,7 +263,12 @@ func (s *AdminRunService) FinalizeRun(ctx context.Context, identity agent_run.Sn
 	if err != nil {
 		return err
 	}
-	meta["run_state"] = map[string]any{"run_id": run.RunID, "trace_id": run.TraceID, "tasks": tasks, "ended": true, "status": run.Status}
+	meta["run_state"] = map[string]any{"run_id": run.RunID, "trace_id": run.TraceID, "tasks": agent_run.PublicTasks(tasks), "ended": true, "status": run.Status}
+	for _, task := range tasks {
+		if outcome := task.RoutingStatus(); task.TaskID == routeReplyID && outcome != "" {
+			meta["outcome"] = outcome
+		}
+	}
 	if run.Status == "completed" {
 		output, err := s.Output.ReadFinalOutput(ctx, run)
 		if err != nil {
@@ -261,7 +281,9 @@ func (s *AdminRunService) FinalizeRun(ctx context.Context, identity agent_run.Sn
 				return err
 			}
 			meta["response_envelope"] = envelope
-			for key, raw := range map[string]json.RawMessage{"response_labels": output.ResponseLabels, "response_evidence": output.ResponseEvidence} {
+			for key, raw := range map[string]json.RawMessage{
+				"response_labels": output.ResponseLabels, "response_evidence": output.ResponseEvidence, "business_reply": output.BusinessReply,
+			} {
 				var value any
 				if len(raw) > 0 && json.Unmarshal(raw, &value) == nil && value != nil {
 					meta[key] = value

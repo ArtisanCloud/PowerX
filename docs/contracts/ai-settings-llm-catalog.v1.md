@@ -47,7 +47,9 @@ Provider 的 `id/name/apps` 直接复用 `AgentSettingService.Providers("llm")`�
 
 型号复用 `AgentSettingService.ModelsForTenant`。`provider` 必须为当前 Provider 目录中的精确 id；若 Provider 提供 App，必须选择它声明的 App。无 App 的 Provider 只能使用空 App。空目录返回 `providers: []` 或 `items: []`，不注入旧型号。
 
-`model/label` 保留 Core 目录中的原始完整型号。`model_key` 为 `provider/model`，有正式 App 时才为 `provider/app:model`。`qwen3:14b`、`bge-m3:latest` 和私有自定义 tag 中的冒号均属于型号，客户端不得拆分或规范化。
+普通连接的 `model/label` 保留 Core 目录中的原始完整型号。`model_key` 为 `provider/model`，有正式 App 时才为 `provider/app:model`。`qwen3:14b`、`bge-m3:latest` 和私有自定义 tag 中的冒号均属于型号，客户端不得拆分或规范化。
+
+对 OpenAI 和 OpenAI Compatible，配置候选还会合并[独立连接绑定](../guides/features/032-ai-model-protocols/guide.md)。为保持 v1 的 `model_key = provider + "/" + model`，限定键的 `model` 使用包含 `~px~<连接 UUID>/` 的选择器，`label` 展示型号与网关。调用方原样使用 `model_key`。向上游发送时只使用绑定的原始型号。显式停用、连接无效和预算阻断的绑定不会重新从默认候选中出现。
 
 OpenAPI 的 `CatalogOperation` 是媒体操作和两个 Settings 请求的互斥联合。正式请求与返回 Schema 位于 [ai-media-v2.openapi.yaml](ai-media-v2.openapi.yaml) 的 `SettingsProvidersOperation`、`SettingsModelsOperation`、`SettingsProviderCatalog`、`SettingsModelCatalog`。现有 `list_providers/list_models` 媒体 v2 合同保持不变，禁止混入 Settings 的 `modality` 字段。
 
@@ -90,4 +92,8 @@ Admin 页面保留 `admin_user + user_jwt + RBAC`；服务客户端使用 API Ke
 
 ## 管理页在线同步
 
-管理页新增「更新在线模型」，按 Provider 原生目录协议获取并保存租户范围快照。云 Provider 的本契约读取共用该快照，保持原有输出和授权边界；同步写入仅限用户管理员，不作为插件服务能力。操作方式及协议表见 [AI 在线模型目录](ai-online-model-catalog.md)。
+管理页、Settings 服务和文本调用读取相同连接的在线清单。首次访问或快照超过 6 小时后由 Core 按需刷新，插件没有修改连接或主动同步的权限。管理员可以手动更新。上游返回空清单时不补入内置样例。缺少发现协议的连接仅提供当前租户已保存的配置。故障处理见 [AI 在线模型目录](ai-online-model-catalog.md)。
+
+`list_settings_models` 给配置界面提供候选。插件的 `GET /api/v1/ai/llm/models` 仅列出具有文本用途依据的型号，需继续检查 `configured`、能力和调用授权。上游没有声明用途时，管理员可以在「设置 → 模型配置 → 模型能力与协议」选择原连接及文本用途，按原始 ID 保存绑定。旧绑定保留，已从当前清单移除的型号不能继续调用。
+
+例如网关返回 `openai/gpt-4.1-mini`。插件收到 `openai_compatible/openai/gpt-4.1-mini` 时应直接传回这个 `model_key`。Core 按连接选择凭据，请求体保留 `model=openai/gpt-4.1-mini`。插件不应增删前缀，也不能用显示名在不同网关间匹配。

@@ -36,6 +36,7 @@ import (
 type AgentSettingHandler struct {
 	svc                *agentSvc.AgentSettingService
 	aiSvc              *aisvc.Service
+	media              *aisvc.MediaRuntime
 	skillPolicySvc     *skillservice.SourcePolicyAdminService
 	ctxOptSvc          *agentSvc.ContextOptimizerConfigService
 	audit              auditsvc.Service
@@ -88,6 +89,7 @@ func NewAgentSettingHandler(deps *shared.Deps) *AgentSettingHandler {
 	return &AgentSettingHandler{
 		svc:                agentSvc.NewAgentSettingServiceWithCatalogTimeout(deps.DB, deps.CapabilityDefaultHTTPTimeout),
 		aiSvc:              aisvc.NewService(deps.DB),
+		media:              deps.AIMediaSvc,
 		skillPolicySvc:     skillservice.NewSourcePolicyAdminService(deps.DB),
 		ctxOptSvc:          agentSvc.NewContextOptimizerConfigService(deps.DB),
 		audit:              deps.AuditSvc,

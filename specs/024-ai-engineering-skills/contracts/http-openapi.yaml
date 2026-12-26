@@ -307,6 +307,67 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /admin/skills/{skillId}/routing-admission:
+    parameters:
+      - name: skillId
+        in: path
+        required: true
+        schema: { type: string, enum: [com.powerx.plugins.ecommerce.spu-status-query] }
+    get:
+      summary: Review the next step for the installed PowerXECommerce Skill
+      operationId: previewSkillRoutingAdmission
+      description: |
+        Requires a signed-in Root with a current tenant membership. The installed
+        plugin must have a pinned executable. Review does not create or grant anything.
+      tags: [AdminSkills]
+      security: [{ RoutingAdminJWT: [] }]
+      parameters:
+        - name: implementation_sha256
+          in: query
+          required: true
+          description: Digest of the native plugin executable in the approved package.
+          schema:
+            $ref: '#/components/schemas/RoutingSHA256'
+      responses:
+        '200':
+          $ref: '#/components/responses/SkillRoutingReview'
+        '400': { description: Invalid query }
+        '401': { description: Sign-in required }
+        '403': { description: Root and tenant membership required }
+        '404': { description: Skill unsupported for admission }
+        '409': { description: Missing prerequisites or conflicting installed state }
+    put:
+      summary: Apply one reviewed registration, definition or routing step
+      operationId: applySkillRoutingAdmission
+      description: |
+        Requires the same Root and tenant as the review. Only the fixed reviewed
+        package can be used. No plugin payload, tenant override or grants are accepted.
+        Refresh the preview before retrying. Maximum request body size is 1024 bytes.
+      tags: [AdminSkills]
+      security: [{ RoutingAdminJWT: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [stage, implementation_sha256, review_sha256]
+              properties:
+                stage: { type: string, enum: [capabilities, definition, routing] }
+                implementation_sha256:
+                  $ref: '#/components/schemas/RoutingSHA256'
+                review_sha256:
+                  $ref: '#/components/schemas/RoutingSHA256'
+      responses:
+        '200':
+          $ref: '#/components/responses/SkillRoutingReview'
+        '400': { description: Invalid stage or request body }
+        '401': { description: Sign-in required }
+        '403': { description: Administrator or publication access denied }
+        '404': { description: Skill unsupported for admission }
+        '409': { description: Review changed or prerequisites missing }
+        '500': { description: Admission failed. Review current state before retrying. }
   /admin/skills/{skillId}/publish:
     post:
       summary: Publish a draft version after manual approval
@@ -480,6 +541,29 @@ paths:
               schema:
                 $ref: '#/components/schemas/SkillInvokeResponse'
 components:
+  securitySchemes:
+    RoutingAdminJWT:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  responses:
+    SkillRoutingReview:
+      description: Verified current stage and server-issued review digest
+      headers:
+        Cache-Control:
+          schema: { type: string, enum: [no-store] }
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code, message, data, timestamp]
+            properties:
+              code: { type: integer, enum: [200] }
+              message: { type: string }
+              data:
+                $ref: '#/components/schemas/SkillRoutingReview'
+              timestamp: { type: integer, format: int64 }
+              request_id: { type: string }
   parameters:
     SkillId:
       name: skillId
@@ -487,6 +571,47 @@ components:
       required: true
       schema: { type: string }
   schemas:
+    RoutingSHA256:
+      type: string
+      pattern: '^sha256:[0-9a-f]{64}$'
+    SkillRoutingReview:
+      type: object
+      additionalProperties: false
+      required: [stage, tenant_uuid, env, installation_uuid, installed_revision, plugin_id, version, implementation_sha256, skill_id, skill_checksum, agent_key, capabilities, required_permissions, generation, review_sha256]
+      properties:
+        stage:
+          type: string
+          enum: [capabilities, definition, agent_binding, routing, active]
+          description: agent_binding requires separate administrative actions. active is read-only.
+        tenant_uuid: { type: string, format: uuid }
+        env: { type: string }
+        installation_uuid: { type: string, format: uuid }
+        installed_revision: { type: string }
+        plugin_id: { type: string, enum: [com.powerx.plugins.ecommerce] }
+        version: { type: string, enum: ['0.4.15'] }
+        implementation_sha256:
+          $ref: '#/components/schemas/RoutingSHA256'
+        skill_id: { type: string, enum: [com.powerx.plugins.ecommerce.spu-status-query] }
+        skill_checksum:
+          $ref: '#/components/schemas/RoutingSHA256'
+        definition_revision_uuid: { type: string, format: uuid }
+        agent_key: { type: string, enum: [powerx-ecommerce] }
+        agent_uuid: { type: string, format: uuid }
+        capabilities:
+          type: object
+          description: Global capability UUIDs indexed by capability ID. Empty before initial registration.
+          additionalProperties: { type: string, format: uuid }
+        required_permissions:
+          type: array
+          minItems: 3
+          maxItems: 3
+          uniqueItems: true
+          items: { type: string }
+        generation: { type: integer, minimum: 0 }
+        route_digest: { type: string }
+        routing_revision_uuid: { type: string, format: uuid }
+        review_sha256:
+          $ref: '#/components/schemas/RoutingSHA256'
     UsageHop:
       type: object
       properties:

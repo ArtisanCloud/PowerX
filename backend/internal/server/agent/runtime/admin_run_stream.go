@@ -69,8 +69,6 @@ func (s *AdminRunService) Subscribe(ctx context.Context, id string, cursor uint6
 	if err := emit(0, dto.EventMeta, map[string]any{"run_id": id, "trace_id": row.TraceUUID.String(), "session_id": strconv.FormatUint(row.SessionID, 10), "session_uuid": row.SessionUUID.String(), "message_id": strconv.FormatUint(row.MessageID, 10), "durable_run": true}); err != nil {
 		return err
 	}
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
 	lastAuth := time.Now()
 	var archived *agent_run.RunReport
 	for {
@@ -171,31 +169,42 @@ func (s *AdminRunService) Subscribe(ctx context.Context, id string, cursor uint6
 				data["response_envelope"] = envelope
 				data["response_labels"] = message.Meta["response_labels"]
 				data["response_evidence"] = message.Meta["response_evidence"]
+				if view := message.Meta["business_reply"]; view != nil {
+					data["business_reply"] = view
+				}
 			}
 			if err := emit(0, dto.EventMeta, map[string]any{"assistant_message_id": message.ID, "assistant_message_uuid": message.UUID.String(), "run_id": id}); err != nil {
 				return err
 			}
-			if err := emit(0, dto.EventFinal, map[string]any{"success": run.Status == "completed", "data": data, "metadata": message.Meta}); err != nil {
+			success := run.Status == "completed"
+			if outcome, ok := message.Meta["outcome"].(string); ok && outcome != "" {
+				success = success && outcome == "completed"
+			}
+			if err := emit(0, dto.EventFinal, map[string]any{"success": success, "data": data, "metadata": message.Meta}); err != nil {
 				return err
 			}
-			if err := emit(0, dto.EventAgentRunEnded, dto.AgentRunEvent{RunID: id, Event: dto.EventAgentRunEnded, Payload: map[string]any{"status": run.Status, "success": run.Status == "completed"}}); err != nil {
+			if err := emit(0, dto.EventAgentRunEnded, dto.AgentRunEvent{RunID: id, Event: dto.EventAgentRunEnded, Payload: map[string]any{"status": run.Status, "success": success}}); err != nil {
 				return err
 			}
-			return emit(0, dto.EventEnd, map[string]any{"success": run.Status == "completed"})
+			return emit(0, dto.EventEnd, map[string]any{"success": success})
 		}
 		if cursor < run.EventSeq {
 			continue
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-		}
-		if time.Since(lastAuth) >= 10*time.Second {
-			if _, err = s.AuthorizedRun(ctx, id); err != nil {
+		for {
+			ready, err := s.Store.WaitForEvents(ctx, identity, cursor)
+			if err != nil {
 				return err
 			}
-			lastAuth = time.Now()
+			if time.Since(lastAuth) >= 10*time.Second {
+				if _, err = s.AuthorizedRun(ctx, id); err != nil {
+					return err
+				}
+				lastAuth = time.Now()
+			}
+			if ready {
+				break
+			}
 		}
 	}
 }

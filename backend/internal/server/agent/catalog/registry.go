@@ -27,13 +27,14 @@ type CatalogConfig struct {
 // ---------- Manifest 模型 ----------
 
 type Manifest struct {
-	ID         string                      `yaml:"id"   json:"id"`
-	Name       string                      `yaml:"name" json:"name"`
-	Aliases    []string                    `yaml:"aliases,omitempty"  json:"aliases,omitempty"`
-	Drivers    map[string]string           `yaml:"drivers,omitempty"  json:"drivers,omitempty"` // modality -> driverKey
-	Auth       AuthSpec                    `yaml:"auth"               json:"auth"`
-	Modalities map[string]ModalityManifest `yaml:"modalities"         json:"modalities"`
-	Apps       map[string]AppManifest      `yaml:"apps,omitempty"     json:"apps,omitempty"`
+	OnlinePresets map[string]MediaOperation   `yaml:"online_image_presets,omitempty" json:"-"`
+	ID            string                      `yaml:"id"   json:"id"`
+	Name          string                      `yaml:"name" json:"name"`
+	Aliases       []string                    `yaml:"aliases,omitempty"  json:"aliases,omitempty"`
+	Drivers       map[string]string           `yaml:"drivers,omitempty"  json:"drivers,omitempty"` // modality -> driverKey
+	Auth          AuthSpec                    `yaml:"auth"               json:"auth"`
+	Modalities    map[string]ModalityManifest `yaml:"modalities"         json:"modalities"`
+	Apps          map[string]AppManifest      `yaml:"apps,omitempty"     json:"apps,omitempty"`
 }
 
 type AuthSpec struct {

@@ -15,6 +15,14 @@ export interface MaintenanceSnapshot {
 }
 const incrementalStopPhases = ['checks', 'measurement', 'eligibility', 'relocation', 'vacuum', 'tail_refilled', 'tail_not_truncated', 'table_not_smaller'] as const;
 const incrementalStopReasons = ['time_budget', 'batch_limit', 'target_reached'] as const;
+const maintenanceWaitCodes = [
+  'DATABASE_MAINTENANCE_SPACE_INSUFFICIENT',
+  'DATABASE_MAINTENANCE_BUDGET_UNAVAILABLE',
+  'DATABASE_MAINTENANCE_ROOT_CHECK_UNAVAILABLE',
+  'DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET',
+  'DATABASE_MAINTENANCE_LOCK_TIMEOUT',
+  'DATABASE_MAINTENANCE_INCREMENTAL_LONG_TRANSACTION',
+] as const;
 export interface MaintenanceIncrementalBatch {
   round?: number;
   deferred?: true;
@@ -52,7 +60,7 @@ export interface DatabaseMaintenanceRun {
     observed_bytes: number;
     limit_bytes: number;
   };
-  wait?: { code: 'DATABASE_MAINTENANCE_SPACE_INSUFFICIENT' | 'DATABASE_MAINTENANCE_BUDGET_UNAVAILABLE' | 'DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET' | 'DATABASE_MAINTENANCE_LOCK_TIMEOUT' | 'DATABASE_MAINTENANCE_INCREMENTAL_LONG_TRANSACTION' };
+  wait?: { code: typeof maintenanceWaitCodes[number] };
   filesystem_available_before?: number; filesystem_available_after?: number;
 }
 export interface DatabaseMaintenanceStatus {
@@ -145,7 +153,7 @@ export function decodeDatabaseMaintenanceRun(raw: unknown, expectedID?: string):
   if (d.other_daily_window !== undefined && (!daily ||
       !validWindowPair(d.daily_start_utc_minute, d.window_minutes, d.other_daily_window))) invalid();
   if (d.wait !== undefined && (!d.wait || !d.window_ends_at || !['running', 'cancel_requested'].includes(d.state) ||
-      !['DATABASE_MAINTENANCE_SPACE_INSUFFICIENT', 'DATABASE_MAINTENANCE_BUDGET_UNAVAILABLE', 'DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET', 'DATABASE_MAINTENANCE_LOCK_TIMEOUT', 'DATABASE_MAINTENANCE_INCREMENTAL_LONG_TRANSACTION'].includes(d.wait.code))) invalid();
+      !maintenanceWaitCodes.includes(d.wait.code))) invalid();
   if (d.wal_stop !== undefined) {
     const stop = d.wal_stop;
     if (d.mode !== 'incremental' || d.problem !== 'DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET' ||

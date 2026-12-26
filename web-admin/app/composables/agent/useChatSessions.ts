@@ -87,7 +87,12 @@ export interface ChatMessage {
 }
 
 export function useChatSessions(
-  opts: { pageSize?: number; scope?: Ref<ChatSessionScope> } = {},
+  opts: {
+    pageSize?: number;
+    scope?: Ref<ChatSessionScope>;
+    /** A history viewer must not replace the workspace used by chat and plugins. */
+    activateScope?: boolean;
+  } = {},
 ) {
   const pageSize = opts.pageSize ?? 50;
   const apiClient = useApiClient();
@@ -112,7 +117,7 @@ export function useChatSessions(
       : sessionStore.activeScopeKey,
   );
   const workspace = computed(() => sessionStore.workspace(scopeKey.value));
-  if (opts.scope)
+  if (opts.scope && opts.activateScope !== false)
     watch(scopeKey, (key) => sessionStore.activateScope(key), {
       immediate: true,
       flush: "sync",
@@ -233,6 +238,7 @@ export function useChatSessions(
             env: request.env,
             ...request.params,
           },
+          ...(opts.activateScope === false ? { useGlobalLoading: false } : {}),
         },
       );
 
@@ -247,6 +253,8 @@ export function useChatSessions(
           );
         sessionStore.setSessions(agentId, sessions, request.key);
         sessionStore.setHasMore(agentId, false, request.key); // 暂时设为false，后续可根据分页信息调整
+      } else {
+        throw new Error(t("agent.chat.errors.loadSessionsFailed"));
       }
     };
 
@@ -507,7 +515,7 @@ export function useChatSessions(
         messageStore.setMessages(sessionIdStr, messages);
         return messages;
       }
-      return [];
+      throw new Error(t("agent.chat.errors.loadMessagesFailed"));
     } catch (error: any) {
       console.error("加载会话消息失败:", error);
       messageStore.setError(

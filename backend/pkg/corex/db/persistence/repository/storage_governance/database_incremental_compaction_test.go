@@ -3,13 +3,14 @@ package storagegovrepo
 import (
 	"context"
 	"database/sql"
-	"os"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/ArtisanCloud/PowerX/internal/testutil/storagepg"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 )
 
@@ -25,14 +26,8 @@ func TestIncrementalMovePreservesCancellation(t *testing.T) {
 }
 
 func TestIncrementalMoveRollsBackBeforeSmallerWindow(t *testing.T) {
-	dsn := os.Getenv("POWERX_STORAGE_CONTROL_TEST_DSN")
-	if dsn == "" {
-		t.Skip("requires isolated PostgreSQL")
-	}
+	db := storagepg.Open(t)
 	ctx := context.Background()
-	db, err := sql.Open("pgx", dsn)
-	require.NoError(t, err)
-	defer db.Close()
 	conn, err := db.Conn(ctx)
 	require.NoError(t, err)
 	defer conn.Close()
@@ -117,14 +112,8 @@ func TestIncrementalResumesWithSmallerBatchAfterWALProtection(t *testing.T) {
 }
 
 func TestIncrementalLegacyNotificationRequiresUntouchedMatchingEnvelope(t *testing.T) {
-	dsn := os.Getenv("POWERX_STORAGE_CONTROL_TEST_DSN")
-	if dsn == "" {
-		t.Skip("requires isolated PostgreSQL")
-	}
+	db := storagepg.Open(t)
 	ctx := context.Background()
-	db, err := sql.Open("pgx", dsn)
-	require.NoError(t, err)
-	defer db.Close()
 	conn, err := db.Conn(ctx)
 	require.NoError(t, err)
 	defer conn.Close()
@@ -177,14 +166,8 @@ func TestIncrementalLegacyNotificationRequiresUntouchedMatchingEnvelope(t *testi
 }
 
 func TestIncrementalTailExcludesProtectedPage(t *testing.T) {
-	dsn := os.Getenv("POWERX_STORAGE_CONTROL_TEST_DSN")
-	if dsn == "" {
-		t.Skip("requires isolated PostgreSQL")
-	}
+	db := storagepg.Open(t)
 	ctx := context.Background()
-	db, err := sql.Open("pgx", dsn)
-	require.NoError(t, err)
-	defer db.Close()
 	conn, err := db.Conn(ctx)
 	require.NoError(t, err)
 	defer conn.Close()
@@ -385,4 +368,71 @@ func TestIncrementalDoesNotContinueAfterBatchProtection(t *testing.T) {
 		})
 	require.ErrorIs(t, err, ErrIncrementalNoReclaim)
 	require.Equal(t, 1, attempts)
+}
+
+func TestIncrementalRelocationRetriesAfterTableLockReleased(t *testing.T) {
+	db := storagepg.Open(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	name := pgx.Identifier{"public", "lock_retry_" + uuid.NewString()}.Sanitize()
+	_, err := db.ExecContext(ctx, `CREATE TABLE `+name+` (
+		id integer PRIMARY KEY, deleted_at timestamptz, record_class varchar(64), status varchar(32),
+		topic varchar(256), payload jsonb NOT NULL, terminal_at timestamptz
+	) WITH (autovacuum_enabled=false)`)
+	require.NoError(t, err)
+	defer db.ExecContext(context.Background(), `DROP TABLE `+name)
+	_, err = db.ExecContext(ctx, `INSERT INTO `+name+`
+		SELECT n, NULL, 'capability_invocation_notification', 'published',
+		       '_topic.integration.gateway.invocation.succeeded', to_jsonb(repeat(md5(n::text), 12)), now()
+		FROM generate_series(1,1100) AS n`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `DELETE FROM `+name+` WHERE id <= 1000`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `VACUUM (TRUNCATE FALSE) `+name)
+	require.NoError(t, err)
+	var table MaintenanceTable
+	table.ID = IncrementalMaintenanceTable
+	err = db.QueryRowContext(ctx, `SELECT oid, pg_relation_filenode(oid), pg_relation_size(oid), pg_total_relation_size(oid)
+		FROM pg_class WHERE oid = to_regclass($1)`, name).Scan(&table.OID, &table.filenode, &table.HeapBytes, &table.TotalBytes)
+	require.NoError(t, err)
+	end := table.HeapBytes / incrementalBlockBytes
+	require.Greater(t, end, int64(1))
+	var tailRows int
+	countTail := `SELECT count(*) FROM ` + name + ` WHERE ctid >= $1::tid`
+	require.NoError(t, db.QueryRowContext(ctx, countTail, incrementalTID(end-1)).Scan(&tailRows))
+	require.Positive(t, tailRows)
+	digestRows := `SELECT md5(string_agg(entry::text, '' ORDER BY id)) FROM ` + name + ` AS entry`
+	var before string
+	require.NoError(t, db.QueryRowContext(ctx, digestRows).Scan(&before))
+
+	holder, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer holder.Rollback()
+	_, err = holder.ExecContext(ctx, `LOCK TABLE `+name+` IN SHARE UPDATE EXCLUSIVE MODE`)
+	require.NoError(t, err)
+	conn, err := db.Conn(ctx)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	wait, stop := context.WithTimeout(ctx, time.Second)
+	err = prepareIncrementalTail(wait, conn, name, table, end-1, end, func() error { return nil }, func() error { return nil }, 1<<30)
+	stop()
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorIs(t, err, ErrIncrementalTableLock)
+
+	checks := 0
+	err = prepareIncrementalTail(ctx, conn, name, table, end-1, end, func() error {
+		checks++
+		if checks == 2 {
+			return holder.Rollback()
+		}
+		return nil
+	}, func() error { return nil }, 1<<30)
+	require.NoError(t, err)
+	require.Equal(t, 2, checks)
+	require.NoError(t, db.QueryRowContext(ctx, countTail, incrementalTID(end-1)).Scan(&tailRows))
+	require.Zero(t, tailRows)
+	var after string
+	require.NoError(t, db.QueryRowContext(ctx, digestRows).Scan(&after))
+	require.Equal(t, before, after)
 }

@@ -44,6 +44,19 @@ func TestExchangeRecordsAuthenticatedSTSIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, stsproof.Verify(context.Background(), svc.issuanceStore, claims))
 	require.NotEmpty(t, claims.ID)
+	other := tm.Tenant{Key: uuid.NewString(), Name: "STS other", Status: tm.TenantStatusActive}
+	require.NoError(t, db.Create(&other).Error)
+	request.Actor = &stsv1.Actor{TenantUuid: other.UUID.String()}
+	mismatch, err := svc.Exchange(context.Background(), request)
+	require.NoError(t, err)
+	require.EqualValues(t, 403, mismatch.Meta.Code)
+	require.Equal(t, "STS_ACTOR_TENANT_MISMATCH", mismatch.Meta.Message)
+	require.Nil(t, mismatch.Data)
+	request.Actor.TenantUuid = tenant.UUID.String()
+	matched, err := svc.Exchange(context.Background(), request)
+	require.NoError(t, err)
+	require.EqualValues(t, 200, matched.Meta.Code)
+
 	request.ClientSecret = "incorrect"
 	denied, err := svc.Exchange(context.Background(), request)
 	require.NoError(t, err)

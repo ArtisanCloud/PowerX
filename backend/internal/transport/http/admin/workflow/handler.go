@@ -935,7 +935,7 @@ func mapInstance(inst *modelworkflow.WorkflowInstance, steps []modelworkflow.Wor
 		"definition_version":  inst.DefinitionVersion,
 		"state":               inst.State,
 		"input_context":       jsonToInterface(inst.InputContext),
-		"runtime_context":     jsonToInterface(inst.RuntimeContext),
+		"runtime_context":     workflow.PublicRuntimeContext(inst.RuntimeContext),
 		"output_context":      jsonToInterface(inst.OutputContext),
 		"tags":                jsonToStringMap(inst.Tags),
 		"last_error":          inst.LastError,

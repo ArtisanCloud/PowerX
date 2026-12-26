@@ -31,7 +31,7 @@
    pm2 start .output/server/index.mjs --name powerx
    pm2 save
    ```
-4. 配置环境变量（`POWERX_BACKEND`、`WS_UPSTREAM`、`SENTRY_DSN` 等）。
+4. 配置环境变量（`POWERX_BACKEND`、`NUXT_PUBLIC_WS_ORIGIN`、`NUXT_PUBLIC_WS_PATH`、`SENTRY_DSN` 等）。
 
 ---
 

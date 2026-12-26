@@ -53,26 +53,44 @@ func (s *AdminRunService) BuildReport(ctx context.Context, query trace.AgentRepo
 				tasks = append([]agent_run.TaskSnapshot{planning}, tasks...)
 			}
 		}
+		routed := false
+		for _, task := range tasks {
+			if task.TaskID == routeReplyID {
+				routed = true
+				break
+			}
+		}
 		report := &trace.AgentRunReport{ReportScope: "message", Format: "json", TenantUUID: run.TenantUUID, SessionID: strconv.FormatUint(row.SessionID, 10), MessageID: strconv.FormatUint(row.MessageID, 10), RunID: run.RunID, TraceID: run.TraceID, GeneratedBy: "powerx-agent-run-store", GeneratedAt: time.Now().UTC(), RunState: &trace.AgentRunStateSnapshot{Ended: adminTerminal(run.Status), UpdatedAt: run.UpdatedAt}}
 		runMap := map[string]any{}
+		run.ArchiveKey = ""
 		raw, _ := json.Marshal(run)
 		_ = json.Unmarshal(raw, &runMap)
 		report.RunState.Run = runMap
 		for index, task := range tasks {
 			item := trace.AgentTaskStateItem{RunID: run.RunID, TraceID: run.TraceID, SessionID: report.SessionID, MessageID: report.MessageID, TaskID: task.TaskID, Status: task.Status, DependsOn: task.DependsOn, Attempt: task.Attempt, PoolID: task.PoolID, ReasonCode: task.ReasonCode, FailureStage: task.FailureStage, QueueWaitMS: task.QueueWaitMS, PlanRevision: task.Revision}
-			if task.ReasonCode != "" {
+			outcome := task.RoutingStatus()
+			if task.ReasonCode != "" && (outcome == "" || outcome == "denied" || outcome == "blocked" || outcome == "unknown") {
 				item.Error = map[string]any{"code": task.ReasonCode}
 				report.Errors = append(report.Errors, map[string]any{"task_id": task.TaskID, "error_code": task.ReasonCode})
 			}
 			report.RunState.Tasks = append(report.RunState.Tasks, item)
 			node := trace.AgentTraceNodeSnapshot{NodeID: task.TaskID, NodeSeq: index + 1, NodeKind: "task", PhaseStatus: task.Status, ErrorCode: task.ReasonCode, ExecutorPath: "redis-stream-worker", Attributes: map[string]any{"attempt": task.Attempt, "pool_id": task.PoolID, "queue_wait_ms": task.QueueWaitMS, "fence": task.Fence}}
+			if routed {
+				delete(node.Attributes, "fence")
+			}
+			if outcome != "" {
+				node.Attributes["outcome"] = outcome
+				if item.Error == nil {
+					node.ErrorCode = ""
+				}
+			}
 			if !task.StartedAt.IsZero() {
 				node.StartedAt = &task.StartedAt
 			}
 			if !task.CompletedAt.IsZero() {
 				node.EndedAt = &task.CompletedAt
 			}
-			if task.ResultRef != "" {
+			if task.ResultRef != "" && !routed {
 				node.ArtifactRefs = append(node.ArtifactRefs, task.ResultRef)
 				report.ArtifactRefs = append(report.ArtifactRefs, task.ResultRef)
 			}
@@ -103,7 +121,15 @@ func (s *AdminRunService) BuildReport(ctx context.Context, query trace.AgentRepo
 				if event.Seq > run.EventSeq {
 					break
 				}
-				report.Timeline = append(report.Timeline, trace.AgentTraceEvent{EventID: strconv.FormatUint(event.Seq, 10), TraceID: run.TraceID, RunID: run.RunID, TenantUUID: run.TenantUUID, SessionID: report.SessionID, MessageID: report.MessageID, AgentID: strconv.FormatUint(row.AgentID, 10), NodeID: event.TaskID, NodeKind: "task", Phase: event.Type, Status: event.Status, ErrorCode: event.ReasonCode, CreatedAt: event.CreatedAt, Attributes: map[string]any{"event_seq": event.Seq, "attempt": event.Attempt, "pool_id": event.PoolID, "queue_wait_ms": event.QueueWaitMS}})
+				entry := trace.AgentTraceEvent{EventID: strconv.FormatUint(event.Seq, 10), TraceID: run.TraceID, RunID: run.RunID, TenantUUID: run.TenantUUID, SessionID: report.SessionID, MessageID: report.MessageID, AgentID: strconv.FormatUint(row.AgentID, 10), NodeID: event.TaskID, NodeKind: "task", Phase: event.Type, Status: event.Status, ErrorCode: event.ReasonCode, CreatedAt: event.CreatedAt, Attributes: map[string]any{"event_seq": event.Seq, "attempt": event.Attempt, "pool_id": event.PoolID, "queue_wait_ms": event.QueueWaitMS}}
+				eventTask := agent_run.TaskSnapshot{Status: event.Status, ReasonCode: event.ReasonCode}
+				if outcome := eventTask.RoutingStatus(); outcome != "" {
+					entry.Attributes["outcome"] = outcome
+					if outcome != "denied" && outcome != "blocked" && outcome != "unknown" {
+						entry.ErrorCode = ""
+					}
+				}
+				report.Timeline = append(report.Timeline, entry)
 				cursor = event.Seq
 			}
 		}

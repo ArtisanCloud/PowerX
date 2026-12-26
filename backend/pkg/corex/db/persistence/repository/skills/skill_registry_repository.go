@@ -2,6 +2,7 @@ package skills
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -15,7 +16,8 @@ import (
 )
 
 var (
-	ErrSkillNotFound = errors.New("skill record not found")
+	ErrSkillNotFound           = errors.New("skill record not found")
+	ErrCoverageVersionConflict = errors.New("skill.coverage_version_conflict")
 )
 
 // SkillRegistryFilter controls list query behavior.
@@ -226,31 +228,53 @@ func (r *SkillRegistryRepository) UpsertPublished(ctx context.Context, rec *mode
 			}).Error; err != nil {
 			return err
 		}
-		return tx.Clauses(clause.OnConflict{
-			Columns: []clause.Column{{Name: "skill_id"}, {Name: "version"}},
-			DoUpdates: clause.Assignments(map[string]any{
-				"source":              rec.Source,
-				"status":              models.SkillStatusPublished,
-				"is_latest_published": true,
-				"bundle_uri":          rec.BundleURI,
-				"checksum":            rec.Checksum,
-				"signature":           rec.Signature,
-				"manifest_json":       rec.ManifestJSON,
-				"source_url":          rec.SourceURL,
-				"source_ref":          rec.SourceRef,
-				"import_type":         rec.ImportType,
-				"updated_by":          updatedBy,
-				"published_at":        now,
-				"latest_switched_at":  now,
-				"approval_note":       approvalNote,
-				"updated_at":          now,
-			}),
-		}).Create(rec).Error
+		// Reserve the unique key before comparing pins, including concurrent first imports.
+		inserted := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "skill_id"}, {Name: "version"}}, DoNothing: true}).Create(rec)
+		if inserted.Error != nil || inserted.RowsAffected != 0 {
+			return inserted.Error
+		}
+		var previous models.SkillRegistryRecord
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("skill_id = ? AND version = ?", rec.SkillID, rec.Version).Take(&previous).Error; err != nil {
+			return err
+		}
+		if coveragePin(previous.ManifestJSON) != coveragePin(rec.ManifestJSON) {
+			return ErrCoverageVersionConflict
+		}
+		return tx.Model(&previous).Updates(map[string]any{
+			"source":              rec.Source,
+			"status":              models.SkillStatusPublished,
+			"is_latest_published": true,
+			"bundle_uri":          rec.BundleURI,
+			"checksum":            rec.Checksum,
+			"signature":           rec.Signature,
+			"manifest_json":       rec.ManifestJSON,
+			"source_url":          rec.SourceURL,
+			"source_ref":          rec.SourceRef,
+			"import_type":         rec.ImportType,
+			"updated_by":          updatedBy,
+			"published_at":        now,
+			"latest_switched_at":  now,
+			"approval_note":       approvalNote,
+			"updated_at":          now,
+		}).Error
 	})
 	if err != nil {
 		return nil, err
 	}
 	return r.GetBySkillVersion(ctx, rec.SkillID, rec.Version)
+}
+
+// A legacy manifest has no coverage pin. A change in either direction needs a new version.
+func coveragePin(raw datatypes.JSON) string {
+	var m struct {
+		Executor struct {
+			Pin string `json:"coverage_sha256"`
+		} `json:"executor"`
+	}
+	if json.Unmarshal(raw, &m) != nil {
+		return ""
+	}
+	return m.Executor.Pin
 }
 
 // SkillCapabilityBindingRepository handles capability bindings for skill versions.

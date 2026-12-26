@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"github.com/ArtisanCloud/PowerX/internal/server/ai/modeldiscovery"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,7 +13,9 @@ import (
 
 	"github.com/ArtisanCloud/PowerX/internal/server/agent/catalog"
 	am "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/model"
+	"github.com/ArtisanCloud/PowerX/internal/server/ai/modeldiscovery"
 	core "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model"
+	aimodel "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/ai"
 	"github.com/ArtisanCloud/PowerX/pkg/crypto"
 	"github.com/ArtisanCloud/PowerX/pkg/utils"
 	"github.com/stretchr/testify/require"
@@ -44,6 +45,7 @@ func onlineCatalogFixture(t *testing.T) (*AgentSettingService, *catalog.Registry
 	require.NoError(t, err)
 	pool.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = pool.Close() })
+	require.NoError(t, db.AutoMigrate(&aimodel.ModelBinding{}))
 	for _, sql := range []string{
 		`CREATE TABLE iam_tenant_key_pairs(id integer primary key, created_at datetime, updated_at datetime, deleted_at datetime, env text, tenant_uuid text, k_id text, alg text, public_pem text, enc_private text, active boolean)`,
 		`CREATE TABLE ai_provider_credentials(id integer primary key, created_at datetime, updated_at datetime, deleted_at datetime, env text, tenant_uuid text, name text, provider text, auth_scheme text, data text)`,

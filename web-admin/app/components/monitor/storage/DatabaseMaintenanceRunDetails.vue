@@ -9,7 +9,11 @@
     <p v-if="run.mode === 'incremental' && run.tables.length === 2" class="text-sm" data-testid="maintenance-rotation-plan">
       {{ t('storageGov.dbMaintenance.rotation') }}
     </p>
-    <p v-if="run.target_database_bytes" class="text-sm">{{ t('storageGov.dbMaintenance.targetProgress', { current: bytes((run.after ?? run.before).database_bytes), target: bytes(run.target_database_bytes) }) }}</p>
+    <p v-if="run.target_database_bytes" class="text-sm">{{ t('storageGov.dbMaintenance.targetProgress', { current: bytes(currentBytes ?? (run.after ?? run.before).database_bytes), target: bytes(run.target_database_bytes) }) }}
+      <span v-if="currentBytes != null && currentBytes > run.target_database_bytes" data-testid="maintenance-gap">
+        {{ t('storageGov.dbMaintenance.dailyStats.gap', { size: bytes(currentBytes - run.target_database_bytes) }) }}
+      </span>
+    </p>
     <p v-if="run.other_daily_window && run.daily_start_utc_minute != null && run.window_minutes" class="text-sm tabular-nums" data-testid="maintenance-both-windows">
       {{ t('storageGov.dbMaintenance.dailySchedule') }} · {{ localWindow(run.daily_start_utc_minute, run.window_minutes) }} / {{ localWindow(run.other_daily_window.start_utc_minute, run.other_daily_window.window_minutes) }}
     </p>
@@ -75,7 +79,7 @@
 import { useI18n } from 'vue-i18n';
 import type { DatabaseMaintenanceRun, MaintenanceSnapshot, MaintenanceTableID } from '~/composables/api/services/storageDatabaseMaintenanceService';
 import { formatStorageBytes as bytes } from '~/utils/storage-capacity';
-const props = defineProps<{ run: DatabaseMaintenanceRun; busy?: boolean }>();
+const props = defineProps<{ run: DatabaseMaintenanceRun; busy?: boolean; currentBytes?: number }>();
 defineEmits<{ cancel: [DatabaseMaintenanceRun]; review: [DatabaseMaintenanceRun] }>();
 const { t, te, n } = useI18n();
 function localWindow(start: number, duration: number) {

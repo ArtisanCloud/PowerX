@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ArtisanCloud/PowerX/config"
 	"github.com/ArtisanCloud/PowerX/pkg/auth"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
 	"github.com/gin-gonic/gin"
@@ -44,6 +45,13 @@ func TestDynamicRouter_PublicExposureBypassesAPIMiddleware(t *testing.T) {
 	}
 	if rec.Header().Get("X-PowerX-Plugin-Public-Route") != "1" {
 		t.Fatalf("missing public route response header")
+	}
+
+	dr.BindPluginPurchasePolicy(func(context.Context, string) (bool, error) { return true, nil })
+	paid := httptest.NewRecorder()
+	engine.ServeHTTP(paid, httptest.NewRequest(http.MethodPost, req.URL.Path, nil))
+	if !authCalled || paid.Code != http.StatusUnauthorized || paid.Header().Get("X-PowerX-Plugin-Public-Route") != "" {
+		t.Fatalf("paid plugin's anonymous exposure must require tenant authentication, code=%d body=%s", paid.Code, paid.Body.String())
 	}
 }
 
@@ -259,6 +267,11 @@ func TestDynamicRouter_AdminRouteUsesAPIMiddlewareBeforeTenantGuard(t *testing.T
 }
 
 func TestDynamicRouter_AdminStaticAssetBypassesAuthAndTenantGuard(t *testing.T) {
+	// The static asset handler builds CSP headers without loading a host config.
+	previous := config.GlobalConfig
+	config.GlobalConfig = &config.Config{}
+	t.Cleanup(func() { config.GlobalConfig = previous })
+
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
 	authCalled := false

@@ -108,6 +108,12 @@ backend/logs/agents/
 5. `context_layers_size/trim_actions/cache_hit`。
 6. `artifact_refs[]`。
 
+### 业务分发追踪（拟议 v1）
+
+每个子目标保留 `trace_id`、Run、计划修订、路由来源及版本、资源快照引用、匹配方式、候选淘汰原因码、Resolver 耗时、策略与审批引用、执行回执引用。记录重规划前后差异。按未匹配、澄清、拒绝、超时计数，避免把对象 UUID 当指标标签。
+
+授权调试视图可还原[决策过程](agent_business_task_routing.md)，普通会话仅显示获准的结果。禁止写入密钥、完整提示词、未授权候选内容或原始审批票据。
+
 ## 5. Runtime 节点规范
 
 Agent Runtime 至少需要覆盖以下节点：

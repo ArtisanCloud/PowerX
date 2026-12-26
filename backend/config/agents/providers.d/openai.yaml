@@ -112,7 +112,8 @@ modalities:
         label: "GPT-Image-2"
         tags: ["img-gen"]
         operations: &gpt_image_2_operations
-          image_generation:
+          image_generation: &openai_image_edit
+            edit_protocol: openai.images.edits.json.v1
             driver: openai
             # 官方 Images Edits JSON 协议；Core 另行限制单图与请求总量。
             # https://developers.openai.com/api/reference/resources/images/methods/edit
@@ -333,3 +334,9 @@ modalities:
 
   rerank:
     models: []
+
+# 仅在当前连接的在线目录发现且已明确选择图像用途时使用。管理员绑定优先。
+online_image_presets:
+  "openai/gpt-image-2.6-flare":
+    <<: *openai_image_edit
+    edit_protocol: openai.images.edits.multipart.v1

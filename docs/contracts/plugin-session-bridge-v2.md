@@ -33,6 +33,7 @@
 | 插件 → 宿主 `auth-token:request` | envelope | 获取当前会话；过期时由宿主统一续期 |
 | 插件 → 宿主 `request-sync` | envelope | 显式重新同步；相同 Token 也会重新发送 |
 | 宿主 → 插件 `navigate` | requestId、path | 当前插件挂载点内的目标路由 |
+| 插件 → 宿主 `navigation:request` | path | 同源插件中的已标记链接请求宿主切换到当前插件内的目标路由 |
 | 插件 → 宿主 `navigation:result` | requestId、ok、可选 code | 实际路由结果；旧 request ID 不改变当前状态；失败 code 仅使用约定的导航错误码 |
 
 旧协议不参与会话更新。不能用 `'*'`、旧别名或无版本回写静默补齐；缺少适配会显示桥接／认证／导航未就绪提示。
@@ -84,6 +85,12 @@ interface PowerXFrameBridgeClient {
 - 核对注入消费器的加载版本后复验“小样 → 大货 → 支付单 → 小样”及快速来回切换；Core 回归测试不能替代已安装插件的真实页面验收。
 
 AI Craft 与 CRM 等仓库中的独立 useAuth 也需改为共享适配器。仅升级依赖包不能替换复制代码。当前已安装 AI Craft 0.1.75 尚未据本合同完成接入。
+
+### 由宿主记录历史的页内链接
+
+- 在指向当前插件管理页的链接上设置 `data-powerx-host-navigation`。Core 注入的消费器把普通点击交给宿主路由。新标签页、下载和未标记链接沿用浏览器行为。
+- 宿主核对来源窗口、origin、插件 ID、实例及当前已确认的会话，解析目标并限制在该插件的管理页挂载点。宿主路由提交后，使用现有 `navigate` 和 `navigation:result` 确认 iframe 的目标地址。
+- 接入此入口的插件在执行宿主的 `navigate` 时使用 Router replace。地址栏、左侧选中状态、面包屑及前进后退由宿主路由驱动，iframe 保留页面实例。
 
 ## 4. 部署与验收
 

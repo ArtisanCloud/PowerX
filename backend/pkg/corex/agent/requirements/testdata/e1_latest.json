@@ -1,0 +1,21 @@
+{
+  "case": "E1.updated",
+  "text": "列出我能查看的最近更新的前 10 件商品",
+  "revision": {
+    "schema": "powerx.requirements/v1", "task": "products", "revision": 1, "source": "e1.updated",
+    "items": [
+      {"id":"scope","quote":"我能查看的","term":"products.scope","unit":"enum","value":"visible","required":true},
+      {"id":"order","quote":"最近更新","term":"products.order","unit":"enum","value":"updated_desc","required":true,"depends_on":["scope"]},
+      {"id":"limit","quote":"前 10 件","term":"products.limit","unit":"item","value":"10","required":true,"depends_on":["order"]}
+    ]
+  },
+  "snapshot": "products",
+  "expected": {
+    "required_covered": true,
+    "items": {
+      "scope": ["ready","matched","L0"],
+      "order": ["ready","matched","L0"],
+      "limit": ["ready","matched","L0"]
+    }
+  }
+}

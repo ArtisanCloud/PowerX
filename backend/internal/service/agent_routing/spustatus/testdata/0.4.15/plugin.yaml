@@ -1,0 +1,4 @@
+# Contract test fixture only. No runtime entry or executable.
+id: com.powerx.plugins.ecommerce
+name: PowerXECommerce
+version: 0.4.15

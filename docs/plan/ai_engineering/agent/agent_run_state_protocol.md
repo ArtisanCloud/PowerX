@@ -84,6 +84,12 @@ pending | awaiting_params | running | completed | failed | skipped
 目标调度扩展：pending_dependency | queued | leased | retry_wait | verifying | cancelled
 ```
 
+### 路由决定与可见状态（拟议 v1）
+
+[业务路由](agent_business_task_routing.md)的决定与 Run 生命周期分开存储。`selected` 只表示可规划，`clarify` 保留待澄清目标，`blocked` 说明禁止继续的原因，`no_match` 不得伪装成已完成任务。参数不足、等待用户确认、等待管理员批准使用可区分的原因，不能共用一张确认凭证。
+
+通过现有 SSE / WS 推送可见变化，按 Run、计划修订和事件序号去重。刷新从权威历史重建，断线重连只续订，禁止轮询或重新执行。新增事件须先升级严格 Schema、DTO 与消费者。
+
 ## 4.1 Run Completion 与 Task Completion 边界
 
 `agent_run.ended` 和旧事件 `end success=true` 只表示一轮 Message Run 已经结束，不能表示业务任务完成。UI、Trace 和历史快照必须区分以下两类状态：

@@ -28,6 +28,9 @@ func fixture(t *testing.T) (*Service, *gorm.DB, context.Context, uuid.UUID) {
 	require.NoError(t, err)
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
+	// 内存 SQLite 的共享缓存遇到读写竞争会立即返回 SQLITE_LOCKED。
+	// 让状态查询和异步完成事务共用连接，真实并发由独立的 PostgreSQL 用例覆盖。
+	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	for i := 0; i < 2; i++ {
 		require.NoError(t, db.AutoMigrate(&m.ServiceSession{}, &m.ServiceMessage{}, &m.ServiceInvocation{}, &capmodel.CapabilityRecord{}, &capmodel.CapabilityRegistration{}, &setting.PluginInstanceConfig{}))

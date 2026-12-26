@@ -28,6 +28,18 @@ func NewStepRecordRepository(db *gorm.DB) *StepRecordRepository {
 	}
 }
 
+// WithLockedInstance serializes short step transitions and joins. No tool
+// calls or external event publication are allowed inside the transaction.
+func (r *StepRecordRepository) WithLockedInstance(ctx context.Context, tenant string, id uuid.UUID, fn func(*modelworkflow.WorkflowInstance, *InstanceRepository, *StepRecordRepository) error) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var instance modelworkflow.WorkflowInstance
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_uuid=? AND uuid=?", tenant, id).First(&instance).Error; err != nil {
+			return err
+		}
+		return fn(&instance, NewInstanceRepository(tx), NewStepRecordRepository(tx))
+	})
+}
+
 // AppendRecord 追加新的步骤记录。
 func (r *StepRecordRepository) AppendRecord(ctx context.Context, record *modelworkflow.WorkflowStepRecord) (*modelworkflow.WorkflowStepRecord, error) {
 	if record == nil {

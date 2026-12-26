@@ -119,7 +119,6 @@ POWERX_GRAFANA_ADMIN_USER=admin
 POWERX_GRAFANA_ADMIN_PASSWORD=admin
 POWERX_GRAFANA_ANONYMOUS_ENABLED=false
 POWERX_ENV=prod
-POWERX_MODE=docker
 POWERX_HOST_CONFIG_DIR=/etc/powerx
 POWERX_HOST_DATA_DIR=/var/lib/powerx
 DATABASE_DSN=postgres://powerx:powerx@postgres:5432/powerx?sslmode=disable
