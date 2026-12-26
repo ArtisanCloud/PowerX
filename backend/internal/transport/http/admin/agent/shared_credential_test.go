@@ -15,6 +15,7 @@ import (
 	agentsvc "github.com/ArtisanCloud/PowerX/internal/service/agent"
 	aisvc "github.com/ArtisanCloud/PowerX/internal/service/ai"
 	core "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model"
+	aimodel "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/ai"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
 	"github.com/ArtisanCloud/PowerX/pkg/crypto"
 	"github.com/gin-gonic/gin"
@@ -49,7 +50,9 @@ func TestSharedProviderCredentialFromLLMToImage(t *testing.T) {
 		return raw.(*sqlite3.SQLiteConn).RegisterFunc("NOW", func() string { return time.Now().UTC().Format("2006-01-02 15:04:05") }, false)
 	}))
 	require.NoError(t, conn.Close())
+	require.NoError(t, db.AutoMigrate(&aimodel.ModelBinding{}))
 	for _, statement := range []string{
+		`CREATE TABLE agent_cost_quota_ledgers(id integer primary key,deleted_at datetime,tenant_uuid text,env text,budget_period text,created_at datetime)`,
 		`CREATE TABLE iam_tenant_key_pairs(id integer primary key,created_at datetime,updated_at datetime,deleted_at datetime,env text,tenant_uuid text,k_id text,alg text,public_pem text,enc_private text,active boolean)`,
 		`CREATE TABLE ai_provider_credentials(id integer primary key,created_at datetime,updated_at datetime,deleted_at datetime,env text,tenant_uuid text,name text,provider text,auth_scheme text,data text,UNIQUE(env,tenant_uuid,name,provider))`,
 		`CREATE TABLE ai_model_profiles(id integer primary key,created_at datetime,updated_at datetime,deleted_at datetime,env text,tenant_uuid text,modality text,provider text,model text,label text,defaults text,cap_cache text,tags text,UNIQUE(env,tenant_uuid,modality,provider,model))`,

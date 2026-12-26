@@ -24,6 +24,8 @@ func TestBusinessReplyGuidance(t *testing.T) {
 		{"clarify", "spu_code_required", "spuCodeRequired", "provideInput", "needs_input"},
 		{"clarify", "missing_input", "missingInput", "provideInput", "needs_input"},
 		{"clarify", "ambiguous", "ambiguous", "clarify", "needs_input"},
+		{"clarify", "requirement_revision", "ambiguous", "clarify", "needs_input"},
+		{"skipped", "requirement_revised", "skipped", "none", "blocked"},
 		{"blocked", "invalid_input", "invalidInput", "checkInput", "blocked"},
 		{"awaiting_confirmation", "confirmation_required", "confirm", "confirm", "needs_input"},
 		{"awaiting_approval", "approval_required", "approval", "wait", "awaiting_approval"},

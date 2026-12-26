@@ -21,7 +21,7 @@
 | **Menu Service** | 动态加载侧边菜单的 API 服务与处理逻辑。 | `app/composables/api/services/menuService.ts: "1` |"
 | **Env Store** | 客户端环境选择器（Dev/Staging/Prod 等）。 | `app/stores/envStore.ts: "1` |"
 | **POWERX_BACKEND** | 后端 API 基础地址环境变量。 | `nuxt.config.ts: "3` |"
-| **WS_UPSTREAM** | WebSocket 服务基础地址环境变量。 | `nuxt.config.ts: "24` |"
+| **NUXT_PUBLIC_WS_ORIGIN** | 浏览器可访问的 WebSocket 地址，路径由 `NUXT_PUBLIC_WS_PATH` 指定。 | `nuxt.config.ts` |
 | **Config Panel** | Agent 配置侧栏，编辑模型参数与工具。 | `app/components/agent/ConfigPanel.vue` |
 | **Install Dialog** | 插件安装弹窗，处理安装表单与反馈。 | `app/components/plugins/InstallDialog.vue` |
 | **GlobalAlertNotification** | 负责渲染 `useOneShotAlert` 触发的全局通知组件。 | `app/components/GlobalAlertNotification.vue: "1` |"

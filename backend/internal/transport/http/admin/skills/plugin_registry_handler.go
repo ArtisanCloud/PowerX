@@ -9,7 +9,9 @@ import (
 	"strings"
 
 	skillservice "github.com/ArtisanCloud/PowerX/internal/service/skills"
+	"github.com/ArtisanCloud/PowerX/pkg/corex/agent/requirements/skillcontract"
 	"github.com/ArtisanCloud/PowerX/pkg/dto"
+	"github.com/ArtisanCloud/PowerX/pkg/utils"
 	"github.com/gin-gonic/gin"
 	"gorm.io/datatypes"
 )
@@ -50,7 +52,17 @@ type pluginRegistryHandler struct {
 
 func (h *pluginRegistryHandler) Sync(c *gin.Context) {
 	var req pluginRegistrySyncRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	var wire json.RawMessage
+	if err := c.ShouldBindJSON(&wire); err != nil {
+		dto.ResponseError(c, http.StatusBadRequest, "invalid plugin skill request", err)
+		return
+	}
+	var fields map[string]any
+	if err := utils.DecodeStrictJSON(wire, &fields); err != nil {
+		dto.ResponseError(c, http.StatusBadRequest, "invalid plugin skill request", err)
+		return
+	}
+	if err := json.Unmarshal(wire, &req); err != nil {
 		dto.ResponseError(c, http.StatusBadRequest, "invalid request body", err)
 		return
 	}
@@ -127,14 +139,23 @@ func (h *pluginRegistryHandler) Sync(c *gin.Context) {
 		respondSkillError(c, err)
 		return
 	}
-	dto.ResponseSuccess(c, gin.H{
+	response := gin.H{
 		"powerx_skill_id": record.SkillID,
 		"skill_id":        record.SkillID,
 		"version":         record.Version,
 		"status":          "published",
 		"source":          record.Source,
 		"checksum":        record.Checksum,
-	})
+	}
+	if manifest["executor"].(map[string]any)["type"] == skillcontract.Executor {
+		var saved map[string]any
+		if err := utils.DecodeStrictJSON(record.ManifestJSON, &saved); err != nil || validatePluginRegistryManifest(saved) != nil {
+			dto.ResponseError(c, http.StatusInternalServerError, "coverage readback failed", err)
+			return
+		}
+		response["coverage_sha256"] = saved["executor"].(map[string]any)["coverage_sha256"]
+	}
+	dto.ResponseSuccess(c, response)
 }
 
 func validatePluginRegistryManifest(manifest map[string]any) error {
@@ -152,7 +173,10 @@ func validatePluginRegistryManifest(manifest map[string]any) error {
 			return fmt.Errorf("%s is required", field)
 		}
 	}
-	if required["executor.type"] != "capability" {
+	if err := skillservice.VerifyPluginCoverage(manifest); err != nil {
+		return err
+	}
+	if required["executor.type"] != "capability" && required["executor.type"] != skillcontract.Executor {
 		return fmt.Errorf("executor.type must be capability")
 	}
 	if len(actionCapabilitiesFromExecutor(executor)) == 0 {

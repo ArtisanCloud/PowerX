@@ -14,10 +14,6 @@ export const useMe = () => {
       const response = await meService.getMyContext();
       return response.data;
     },
-    switchTenant: async (tenantUuid: string) => {
-      const response = await meService.switchTenant(tenantUuid);
-      return response.data;
-    },
     getMyTenants: async () => {
       const response = await meService.getMyTenants();
       return response.data;
@@ -44,5 +40,10 @@ export const useMe = () => {
 
     // 从 userContext 获取的方法和属性
     ...userContext,
+    // The session store needs the issued tokens and context, not the view helper.
+    switchTenant: async (tenantUuid: string) => {
+      const response = await meService.switchTenant(tenantUuid);
+      return response.data;
+    },
   };
 };

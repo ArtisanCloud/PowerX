@@ -11,17 +11,30 @@ import (
 
 type StdioProvider struct {
 	fallback *FileProvider
+	otlp     bool
 }
 
 func NewStdioProvider(cfg *config.Config) *StdioProvider {
+	if cfg != nil && len(cfg.LogConfig.Drivers) > 0 {
+		return &StdioProvider{}
+	}
 	return &StdioProvider{fallback: NewFileProvider(cfg)}
 }
 
-func (p *StdioProvider) Driver() Driver { return DriverStdio }
+func (p *StdioProvider) Driver() Driver {
+	if p.otlp {
+		return DriverOTLP
+	}
+	return DriverStdio
+}
 
 func (p *StdioProvider) Config() ConfigView {
+	hint := "stdio 仅支持最近窗口查询"
+	if p.otlp {
+		hint = "OTLP 仅展示本进程最近输出，历史与实际接收结果请在采集端查询。"
+	}
 	return ConfigView{
-		Driver: DriverStdio,
+		Driver: p.Driver(),
 		Capabilities: Capabilities{
 			SupportsLabelQuery:  false,
 			SupportsTraceQuery:  true,
@@ -29,7 +42,7 @@ func (p *StdioProvider) Config() ConfigView {
 			SupportsPolicyQuery: true,
 			SupportsGrafanaLink: false,
 			HistoryLimited:      true,
-			LimitationNote:      "stdio 驱动仅支持最近窗口查询，历史范围取决于进程输出缓冲与本地落盘情况",
+			LimitationNote:      hint,
 		},
 	}
 }
@@ -51,12 +64,12 @@ func (p *StdioProvider) Query(req QueryRequest) (QueryResult, error) {
 		return QueryResult{
 			Items: paged,
 			Total: total,
-			Meta:  QueryMeta{Driver: DriverStdio, Degraded: true, Hint: "当前为 stdio 最近窗口日志（进程内 ring buffer）"},
+			Meta:  QueryMeta{Driver: p.Driver(), Degraded: true, Hint: p.Config().Capabilities.LimitationNote},
 		}, nil
 	}
 
 	if p.fallback == nil {
-		return QueryResult{Meta: QueryMeta{Driver: DriverStdio, Degraded: true, Hint: "stdio ring buffer unavailable"}}, nil
+		return QueryResult{Meta: QueryMeta{Driver: p.Driver(), Degraded: true, Hint: p.Config().Capabilities.LimitationNote}}, nil
 	}
 	res, err := p.fallback.Query(req)
 	if err != nil {

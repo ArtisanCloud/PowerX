@@ -38,8 +38,10 @@ async function fixture(browser: Browser, baseURL: string, width: number) {
       const run = { ...maintenanceRun('queued', input.request_id), mode: preview.mode, preview_id: input.preview_id, tables: preview.tables };
       if (preview.window_minutes) {
         run.window_minutes = preview.window_minutes;
+        run.round_minutes = preview.round_minutes;
         run.window_ends_at = new Date(Date.parse(run.at) + preview.window_minutes * 60_000).toISOString();
         run.target_database_bytes = preview.target_database_bytes;
+        run.other_daily_window = preview.other_daily_window;
         if (preview.daily_start_utc_minute !== undefined) {
           const start = new Date(run.at);
           start.setUTCHours(Math.floor(preview.daily_start_utc_minute / 60), preview.daily_start_utc_minute % 60, 0, 0);
@@ -133,7 +135,7 @@ for (const width of [1440, 390, 320]) test(`native maintenance confirmation, pus
     }
     await expect(page.getByTestId('maintenance-mode')).toContainText(label);
     await page.getByTestId('maintenance-preview').click();
-    const plan = incremental ? { window_minutes: 240, target_database_bytes: 30 * 2 ** 30, daily_start_utc_minute: 18 * 60 } : {};
+    const plan = incremental ? { window_minutes: 240, round_minutes: 12, target_database_bytes: 30 * 2 ** 30, daily_start_utc_minute: 18 * 60 } : {};
     await expect.poll(() => f.calls.previews).toEqual([{ mode, tables: [table], ...plan }]);
     if (incremental) await expect(page.getByTestId('maintenance-preview-detail')).toContainText('30 GiB');
     await expect(page.getByTestId('maintenance-start')).toBeDisabled();
@@ -141,7 +143,13 @@ for (const width of [1440, 390, 320]) test(`native maintenance confirmation, pus
     await page.getByTestId('maintenance-confirm-lock').click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     await page.screenshot({ path: info.outputPath(`maintenance-confirm-${width}.png`), fullPage: true });
+    // The receipt renders before start() finishes its one status reconciliation.
+    const beforeStart = f.calls.reads;
+    const reconciled = page.waitForResponse(response => response.url().endsWith('/admin/ops/storage/database-maintenance')
+      && response.request().method() === 'GET' && response.ok());
     await page.getByTestId('maintenance-start').click();
+    await reconciled;
+    expect(f.calls.reads).toBe(beforeStart + 1);
     await expect(page.getByTestId('database-maintenance-run')).toContainText(incremental ? '下次自动开始于' : '等待执行');
     expect(f.calls.starts).toHaveLength(1); expect(f.calls.starts[0].exclusive_lock_confirmed).toBe(true);
     await expect.poll(() => f.streams.size).toBe(1);
@@ -247,7 +255,7 @@ test('lost start response survives reload and cancels the original request', asy
   } finally { await f.close(); }
 });
 
-for (const width of [1440, 390]) test(`daily rotation requires explicit selection at ${width}px`, async ({ browser, baseURL }) => {
+for (const width of [1440, 390]) test(`daily rotation requires explicit selection at ${width}px`, async ({ browser, baseURL }, info) => {
   const f = await fixture(browser, baseURL!, width), page = f.page;
   try {
     for (const row of f.status.snapshot.tables) row.incremental_problem = '';
@@ -257,19 +265,100 @@ for (const width of [1440, 390]) test(`daily rotation requires explicit selectio
     await page.getByTestId('maintenance-target').fill('30');
     await expect(rotate).not.toBeChecked();
     await rotate.check();
+    const pace = page.getByTestId('maintenance-round');
+    await expect(pace).toContainText('12 分钟');
+    await pace.click();
+    await page.getByRole('option', { name: '20 分钟', exact: true }).click();
+    await page.getByTestId('maintenance-window').click();
+    await page.getByRole('option', { name: '240 分钟', exact: true }).click();
+    await expect(page.getByTestId('maintenance-second-start')).toHaveCount(0);
+    await page.getByTestId('maintenance-second-enable').click();
+    const second = page.getByTestId('maintenance-second-start');
+    await expect(second).toHaveValue('15:00');
+    await second.fill('04:00');
+    await expect(page.getByTestId('maintenance-second-error')).toBeVisible();
+    await expect(page.getByTestId('maintenance-preview')).toBeDisabled();
+    await second.fill('15:00');
     await f.choose('容量概览', 'overview');
     await f.choose('数据库空间维护', 'databaseMaintenance');
     await expect(rotate).toBeChecked();
+    await expect(second).toHaveValue('15:00');
+    await expect(pace).toContainText('20 分钟');
+    await expect(page.getByTestId('maintenance-second-duration')).toContainText('120 分钟');
     await page.getByTestId('maintenance-preview').click();
     await expect(page.getByTestId('maintenance-preview-detail')).toContainText('能力调用审计');
     await expect(page.getByTestId('maintenance-preview-detail')).toContainText('调用结果通知');
+    await expect(page.getByTestId('maintenance-second-preview')).toContainText('15:00 UTC+08:00 · 120 分钟');
+    await expect(page.getByTestId('maintenance-round-preview')).toContainText('20 分钟');
+    expect(f.calls.previews[0].round_minutes).toBe(20);
+    expect(f.calls.previews[0].other_daily_window).toEqual({ start_utc_minute: 420, window_minutes: 120 });
+    await page.screenshot({ animations: 'disabled', path: info.outputPath(`schedule-${width}.png`) });
     expect(f.calls.previews[0].tables).toEqual(['capability-event-publications', 'capability-invocation-traces']);
     await page.getByTestId('maintenance-confirm').click();
     await page.getByTestId('maintenance-confirm-lock').click();
     await page.getByTestId('maintenance-start').click();
     await expect(page.getByTestId('maintenance-rotation-plan')).toBeVisible();
+    await expect(page.getByTestId('maintenance-round-plan')).toContainText('20 分钟');
+    await expect(page.getByTestId('maintenance-both-windows')).toContainText('02:00–06:00 / 15:00–17:00');
     await expect(page.getByTestId('database-maintenance-run')).toContainText('下次自动开始于');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     expect(f.calls.starts).toHaveLength(1);
+  } finally { await f.close(); }
+});
+
+for (const width of [1440, 390]) test(`daily compaction measurements and current gap at ${width}px`, async ({ browser, baseURL }, info) => {
+  const f = await fixture(browser, baseURL!, width), page = f.page;
+  const gib = 2 ** 30;
+  let reads = 0;
+  try {
+    f.status.snapshot.database_bytes = 37 * gib;
+    const scheduled = maintenanceRun('scheduled');
+    const start = new Date();
+    start.setUTCHours(18, 0, 0, 0);
+    start.setUTCDate(start.getUTCDate() + 1);
+    Object.assign(scheduled, { mode: 'incremental', tables: [scheduled.tables[0]], target_database_bytes: 30 * gib,
+      daily_start_utc_minute: 1080, window_minutes: 60, window_starts_at: start.toISOString(),
+      window_ends_at: new Date(+start + 3600000).toISOString(), plan_id: scheduled.id });
+    const previous = maintenanceRun('completed');
+    previous.mode = 'incremental';
+    previous.tables = previous.tables.slice(0, 1);
+    previous.steps = [{ ...previous.steps[0]!, incremental: { slices_completed: 1, heap_reclaimed_bytes: gib } }];
+    f.status.active = scheduled;
+    f.status.runs = [scheduled, previous];
+    const points = await page.evaluate(() => {
+      const midnight = new Date().setHours(0, 0, 0, 0);
+      return Array.from({ length: 289 }, (_, i) => ({ observed_at: new Date(midnight - (289 - i) * 300000).toISOString(),
+        database_bytes: (i === 0 ? 38 : i === 1 ? 39 : 37) * 2 ** 30, used_bytes: null, available_bytes: null, coverage: 'partial' }));
+    });
+    await page.route('**/api/v1/admin/ops/storage/history', route => {
+      reads++;
+      return route.fulfill({ json: { code: 200, data: reads === 1 ? {} : { state: 'occupancy_only', rate_basis: 'ingress_not_instrumented',
+        daily_increment_bytes: null, sample_count: points.length, expected_samples: 4032, missing_samples: 4032 - points.length,
+        metric_changes: 0, unavailable_samples: 0, window_days: 14, points } } });
+    });
+    await f.open(false);
+    await expect(page.getByTestId('maintenance-gap')).toContainText('7 GiB');
+    await expect(page.getByTestId('database-maintenance-run')).toContainText('最近实测 37 GiB');
+    await page.getByTestId('maintenance-target').fill('25');
+    expect(reads).toBe(0);
+    await page.getByTestId('maintenance-daily').click();
+    const report = page.getByTestId('maintenance-daily-report');
+    await expect(report.getByText('请求未完成', { exact: false })).toBeVisible();
+    await expect(report.getByTestId('maintenance-daily-refresh')).toBeEnabled();
+    await expect.poll(() => reads).toBe(1);
+    await expect(report.getByTestId('maintenance-day')).toHaveCount(0);
+    await report.getByTestId('maintenance-daily-refresh').click();
+    const days = report.getByTestId('maintenance-day');
+    await expect(days).toHaveCount(7);
+    await expect(days.first()).toContainText('表回收量1 GiB');
+    await expect(days.nth(1)).toContainText('观测增长1 GiB');
+    await expect(days.nth(1)).toContainText('全库净变化−1 GiB');
+    expect(await report.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath(`daily-report-${width}.png`) });
+    await page.keyboard.press('Escape');
+    await expect(report).toHaveCount(0);
+    await expect(page.getByTestId('maintenance-target')).toHaveValue('25');
+    expect(reads).toBe(2);
+    expect(f.calls.starts).toHaveLength(0);
   } finally { await f.close(); }
 });

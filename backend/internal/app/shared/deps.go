@@ -110,6 +110,7 @@ import (
 	govrepo "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/plugin_governance"
 	pluginReleaseRepo "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/plugin_release"
 	pluginsandboxrepo "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/plugin_sandbox"
+	tenantrepo "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/tenant"
 	vectorstorepkg "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/vectorstore"
 	pgvectorcfg "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/vectorstore/pgvector"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
@@ -397,9 +398,10 @@ func NewDeps(db *gorm.DB, opts *DepsOptions) *Deps {
 		capTraceRepo = caprepo.NewInvocationTraceRepository(db)
 	}
 
-	capMetrics := capmetrics.NewCapabilityRegistryMetrics(nil)
+	capMetrics := capmetrics.NewCapabilityRegistryMetrics(capmetrics.ProcessInvocations)
 
 	capAuditSvc := capabilitycatalog.NewAuditService(capabilitycatalog.AuditServiceOptions{
+		Tiered:    !opts.FullInvocationAudit,
 		JobRepo:   capJobRepo,
 		EventRepo: capEventRepo,
 		TraceRepo: capTraceRepo,
@@ -939,7 +941,7 @@ func NewDeps(db *gorm.DB, opts *DepsOptions) *Deps {
 	workflowSvc = workflowsvc.NewService(db, workflowsvc.ServiceOptions{
 		ReliableQueue:      workflowReliable,
 		Scheduler:          workflowScheduler,
-		SkillInvoker:       newWorkflowSkillInvoker(db),
+		SkillInvoker:       skillsvc.NewWorkflowSkillInvoker(db, opts.SkillRuntime),
 		CapabilityInvoker:  workflowCapabilityInvoker{invocation: capabilityInvocationSvc},
 		MetadataClassifier: workflowMetadataClassifier{db: db},
 		KnowledgeOperator:  workflowKnowledgeOperator{db: db},
@@ -2319,6 +2321,15 @@ func (b *tenantBuiltinObjectBootstrapper) BootstrapTenantBuiltinObjects(ctx cont
 	}
 	if b == nil || b.db == nil {
 		return fmt.Errorf("tenant builtin object bootstrapper unavailable")
+	}
+
+	seeder := integrationgateway.NewBaseCapabilitySeeder(integrationgateway.BaseCapabilitySeederOptions{
+		RecordRepo:   caprepo.NewCapabilityRecordRepository(b.db, nil),
+		RegistryRepo: caprepo.NewCapabilityRegistryRepository(b.db),
+		TenantRepo:   tenantrepo.NewTenantRepository(b.db),
+	})
+	if err := seeder.EnsureNewTenantRegistrations(ctx, tenantUUID); err != nil {
+		return fmt.Errorf("bootstrap tenant capability registrations: %w", err)
 	}
 
 	initializer := knowledgeService.NewBuiltinKnowledgeInitializer(knowledgeService.BuiltinKnowledgeInitializerOptions{

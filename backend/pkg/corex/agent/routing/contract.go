@@ -199,7 +199,7 @@ func BusinessOutcome(items []BusinessReplyItem) (outcome string, needsInput bool
 			finished++
 		case "skipped":
 			skipped++
-		case "unknown", "busy", "duplicate", "productListUnverified":
+		case "unknown", "busy", "duplicate", "productListUnverified", "readUnverified":
 			uncertain = true
 		case "confirm", "ambiguous", "missingInput", "spuCodeRequired":
 			needsInput = true

@@ -1,0 +1,46 @@
+# Explicit development overlay only. Bind the parent so a restart resolves
+# current again. Never mount a checkout, a single binary, or the symlink itself.
+services:
+  backend:
+    volumes:
+      - type: bind
+        source: ./dev/backend
+        target: /opt/powerx-dev
+        read_only: true
+        bind:
+          create_host_path: false
+    command:
+      - python3
+      - -c
+      - |
+        import os, pathlib, yaml
+        if os.environ.get("POWERX_ENV") != "dev" or os.environ.get("POWERX_UPGRADE_MODE") != "0":
+            raise SystemExit("Development mounts require dev and no upgrade")
+        config = yaml.safe_load(pathlib.Path(os.environ["POWERX_CONFIG"]).read_text())
+        if config.get("deployment", {}).get("env") != "dev":
+            raise SystemExit("Development mounts require deployment.env=dev")
+        root = pathlib.Path("/opt/powerx-dev")
+        release = (root / "current").resolve(strict=True)
+        if release.parent != root / "releases":
+            raise SystemExit("Invalid backend release directory")
+        os.execv(release / "powerx", ["powerx"])
+
+  web-admin:
+    environment:
+      POWERX_ENV: ${DEPLOYMENT_ENV:-dev}
+      POWERX_UPGRADE_MODE: ${POWERX_UPGRADE_MODE:-0}
+    volumes:
+      - type: bind
+        source: ./dev/web-admin
+        target: /opt/powerx-dev
+        read_only: true
+        bind:
+          create_host_path: false
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        [ "$$POWERX_ENV" = dev ] && [ "$$POWERX_UPGRADE_MODE" = 0 ] || exit 1
+        cd -P /opt/powerx-dev/current
+        [ "$$(dirname "$$PWD")" = /opt/powerx-dev/releases ] || exit 1
+        exec node .output/server/index.mjs

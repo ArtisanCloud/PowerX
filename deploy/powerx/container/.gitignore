@@ -1,5 +1,6 @@
 .env
 config/
 data/
+dev/
 __pycache__/
 *.pyc

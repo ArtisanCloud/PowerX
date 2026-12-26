@@ -15,6 +15,14 @@ export interface MaintenanceSnapshot {
 }
 const incrementalStopPhases = ['checks', 'measurement', 'eligibility', 'relocation', 'vacuum', 'tail_refilled', 'tail_not_truncated', 'table_not_smaller'] as const;
 const incrementalStopReasons = ['time_budget', 'batch_limit', 'target_reached'] as const;
+const maintenanceWaitCodes = [
+  'DATABASE_MAINTENANCE_SPACE_INSUFFICIENT',
+  'DATABASE_MAINTENANCE_BUDGET_UNAVAILABLE',
+  'DATABASE_MAINTENANCE_ROOT_CHECK_UNAVAILABLE',
+  'DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET',
+  'DATABASE_MAINTENANCE_LOCK_TIMEOUT',
+  'DATABASE_MAINTENANCE_INCREMENTAL_LONG_TRANSACTION',
+] as const;
 export interface MaintenanceIncrementalBatch {
   round?: number;
   deferred?: true;
@@ -25,12 +33,20 @@ export interface MaintenanceIncrementalBatch {
   table_change_bytes?: number;
   stop_phase?: typeof incrementalStopPhases[number];
 }
+export interface OtherDailyWindow { start_utc_minute: number; window_minutes: number }
+export function validWindowPair(start: number, minutes: number, other: OtherDailyWindow): boolean {
+  if (!other || !Number.isInteger(other.start_utc_minute) || other.start_utc_minute < 0 || other.start_utc_minute >= 1440 ||
+      !Number.isInteger(other.window_minutes) || other.window_minutes < 12 || minutes + other.window_minutes > 480) return false;
+  const distance = (other.start_utc_minute - start + 1440) % 1440;
+  return minutes <= distance && other.window_minutes <= 1440 - distance;
+}
 export interface DatabaseMaintenanceRun {
+  other_daily_window?: OtherDailyWindow;
   id: string; version: number; scope_id: string; state: MaintenanceState; mode: MaintenanceMode; actor: number;
   at: string; updated_at: string; expires_at?: string; preview_id?: string; tables: MaintenanceTableID[];
   before: MaintenanceSnapshot; after?: MaintenanceSnapshot; peak_bytes: number;
   daily_start_utc_minute?: number; window_starts_at?: string; plan_id?: string;
-  window_minutes?: number; window_ends_at?: string; target_database_bytes?: number;
+  window_minutes?: number; round_minutes?: number; window_ends_at?: string; target_database_bytes?: number;
   steps: {
     incremental?: { slices_completed: number; heap_reclaimed_bytes: number };
     incremental_batches?: MaintenanceIncrementalBatch[];
@@ -44,7 +60,7 @@ export interface DatabaseMaintenanceRun {
     observed_bytes: number;
     limit_bytes: number;
   };
-  wait?: { code: 'DATABASE_MAINTENANCE_SPACE_INSUFFICIENT' | 'DATABASE_MAINTENANCE_BUDGET_UNAVAILABLE' | 'DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET' | 'DATABASE_MAINTENANCE_LOCK_TIMEOUT' | 'DATABASE_MAINTENANCE_INCREMENTAL_LONG_TRANSACTION' };
+  wait?: { code: typeof maintenanceWaitCodes[number] };
   filesystem_available_before?: number; filesystem_available_after?: number;
 }
 export interface DatabaseMaintenanceStatus {
@@ -126,14 +142,18 @@ export function decodeDatabaseMaintenanceRun(raw: unknown, expectedID?: string):
       if (start.getUTCHours() * 60 + start.getUTCMinutes() !== d.daily_start_utc_minute || start.getUTCSeconds() || start.getUTCMilliseconds()) invalid();
     }
   } else if (d.plan_id !== undefined || d.window_starts_at !== undefined || ['scheduled', 'window_ended'].includes(d.state)) invalid();
+  if (d.round_minutes !== undefined && (!d.window_minutes || !size(d.round_minutes) || d.round_minutes < 5 ||
+      d.round_minutes > d.window_minutes || d.round_minutes > (d.other_daily_window?.window_minutes ?? d.window_minutes))) invalid();
   if (d.window_minutes !== undefined) {
     if (d.mode !== 'incremental' || !size(d.window_minutes) || d.window_minutes < 12 || d.window_minutes > 480 ||
         d.target_database_bytes !== undefined && (!size(d.target_database_bytes) || d.target_database_bytes > 2 ** 50)) invalid();
     if (['preview', 'consumed'].includes(d.state) ? d.window_ends_at !== undefined :
       !time(d.window_ends_at) || Date.parse(d.window_ends_at) !== Date.parse(d.window_starts_at ?? d.at) + d.window_minutes * 60_000) invalid();
   } else if (d.window_ends_at !== undefined || d.target_database_bytes !== undefined) invalid();
+  if (d.other_daily_window !== undefined && (!daily ||
+      !validWindowPair(d.daily_start_utc_minute, d.window_minutes, d.other_daily_window))) invalid();
   if (d.wait !== undefined && (!d.wait || !d.window_ends_at || !['running', 'cancel_requested'].includes(d.state) ||
-      !['DATABASE_MAINTENANCE_SPACE_INSUFFICIENT', 'DATABASE_MAINTENANCE_BUDGET_UNAVAILABLE', 'DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET', 'DATABASE_MAINTENANCE_LOCK_TIMEOUT', 'DATABASE_MAINTENANCE_INCREMENTAL_LONG_TRANSACTION'].includes(d.wait.code))) invalid();
+      !maintenanceWaitCodes.includes(d.wait.code))) invalid();
   if (d.wal_stop !== undefined) {
     const stop = d.wal_stop;
     if (d.mode !== 'incremental' || d.problem !== 'DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET' ||
@@ -163,8 +183,12 @@ export function useStorageDatabaseMaintenanceService() {
   const config = (signal?: AbortSignal) => ({ signal, retry: 0, timeout: 15000, useGlobalLoading: false } as ApiRequestConfig);
   return {
     async status(signal?: AbortSignal) { return decodeDatabaseMaintenanceStatus(await api.get(path, config(signal))); },
-    async preview(mode: MaintenanceMode, tables: MaintenanceTableID[], signal?: AbortSignal, plan?: { window_minutes: number; target_database_bytes?: number; daily_start_utc_minute?: number }) {
-      return decodeDatabaseMaintenanceRun(await api.post(path + '/previews', { mode, tables, ...plan }, config(signal)));
+    async preview(mode: MaintenanceMode, tables: MaintenanceTableID[], signal?: AbortSignal, plan?: { window_minutes: number; round_minutes?: number; target_database_bytes?: number; daily_start_utc_minute?: number; other_daily_window?: OtherDailyWindow }) {
+      const result = decodeDatabaseMaintenanceRun(await api.post(path + '/previews', { mode, tables, ...plan }, config(signal)));
+      if (result.round_minutes !== plan?.round_minutes ||
+          result.other_daily_window?.start_utc_minute !== plan?.other_daily_window?.start_utc_minute ||
+          result.other_daily_window?.window_minutes !== plan?.other_daily_window?.window_minutes) invalid();
+      return result;
     },
     async start(request_id: string, preview_id: string, exclusive_lock_confirmed: boolean, signal?: AbortSignal) {
       return decodeDatabaseMaintenanceRun(await api.post(path + '/runs', { request_id, preview_id, exclusive_lock_confirmed, confirm: true }, config(signal)), request_id);

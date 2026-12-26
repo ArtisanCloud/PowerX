@@ -6,6 +6,7 @@ import (
 	"github.com/ArtisanCloud/PowerX/internal/productinfo"
 	requestidentity "github.com/ArtisanCloud/PowerX/internal/service/plugin_identity"
 	runtimeidentity "github.com/ArtisanCloud/PowerX/internal/service/runtime_identity"
+	skillsvc "github.com/ArtisanCloud/PowerX/internal/service/skills"
 	"github.com/redis/go-redis/v9"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 )
 
 type DepsOptions struct {
+	SkillRuntime *skillsvc.DefinitionInvokeService
 	// RuntimeHostRedis 使用 Core 主缓存的已配置连接，不依赖网关限流配置。
 	RuntimeHostRedis         redis.UniversalClient
 	EnvironmentID            string
@@ -30,6 +32,7 @@ type DepsOptions struct {
 	AuthCustomer             auth.AuthOptions      // 给客户/插件端的 Audience
 	Audit                    auditsvc.AuditOptions // 批量大小、等待等
 	AuditPersistToDB         bool
+	FullInvocationAudit      bool
 	AuditEnableGORMCallbacks bool
 	AuditFileSink            auditsvc.FileSinkOptions
 	Storage                  mediasvc.StorageOptions

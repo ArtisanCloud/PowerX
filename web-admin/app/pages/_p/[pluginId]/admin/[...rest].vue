@@ -1,5 +1,6 @@
 <script setup lang="ts">
 // /pages/_p/[pluginId]/admin/[...rest].vue
+import { isNavigationFailure, NavigationFailureType } from "vue-router"
 import PluginWebView from "@/components/PluginWebView.vue"
 
 definePageMeta({
@@ -7,8 +8,17 @@ definePageMeta({
 })
 
 const route = useRoute()
+const router = useRouter()
 
 const pluginId = computed(() => String(route.params.pluginId || ""))
+const requestHostNavigation = async (path: string) => {
+  if (String(router.currentRoute.value.params.pluginId || "") !== pluginId.value) return
+  const failure = await router.push(path)
+  if (isNavigationFailure(failure, NavigationFailureType.aborted)) {
+    throw new Error("PLUGIN_NAVIGATION_FAILED")
+  }
+}
+
 const navigatePath = computed(() => {
   const prefix = `/_p/${pluginId.value}/admin`
   const full = String(route.fullPath || "")
@@ -32,6 +42,7 @@ const src = computed(() => {
     :plugin-id="pluginId"
     :src="src"
     :navigate-path="navigatePath"
+    :request-host-navigation="requestHostNavigation"
     constrain-to-viewport
   />
 </template>

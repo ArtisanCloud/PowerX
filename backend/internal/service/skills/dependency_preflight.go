@@ -125,6 +125,9 @@ func (s *DependencyService) Check(ctx context.Context, in DependencyCheckInput) 
 	if in.Stage != DependencyPublish && in.Stage != DependencyBind && in.Stage != DependencyExecute {
 		return fail("skill.tool_dependency_invalid")
 	}
+	if err := checkRevisionCoverage(in.Definition, true); err != nil {
+		return fail(err.Error())
+	}
 	executor := nestedManifestMap(in.Definition, "executor")
 	typ := strings.TrimSpace(asStringInterface(executor["type"]))
 	if typ == "instruction_only" {

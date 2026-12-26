@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/ArtisanCloud/PowerX/internal/server/agent/catalog"
@@ -14,7 +16,21 @@ import (
 func TestImageDefaultsUseContractAndRejectInvalidValuesBeforeWriting(t *testing.T) {
 	s := environmentAliasFixture(t)
 	tenant, ctx := onlineTestTenant, context.Background()
-	savedOnlineCredential(t, s, tenant, "dev", "openai", "https://provider.example.invalid/v1")
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/models" {
+			t.Errorf("unexpected gateway request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"id":"gpt-image-2"},{"id":"gpt-image-2-2026-04-21"},{"id":"chatgpt-image-latest"}]}`))
+	}))
+	t.Cleanup(gateway.Close)
+	savedOnlineCredential(t, s, tenant, "dev", "openai", gateway.URL+"/v1")
+	// A valid local operation schema cannot authorize a model this account lacks.
+	err := s.SaveCredentialAndProfile(ctx, "dev", &tenant,
+		&am.AIProviderCredential{Name: "dev-openai", Provider: "openai", Data: datatypes.JSONMap{}},
+		&am.AIModelProfile{Modality: "image", Provider: "openai", Model: "gpt-image-1", Defaults: datatypes.JSONMap{}}, false)
+	require.Equal(t, "AI_MODEL_NOT_IN_ONLINE_CATALOG", dto.CodeOf(err))
 	var before am.AIProviderCredential
 	require.NoError(t, s.db.First(&before).Error)
 	for _, model := range []string{"gpt-image-2", "gpt-image-2-2026-04-21", "chatgpt-image-latest"} {

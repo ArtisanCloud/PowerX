@@ -233,6 +233,11 @@ func (s *ImportService) ImportPluginPublished(ctx context.Context, req ImportReq
 	if err := integrity.ValidateImport(req); err != nil {
 		return nil, err
 	}
+	if len(req.Manifest) > 0 {
+		if _, err := NormalizeManifestJSON(req.Manifest, req.Version); err != nil {
+			return nil, err
+		}
+	}
 	if req.SkillID == spu.Skill || req.SkillID == spu.ListSkill {
 		spec, ok := spu.ForSkill(req.SkillID, req.Version)
 		if !ok || !spec.RegistryManifest(req.Version, req.BundleURI, req.Checksum, req.Manifest) {

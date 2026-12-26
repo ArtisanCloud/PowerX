@@ -1,13 +1,19 @@
 package monitorlogs
 
-import "time"
+import (
+	capmetrics "github.com/ArtisanCloud/PowerX/internal/observability/metrics"
+	"github.com/ArtisanCloud/PowerX/pkg/utils/logger/writer"
+	"time"
+)
 
 type Driver string
 
 const (
-	DriverLoki  Driver = "loki"
-	DriverFile  Driver = "file"
-	DriverStdio Driver = "stdio"
+	DriverLoki     Driver = "loki"
+	DriverFile     Driver = "file"
+	DriverStdio    Driver = "stdio"
+	DriverJournald Driver = "journald"
+	DriverOTLP     Driver = "otlp"
 )
 
 type Capabilities struct {
@@ -21,10 +27,12 @@ type Capabilities struct {
 }
 
 type ConfigView struct {
-	Driver         Driver       `json:"driver"`
-	OutputChannels []Driver     `json:"output_channels,omitempty"`
-	Capabilities   Capabilities `json:"capabilities"`
-	GrafanaBaseURL string       `json:"grafana_base_url"`
+	OTLPDelivery   *writer.HTTPDeliveryStats              `json:"otlp_delivery,omitempty"`
+	Invocations    map[string]capmetrics.InvocationTotals `json:"process_invocations,omitempty"`
+	Driver         Driver                                 `json:"driver"`
+	OutputChannels []Driver                               `json:"output_channels,omitempty"`
+	Capabilities   Capabilities                           `json:"capabilities"`
+	GrafanaBaseURL string                                 `json:"grafana_base_url"`
 }
 
 type QueryRequest struct {

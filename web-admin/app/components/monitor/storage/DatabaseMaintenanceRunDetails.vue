@@ -9,7 +9,17 @@
     <p v-if="run.mode === 'incremental' && run.tables.length === 2" class="text-sm" data-testid="maintenance-rotation-plan">
       {{ t('storageGov.dbMaintenance.rotation') }}
     </p>
-    <p v-if="run.target_database_bytes" class="text-sm">{{ t('storageGov.dbMaintenance.targetProgress', { current: bytes((run.after ?? run.before).database_bytes), target: bytes(run.target_database_bytes) }) }}</p>
+    <p v-if="run.target_database_bytes" class="text-sm">{{ t('storageGov.dbMaintenance.targetProgress', { current: bytes(currentBytes ?? (run.after ?? run.before).database_bytes), target: bytes(run.target_database_bytes) }) }}
+      <span v-if="currentBytes != null && currentBytes > run.target_database_bytes" data-testid="maintenance-gap">
+        {{ t('storageGov.dbMaintenance.dailyStats.gap', { size: bytes(currentBytes - run.target_database_bytes) }) }}
+      </span>
+    </p>
+    <p v-if="run.other_daily_window && run.daily_start_utc_minute != null && run.window_minutes" class="text-sm tabular-nums" data-testid="maintenance-both-windows">
+      {{ t('storageGov.dbMaintenance.dailySchedule') }} · {{ localWindow(run.daily_start_utc_minute, run.window_minutes) }} / {{ localWindow(run.other_daily_window.start_utc_minute, run.other_daily_window.window_minutes) }}
+    </p>
+    <p v-if="run.window_minutes" class="text-sm" data-testid="maintenance-round-plan">
+      {{ t('storageGov.dbMaintenance.roundDuration') }} · {{ t('storageGov.dbMaintenance.durationMinutes', { count: run.round_minutes ?? 12 }) }}
+    </p>
     <p v-if="run.state === 'scheduled' && run.window_starts_at" role="status" class="text-sm">{{ t('storageGov.dbMaintenance.nextWindow', { time: new Date(run.window_starts_at).toLocaleString() }) }}</p>
     <p v-if="run.window_ends_at && ['queued', 'running'].includes(run.state)" class="text-xs text-muted">
       {{ t('storageGov.dbMaintenance.windowEndsAt', { time: new Date(run.window_ends_at).toLocaleTimeString() }) }}
@@ -69,9 +79,17 @@
 import { useI18n } from 'vue-i18n';
 import type { DatabaseMaintenanceRun, MaintenanceSnapshot, MaintenanceTableID } from '~/composables/api/services/storageDatabaseMaintenanceService';
 import { formatStorageBytes as bytes } from '~/utils/storage-capacity';
-const props = defineProps<{ run: DatabaseMaintenanceRun; busy?: boolean }>();
+const props = defineProps<{ run: DatabaseMaintenanceRun; busy?: boolean; currentBytes?: number }>();
 defineEmits<{ cancel: [DatabaseMaintenanceRun]; review: [DatabaseMaintenanceRun] }>();
 const { t, te, n } = useI18n();
+function localWindow(start: number, duration: number) {
+  const offset = new Date().getTimezoneOffset();
+  function clock(minute: number) {
+    const local = (minute - offset + 1440) % 1440;
+    return [Math.floor(local / 60), local % 60].map(n => String(n).padStart(2, '0')).join(':');
+  }
+  return clock(start) + '–' + clock(start + duration);
+}
 const signedBytes = (value: number) => `${value > 0 ? '+' : value < 0 ? '−' : ''}${bytes(Math.abs(value))}`;
 const tableLabel = (id: MaintenanceTableID) => t('storageGov.dbMaintenance.tables.' + id);
 function tableTotal(snapshot: MaintenanceSnapshot) {

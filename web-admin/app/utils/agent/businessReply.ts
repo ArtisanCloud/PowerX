@@ -101,6 +101,9 @@ const nextSteps: Record<string, string> = {
   productListUnsupported: "checkInput",
   productListUnavailable: "review",
   productListUnverified: "review",
+  readUnverified: "review",
+  dataConflict: "review",
+  missingData: "review",
   empty: "adjustFilters",
   unavailable: "review",
   unsupported: "rephrase",
@@ -269,7 +272,7 @@ function businessLines(meta: Record<string, any>, reply: any, t: Translate): Bus
   if (finished) {
     expected = kinds.every(kind => ["result", "productList", "empty", "skipped"].includes(kind))
       ? "completed" : "partial";
-  } else if (has("unknown", "busy", "duplicate", "productListUnverified")) expected = "unknown";
+  } else if (has("unknown", "busy", "duplicate", "productListUnverified", "readUnverified")) expected = "unknown";
   else if (has("confirm", "ambiguous", "missingInput", "spuCodeRequired")) expected = "needs_input";
   else if (has("approval")) expected = "awaiting_approval";
   if (reply.outcome !== expected) return;

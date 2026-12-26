@@ -1,11 +1,11 @@
 package skills
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/ArtisanCloud/PowerX/pkg/utils"
 	"gopkg.in/yaml.v3"
 )
 
@@ -24,6 +24,13 @@ func ParseSkillMarkdownToManifest(markdown string, fallbackVersion string) (map[
 	var parsed parsedSkillFrontmatter
 	if err := yaml.Unmarshal([]byte(frontmatter), &parsed); err != nil {
 		return nil, fmt.Errorf("parse SKILL.md frontmatter failed: %w", err)
+	}
+	var header map[string]any
+	if err := yaml.Unmarshal([]byte(frontmatter), &header); err != nil {
+		return nil, err
+	}
+	if strings.HasPrefix(toString(nestedManifestMap(header, "executor")["type"]), "coverage_") || VerifyPluginCoverage(header) != nil {
+		return nil, errors.New("coverage packages require the plugin skill loader")
 	}
 	parsed.Name = strings.TrimSpace(parsed.Name)
 	parsed.Description = strings.TrimSpace(parsed.Description)
@@ -58,8 +65,11 @@ func NormalizeManifestJSON(raw []byte, fallbackVersion string) (map[string]inter
 		}, nil
 	}
 	var obj map[string]interface{}
-	if err := json.Unmarshal(raw, &obj); err != nil {
+	if err := utils.DecodeStrictJSON(raw, &obj); err != nil {
 		return nil, fmt.Errorf("invalid manifest json: %w", err)
+	}
+	if err := VerifyPluginCoverage(obj); err != nil {
+		return nil, err
 	}
 	name := strings.TrimSpace(toString(obj["name"]))
 	desc := strings.TrimSpace(toString(obj["description"]))
@@ -73,6 +83,9 @@ func NormalizeManifestJSON(raw []byte, fallbackVersion string) (map[string]inter
 	}
 	if name == "" {
 		name = "unknown-skill"
+		if nestedManifestMap(obj, "executor")["coverage_sha256"] != nil {
+			name = toString(obj["skill_id"])
+		}
 	}
 	if desc == "" {
 		desc = "no description"

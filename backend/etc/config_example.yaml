@@ -121,6 +121,12 @@ cache:
   max_retries: 3
 
 log:
+  # 显式设置后替代 console、file.enable、loki.enable。首项是默认查询源。
+  # drivers: [journald]  # systemd 标准输出。也可选 stdout、file、loki、otlp
+  # otlp:
+  #   endpoint: http://127.0.0.1:4318
+  #   service_name: powerx-backend
+  invocation_audit: tiered  # full 恢复逐条 IAM 调用记录
   level: debug
   console: true
   use_json_format: false

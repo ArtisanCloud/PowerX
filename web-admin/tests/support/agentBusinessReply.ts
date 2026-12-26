@@ -39,7 +39,7 @@ export function plannedBusinessMeta(
   const statuses: Record<string, string> = {
     result: "completed", productList: "completed", empty: "completed", spuCodeRequired: "clarify",
     confirm: "awaiting_confirmation", approval: "awaiting_approval",
-    unknown: "unknown", duplicate: "skipped",
+    unknown: "unknown", readUnverified: "unknown", productListUnverified: "unknown", duplicate: "skipped",
   };
   const reported = items.map(([kind, , label], index) => {
     const key = "verified_goal_" + String(index + 1).padStart(2, "0");

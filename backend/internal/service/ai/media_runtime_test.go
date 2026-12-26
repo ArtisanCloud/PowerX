@@ -30,6 +30,7 @@ import (
 	taskqueue "github.com/ArtisanCloud/PowerX/internal/service/event_fabric/task_queue"
 	mediasvc "github.com/ArtisanCloud/PowerX/internal/service/media"
 	core "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model"
+	hub "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/agent_model_hub"
 	m "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/ai"
 	cm "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/capability_registry"
 	ef "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/event_fabric"
@@ -110,7 +111,7 @@ func newMediaFixture(t *testing.T) *mediaFixture {
 		require.NoError(t, db.Exec(`CREATE SCHEMA "`+schema+`"`).Error)
 		t.Cleanup(func() { require.NoError(t, db.Exec(`DROP SCHEMA "`+schema+`" CASCADE`).Error) })
 	}
-	models := []any{&m.MediaTask{}, &ef.TaskHistory{}, &mm.MediaAsset{}, &mm.MediaAssetVariant{}, &cm.CapabilityRecord{}, &cm.CapabilityRegistration{}, &cm.RoutingPolicy{}, &cm.AdapterEndpoint{}, &cm.FallbackPlan{}, &setting.PluginInstanceConfig{}, &setting.TenantSetting{}, &agentmodel.AIModelProfile{}, &agentmodel.AIProviderCredential{}, &tenant.TenantKeyPair{}, &iam.APIKeyProfile{}, &iam.Permission{}, &iam.APIKeyProfilePermission{}, &gw.IntegrationGatewayAPIKey{}, &gw.IntegrationGatewayAPIKeyPermission{}}
+	models := []any{&hub.CostQuotaLedger{}, &hub.ProviderProfile{}, &m.ModelBinding{}, &m.MediaTask{}, &ef.TaskHistory{}, &mm.MediaAsset{}, &mm.MediaAssetVariant{}, &cm.CapabilityRecord{}, &cm.CapabilityRegistration{}, &cm.RoutingPolicy{}, &cm.AdapterEndpoint{}, &cm.FallbackPlan{}, &setting.PluginInstanceConfig{}, &setting.TenantSetting{}, &agentmodel.AIModelProfile{}, &agentmodel.AIProviderCredential{}, &tenant.TenantKeyPair{}, &iam.APIKeyProfile{}, &iam.Permission{}, &iam.APIKeyProfilePermission{}, &gw.IntegrationGatewayAPIKey{}, &gw.IntegrationGatewayAPIKeyPermission{}}
 	for _, model := range models {
 		if pgDSN != "" {
 			continue

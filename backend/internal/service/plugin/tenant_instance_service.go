@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ArtisanCloud/PowerX/internal/service/event_fabric/pluginbinding"
+	iamsvc "github.com/ArtisanCloud/PowerX/internal/service/iam"
 	capmodels "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/capability_registry"
 	dbsetting "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/setting"
 	reposetting "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/setting"
@@ -160,19 +161,22 @@ func (s *TenantPluginInstanceService) Enable(ctx context.Context, tenantUUID str
 		return nil, "", "", dto.NewErrorWithCode(http.StatusServiceUnavailable, "plugin_purchase_unavailable", "暂时无法核实插件授权", nil)
 	}
 
-	clientID, clientSecret, err := s.ensureCredentials(ctx, tenantUUID, pluginID)
-	if err != nil {
-		return nil, "", "", err
-	}
 	var cfg dbsetting.PluginInstanceConfig
+	var clientID, clientSecret string
 	err = s.requireRepo().DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		scoped := NewTenantPluginInstanceService(tx)
+		var err error
+		clientID, clientSecret, err = scoped.ensureCredentials(ctx, tenantUUID, pluginID)
+		if err != nil {
+			return err
+		}
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("tenant_uuid = ? AND plugin_id = ? AND key = ?", tenantUUID, pluginID, reposetting.KeyClientCredentials).
 			First(&cfg).Error; err != nil {
 			return err
 		}
 		cfg.ValueJSON = datatypes.JSON(mergePluginInstanceConfig(cfg.ValueJSON, clientID, config))
-		if err := NewTenantPluginInstanceService(tx).syncRequiredCapabilities(ctx, tenantUUID, p, &cfg); err != nil {
+		if err := scoped.syncRequiredCapabilities(ctx, tenantUUID, p, &cfg); err != nil {
 			return err
 		}
 		if pluginbinding.Declared(p) {
@@ -194,6 +198,13 @@ func (s *TenantPluginInstanceService) Enable(ctx context.Context, tenantUUID str
 				cfg.ValueJSON = datatypes.JSON(mergePluginInstanceConfig(cfg.ValueJSON, clientID, tenantConfig))
 				return nil
 			}); err != nil {
+				return err
+			}
+		}
+		// Only the creator of a new credential receives a secret. Re-enabling or
+		// upgrading must preserve role changes made by the tenant administrator.
+		if clientSecret != "" {
+			if err := iamsvc.NewRBACService(tx).InitializePluginRoleGrants(ctx, tenantUUID, p); err != nil {
 				return err
 			}
 		}

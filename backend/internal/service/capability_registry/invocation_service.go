@@ -428,18 +428,19 @@ func (s *InvocationService) Invoke(ctx context.Context, in InvocationInput) (Inv
 
 	if s.audit != nil {
 		s.audit.RecordInvocation(ctx, InvocationAuditInput{
-			TraceID:           traceID,
-			TenantUUID:        tenantUUID,
-			PluginID:          record.PluginID,
-			CapabilityID:      capabilityID,
-			PreferredProtocol: in.PreferredProtocol,
-			ProtocolUsed:      routerResult.Transport,
-			FallbackUsed:      routerResult.FallbackUsed,
-			Status:            result.Status,
-			IdempotencyKey:    strings.TrimSpace(in.IdempotencyKey),
-			RequestPayload:    redactIdentityTicketPayload(in.CapabilityID, in.Payload),
-			ResponsePayload:   redactIdentityTicketPayload(in.CapabilityID, responseMap),
-			Latency:           latency,
+			verifiedIdentityRead: verifiedIdentityRead(capabilityID, tenantUUID, in.Payload, responseMap),
+			TraceID:              traceID,
+			TenantUUID:           tenantUUID,
+			PluginID:             record.PluginID,
+			CapabilityID:         capabilityID,
+			PreferredProtocol:    in.PreferredProtocol,
+			ProtocolUsed:         routerResult.Transport,
+			FallbackUsed:         routerResult.FallbackUsed,
+			Status:               result.Status,
+			IdempotencyKey:       strings.TrimSpace(in.IdempotencyKey),
+			RequestPayload:       redactIdentityTicketPayload(in.CapabilityID, in.Payload),
+			ResponsePayload:      redactIdentityTicketPayload(in.CapabilityID, responseMap),
+			Latency:              latency,
 		})
 	}
 
@@ -457,6 +458,9 @@ func (s *InvocationService) GetTrace(ctx context.Context, traceID string) (*mode
 			return nil, err
 		}
 		record, err := s.traces.GetByCaller(ctx, reqctx.GetTenantUUID(ctx), access.Subject, traceID)
+		if errors.Is(err, repo.ErrInvocationTraceNotFound) && access.Subject != "" {
+			record, err = s.audit.recentTrace(ctx, access.Subject, traceID)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -465,7 +469,11 @@ func (s *InvocationService) GetTrace(ctx context.Context, traceID string) (*mode
 		}
 		return record, nil
 	}
-	return s.traces.GetByTraceID(ctx, traceID)
+	record, err := s.traces.GetByTraceID(ctx, traceID)
+	if errors.Is(err, repo.ErrInvocationTraceNotFound) {
+		return s.audit.recentTrace(ctx, callerSubject(ctx), traceID)
+	}
+	return record, err
 }
 
 func (s *InvocationService) executeAdapterCall(ctx context.Context, routerResult router.InvokeResult, in InvocationInput, traceID string) (map[string]interface{}, error) {

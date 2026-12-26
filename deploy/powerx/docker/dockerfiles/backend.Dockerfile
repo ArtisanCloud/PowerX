@@ -10,7 +10,8 @@ ARG POWERX_SOURCE_SHA=unknown
 ARG POWERX_VERSION=unversioned
 ARG POWERX_BUILD_TIME
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X github.com/ArtisanCloud/PowerX/internal/productinfo.ReleaseID=$POWERX_VERSION -X github.com/ArtisanCloud/PowerX/internal/productinfo.SourceCommit=$POWERX_SOURCE_SHA -X github.com/ArtisanCloud/PowerX/internal/productinfo.BuiltAt=$POWERX_BUILD_TIME" -o /out/powerx-app ./cmd/app && \
-    CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/platform_capability_seed ./cmd/platform_capability_seed
+    CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/platform_capability_seed ./cmd/platform_capability_seed && \
+    CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/ai-model-binding-migrate ./cmd/ai-model-binding-migrate
 
 # 侧车在最终编译后生成；build_id 不嵌回主程序，避免摘要自引用。
 RUN build_timestamp="${POWERX_BUILD_TIME:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" && \
@@ -31,6 +32,7 @@ COPY --from=builder /out/powerx-app /app/powerx-app
 COPY --from=builder /out/powerx-app.build.json /app/powerx-app.build.json
 COPY --from=builder /out/database /app/database
 COPY --from=builder /out/platform_capability_seed /app/platform_capability_seed
+COPY --from=builder /out/ai-model-binding-migrate /app/ai-model-binding-migrate
 COPY backend/config/ /app/backend/config/
 COPY backend/scripts/ops/ /app/backend/scripts/ops/
 COPY backend/api/openapi/ /app/backend/api/openapi/

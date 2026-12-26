@@ -128,10 +128,10 @@ capabilities:
     tool_scope: customer.auth.register
 - capability_id: com.corex.customer.auth.login
   title_i18n: {en: Customer Login, zh-CN: 客户登录}
-  description_i18n: {en: Verify the storefront credential and issue a token for an existing tenant customer., zh-CN: 验证店铺凭证并为当前租户的已有客户签发令牌。}
+  description_i18n: {en: Verify an email password or supported channel credential for an existing tenant customer., zh-CN: 验证邮箱密码或已支持的渠道凭证，为当前租户的已有客户签发令牌。}
   module: customer
   title: Customer Auth Login
-  description: Verify a delegated customer credential in Core (Shopify Storefront customer access token or one-time mini-program login code such as WeChat wx.login, together with the registered client app_id) and issue a Core customer JWT for an existing tenant identity.
+  description: Verify a delegated customer credential in Core (Shopify Storefront customer access token or one-time mini-program login code such as WeChat wx.login, together with the registered client app_id) or the existing customer email/password (channel and credential.type email_password, credential.identifier is the email, credential.value is the password) and issue a Core customer JWT for an existing tenant identity.
   permission_code: corex.customer.auth:login
   agent_usable: false
   risk_level: high

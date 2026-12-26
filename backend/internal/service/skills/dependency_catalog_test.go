@@ -46,13 +46,23 @@ func newDependencyFixture(t *testing.T) dependencyFixture {
 		status TEXT, owner_plugin_id TEXT, source TEXT, meta JSON, deleted_at DATETIME
 	)`).Error)
 	tenant, member := uuid.NewString(), uuid.NewString()
-	now := time.Now()
 	tool := ToolDependencyV2{DependencyKey: "inventory", ToolKey: "com.example.inventory.turnover", Version: "2.1.0",
 		InputSchema:  ToolSchemaRef{ID: "example.inventory.input/v2", SHA256: "sha256:" + strings.Repeat("a", 64)},
 		OutputSchema: ToolSchemaRef{ID: "example.inventory.output/v2", SHA256: "sha256:" + strings.Repeat("b", 64)},
 		Permission:   ToolPermission{Actor: "admin_user", Code: "com.example.inventory.stock:read"},
 		Binding: ToolBinding{Kind: "capability", CapabilityUUID: uuid.NewString(), ContractUUID: uuid.NewString(),
 			ProviderVersion: "0.4.0", Protocol: "http", ImplementationSHA256: "sha256:" + strings.Repeat("c", 64)}}
+	agent := agentmodel.Agent{Env: "dev", TenantUUID: &tenant, Key: "custom_inventory", Name: "库存助手", Status: "active"}
+	agent.ID, agent.UUID = 1, uuid.New()
+	require.NoError(t, db.Table("agents").Create(map[string]any{"id": agent.ID, "uuid": agent.UUID, "env": "dev", "tenant_uuid": tenant, "key": agent.Key, "status": "active"}).Error)
+	registerFixtureTool(t, db, tenant, agent, tool)
+	ctx := reqctx.WithIsRoot(reqctx.WithUserUUID(reqctx.WithTenantUUID(context.Background(), tenant), uuid.NewString()), true)
+	return dependencyFixture{db: db, ctx: ctx, tenant: tenant, member: member, agent: agent, tool: tool, checks: NewRuntimeDependencyService(db)}
+}
+
+func registerFixtureTool(t *testing.T, db *gorm.DB, tenant string, agent agentmodel.Agent, tool ToolDependencyV2) {
+	t.Helper()
+	now := time.Now()
 	protocols, err := json.Marshal([]registrymodel.ProtocolBinding{{Channel: "http", Endpoint: "/inventory/turnover", ActorContext: "admin_user", AuthType: "jwt"}})
 	require.NoError(t, err)
 	record := registrymodel.CapabilityRecord{UUID: uuid.MustParse(tool.Binding.CapabilityUUID), CapabilityID: tool.ToolKey,
@@ -70,13 +80,9 @@ func newDependencyFixture(t *testing.T) dependencyFixture {
 		Status: "published", Version: 1, PublishedAt: &now, RoutingPolicyID: uuid.New()}
 	require.NoError(t, db.Create(&registration).Error)
 	require.NoError(t, db.Create(&registrymodel.AdapterEndpoint{RegistrationID: registration.ID, TenantUUID: tenant, CapabilityID: tool.ToolKey, AdapterID: "inventory-http", TransportType: "http", IsActive: true, Weight: 1, TimeoutMS: 1000}).Error)
-	agent := agentmodel.Agent{Env: "dev", TenantUUID: &tenant, Key: "custom_inventory", Name: "库存助手", Status: "active"}
-	agent.ID, agent.UUID = 1, uuid.New()
-	require.NoError(t, db.Table("agents").Create(map[string]any{"id": agent.ID, "uuid": agent.UUID, "env": "dev", "tenant_uuid": tenant, "key": agent.Key, "status": "active"}).Error)
 	require.NoError(t, db.Create(&agentmodel.AgentCapabilityGrant{Env: "dev", TenantUUID: tenant, AgentUUID: agent.UUID,
 		CapabilityUUID: record.UUID, CapabilityID: tool.ToolKey, PluginID: record.PluginID, PermissionCode: tool.Permission.Code, Status: "enabled"}).Error)
-	ctx := reqctx.WithIsRoot(reqctx.WithUserUUID(reqctx.WithTenantUUID(context.Background(), tenant), uuid.NewString()), true)
-	return dependencyFixture{db: db, ctx: ctx, tenant: tenant, member: member, agent: agent, tool: tool, checks: NewRuntimeDependencyService(db)}
+
 }
 
 func (f dependencyFixture) definition() map[string]any {

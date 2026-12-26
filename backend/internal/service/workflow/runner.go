@@ -214,7 +214,17 @@ func (r *Runner) runLeasedStep(ctx context.Context, record *modelworkflow.Workfl
 		return "failed", err
 	}
 	if instance.State == "canceled" || instance.State == "suspended" {
-		return "skipped", nil
+		if !isPlanInstance(instance) {
+			return "skipped", nil
+		}
+		state, outcome := "canceled", "skipped"
+		updates := map[string]any{"lease_owner": "", "lease_until": nil, "completed_at": r.now().UTC()}
+		if instance.State == "suspended" {
+			state, outcome = "queued", "waiting"
+			updates["completed_at"] = nil
+		}
+		_, err := r.steps.UpdateStateForAttempt(ctx, record.ID, record.Attempt, state, updates)
+		return outcome, err
 	}
 	r.publishRuntimeEvent(ctx, instance.TenantUUID, instance.UUID, "workflow.step.started", record.StepID, map[string]any{
 		"step_record_id": record.ID,
@@ -224,10 +234,15 @@ func (r *Runner) runLeasedStep(ctx context.Context, record *modelworkflow.Workfl
 	if err != nil {
 		return "failed", err
 	}
-	_ = definition
 	step, ok := validation.StepByID(record.StepID)
 	if !ok {
 		return "failed", fmt.Errorf("%w: %s", ErrWorkflowStepDefinitionNil, record.StepID)
+	}
+	if validation.skillPlan {
+		return r.runPlanStep(ctx, definition, instance, record, validation, step)
+	}
+	if step.NodeKind == "skill.invoke" && definition.Status != "published" {
+		return "failed", r.failStep(ctx, record, instance, "workflow.definition_not_published", "workflow.definition_not_published")
 	}
 	adapter, err := r.adapters.Adapter(step.NodeKind)
 	if err != nil {
@@ -408,7 +423,16 @@ func (r *Runner) enqueueNextSteps(ctx context.Context, instance *modelworkflow.W
 		if !ok {
 			return fmt.Errorf("%w: %s", ErrWorkflowStepDefinitionNil, stepID)
 		}
-		if !r.dependenciesCompleted(ctx, instance.UUID, step.DependsOn) {
+		if validation.skillPlan {
+			deps, ready, err := r.planDependencies(ctx, instance, step)
+			if err != nil {
+				return err
+			}
+			if !ready {
+				continue
+			}
+			payload = deps
+		} else if !r.dependenciesCompleted(ctx, instance.UUID, step.DependsOn) {
 			continue
 		}
 		exec, err := r.router.Executor(step.Type)

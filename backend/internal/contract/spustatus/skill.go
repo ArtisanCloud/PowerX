@@ -75,6 +75,9 @@ func (p Profile) ReviewedSkillFiles(dir string) (map[string][]byte, error) {
 		}
 		files[path] = raw
 	}
+	if p.Version == ListVersion && p.checkQuery(root, files) != nil {
+		return nil, ErrUnavailable
+	}
 	return files, nil
 }
 

@@ -34,7 +34,7 @@ func (e *ManifestExecutor) executeCapabilityV5(ctx context.Context, in ExecuteIn
 	if !canonicalDependencyUUID(description.AgentUUID) || len(description.InputFields) == 0 || len(description.ResultFields) == 0 {
 		return nil, fmt.Errorf("skill.tool_contract_unsupported")
 	}
-	source, err := evidence.TrustedToolInputValues(ctx)
+	source, err := capabilityInputs(ctx, description)
 	if err != nil {
 		return nil, err
 	}

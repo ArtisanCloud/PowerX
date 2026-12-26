@@ -928,14 +928,25 @@
                 输出通道：{{ channel }}
               </UBadge>
               <UBadge v-if="monitorDriverText === 'file'" variant="soft" color="info">来源：info.log + error.log</UBadge>
-              <UBadge v-if="monitorLogsQueryMeta?.degraded" variant="soft" color="warning">降级模式</UBadge>
+              <UBadge v-if="monitorLogsQueryMeta?.driver === monitorDriverText && monitorLogsQueryMeta.degraded" variant="soft" color="warning">查询范围受限</UBadge>
             </div>
 
+            <details v-if="monitorLogsConfig?.process_invocations" class="text-sm">
+              <summary class="cursor-pointer">本进程调用统计（加载配置时采集，重启后清零）</summary>
+              <div v-for="(item, key) in monitorLogsConfig.process_invocations" :key="key" class="mt-2 flex flex-wrap gap-x-3">
+                <strong>{{ invocationLabels[key] || key }}</strong>
+                <span>共 {{ item.calls }} 次</span>
+                <span>仅内存统计 {{ item.aggregated }} 次</span>
+                <span>失败 {{ item.failed }} 次</span>
+              </div>
+            </details>
             <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
               <USelect
                 v-model="monitorLogDriverSelection"
                 :items="monitorDriverOptions"
-                placeholder="日志源（auto/file/stdio/loki）"
+                aria-label="日志源"
+                placeholder="日志源"
+                class="w-full"
               />
               <UInput v-model="monitorLogFilters.traceId" icon="i-heroicons-finger-print" placeholder="trace_id" :disabled="!monitorCapabilities.supports_trace_query" />
               <UInput v-model="monitorLogFilters.jobId" icon="i-heroicons-hashtag" placeholder="job_id" :disabled="!monitorCapabilities.supports_job_query" />
@@ -1401,6 +1412,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
+import { invocationLabels, logDriverOptions } from "./logDrivers";
 import { useUserStore } from "~/stores/user";
 import {
   useEventFabricService,
@@ -1537,8 +1549,11 @@ const monitorLogFilters = reactive({
   from: "",
   to: "",
 });
-const monitorDriverOptions = ["auto", "file", "stdio", "loki"];
+const monitorDriverOptions = computed(() => logDriverOptions(monitorLogsConfig.value));
 const monitorLogDriverSelection = ref("auto");
+watch(monitorDriverOptions, (options) => {
+  if (!options.includes(monitorLogDriverSelection.value)) monitorLogDriverSelection.value = "auto";
+});
 
 const monitorLogPageSizeOptions = [
   { label: "20", value: 20 },
@@ -2650,19 +2665,23 @@ const monitorCapabilities = computed(() => {
   };
 });
 
-const monitorDriverText = computed(() => monitorLogsConfig.value?.driver || "stdio");
+const monitorDriverText = computed(() => monitorLogDriverSelection.value === "auto"
+  ? monitorLogsConfig.value?.driver || "stdio"
+  : monitorLogDriverSelection.value);
 const monitorOutputChannels = computed(() => {
   const channels = Array.isArray(monitorLogsConfig.value?.output_channels)
     ? monitorLogsConfig.value?.output_channels || []
     : [];
   if (channels.length > 0) return channels;
-  return [monitorDriverText.value];
+  return [monitorLogsConfig.value?.driver || "stdio"];
 });
 const monitorCapabilityHint = computed(() => {
-  const fromConfig = String(monitorCapabilities.value?.limitation_note || "").trim();
-  if (fromConfig) return fromConfig;
-  const fromQuery = String(monitorLogsQueryMeta.value?.hint || "").trim();
-  return fromQuery;
+  if (monitorLogsQueryMeta.value?.driver === monitorDriverText.value && monitorLogsQueryMeta.value.hint) {
+    return monitorLogsQueryMeta.value.hint;
+  }
+  if (monitorDriverText.value === "otlp") return "仅展示本进程最近输出，历史与接收结果请在采集端查询。";
+  if (monitorDriverText.value === "journald") return "仅查询当前服务最近 2000 条标准输出，最多 4 MiB。";
+  return monitorDriverText.value === monitorLogsConfig.value?.driver ? monitorCapabilities.value?.limitation_note : "";
 });
 const monitorGrafanaUrl = computed(() => {
   return String(monitorLogsQueryMeta.value?.grafana_url || "").trim();

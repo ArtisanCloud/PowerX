@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/ArtisanCloud/PowerX/pkg/redisnamespace"
 	"regexp"
 	"time"
 
@@ -14,6 +13,7 @@ import (
 	"github.com/ArtisanCloud/PowerX/internal/server/agent/contract"
 	aiconfig "github.com/ArtisanCloud/PowerX/internal/server/ai/drivers/config"
 	videofactory "github.com/ArtisanCloud/PowerX/internal/server/ai/factory/video"
+	"github.com/ArtisanCloud/PowerX/internal/server/ai/protocol"
 	taskqueue "github.com/ArtisanCloud/PowerX/internal/service/event_fabric/task_queue"
 	mediasvc "github.com/ArtisanCloud/PowerX/internal/service/media"
 	auditsvc "github.com/ArtisanCloud/PowerX/pkg/corex/audit"
@@ -21,6 +21,7 @@ import (
 	r "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/ai"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
 	"github.com/ArtisanCloud/PowerX/pkg/event_bus"
+	"github.com/ArtisanCloud/PowerX/pkg/redisnamespace"
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
@@ -67,6 +68,8 @@ type MediaSubmitInput struct {
 	IdempotencyKey string         `json:"idempotency_key"`
 }
 type mediaTaskRequest struct {
+	Execution     *protocol.Execution `json:"execution,omitempty"`
+	RuntimeDigest string              `json:"runtime_digest,omitempty"`
 	MediaSubmitInput
 	EffectiveParams map[string]any         `json:"effective_params"`
 	Operation       catalog.MediaOperation `json:"operation"`
@@ -135,6 +138,10 @@ func terminalMediaTask(status string) bool {
 var mediaIdempotency = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
 func (s *MediaRuntime) Submit(ctx context.Context, in MediaSubmitInput) (*MediaTaskView, error) {
+	return s.submit(ctx, in, nil)
+}
+
+func (s *MediaRuntime) submit(ctx context.Context, in MediaSubmitInput, trial *ImageTrial) (*MediaTaskView, error) {
 	if s == nil || s.ai == nil || s.queue == nil {
 		return nil, MediaError(503, "AI_TASKBUS_UNAVAILABLE")
 	}
@@ -161,7 +168,7 @@ func (s *MediaRuntime) Submit(ctx context.Context, in MediaSubmitInput) (*MediaT
 	if existing, e := s.repo.FindRequest(ctx, tenant, subject, ability, in.IdempotencyKey); e == nil {
 		raw, _ := json.Marshal(in)
 		digest := sha256.Sum256(raw)
-		if existing.RequestDigest != hex.EncodeToString(digest[:]) {
+		if existing.RequestDigest != hex.EncodeToString(digest[:]) || !matchesTrial(existing, trial) {
 			return nil, MediaError(409, "AI_IDEMPOTENCY_CONFLICT")
 		}
 		if !terminalMediaTask(existing.Status) {
@@ -181,7 +188,7 @@ func (s *MediaRuntime) Submit(ctx context.Context, in MediaSubmitInput) (*MediaT
 	if err != nil || !ok || env == "" {
 		return nil, MediaError(409, "AI_ENV_NOT_CONFIGURED")
 	}
-	model, _, effective, err := s.ai.prepareMedia(ctx, env, tenant, in.ModelKey, ability, in.Inputs, in.Params)
+	model, mc, effective, err := s.ai.prepareMedia(ctx, env, tenant, in.ModelKey, ability, in.Inputs, in.Params)
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +196,8 @@ func (s *MediaRuntime) Submit(ctx context.Context, in MediaSubmitInput) (*MediaT
 	in.Capability = ability
 	raw, _ := json.Marshal(in)
 	sum := sha256.Sum256(raw)
-	request, err := json.Marshal(mediaTaskRequest{in, effective, model.Model.Operations[ability]})
+	snapshot := mediaTaskRequest{MediaSubmitInput: in, EffectiveParams: effective, Operation: model.Model.Operations[ability], Execution: mc.Execution, RuntimeDigest: runtimeDigest(mc)}
+	request, err := json.Marshal(snapshot)
 	requestLimit := 16 << 20
 	if ability == catalog.ImageGeneration {
 		requestLimit = contract.MediaRequestMaxBytes
@@ -202,6 +210,17 @@ func (s *MediaRuntime) Submit(ctx context.Context, in MediaSubmitInput) (*MediaT
 		trace = uuid.NewString()
 	}
 	row := &m.MediaTask{TenantUUID: tenant, Subject: subject, Capability: ability, IdempotencyKey: in.IdempotencyKey, RequestDigest: hex.EncodeToString(sum[:]), Env: env, ModelKey: in.ModelKey, Status: "queued", Phase: "queued", Revision: 1, TraceID: trace, Request: datatypes.JSON(request), CancelStatus: "none"}
+	if plan := mc.Execution; plan != nil {
+		row.BindingUUID = plan.BindingUUID
+		row.ConfigDigest = plan.ConfigDigest
+		row.ProtocolID = plan.Policy.Select(ability == catalog.ImageGeneration && len(buildImageRefParts(in.Inputs)) > 0)
+	}
+	if trial != nil {
+		row.TrialKind = trial.Kind
+		if !matchesTrial(row, trial) {
+			return nil, MediaError(409, "AI_TRIAL_CONFIGURATION_CHANGED")
+		}
+	}
 	var saved *m.MediaTask
 	createdTask := false
 	var msg event_bus.TaskMessage
@@ -211,6 +230,9 @@ func (s *MediaRuntime) Submit(ctx context.Context, in MediaSubmitInput) (*MediaT
 		saved, created, e = s.repo.Create(ctx, tx, row)
 		if e != nil {
 			return e
+		}
+		if !created && !matchesTrial(saved, trial) {
+			return r.ErrIdempotencyConflict
 		}
 		payload, _ := json.Marshal(mediaTaskMessage{tenant, saved.UUID.String()})
 		msg = event_bus.TaskMessage{ID: saved.UUID.String(), TenantKey: mediaQueueTenant, SubscriberID: mediaSubscriber, Topic: MediaTaskChangedTopic, TraceID: trace, Payload: payload, Metadata: map[string]string{"taskbus_record_tenant": tenant, "kind": "ai_media_generation"}}
@@ -316,14 +338,51 @@ func (s *MediaRuntime) resolveTask(ctx context.Context, row *m.MediaTask) (*medi
 	if json.Unmarshal(row.Request, &request) != nil {
 		return nil, nil, nil, MediaError(500, "AI_TASK_PAYLOAD_INVALID")
 	}
+	// A queued job predating snapshots cannot prove which gateway was selected.
+	// Completed tasks and known provider handles need no new generation.
+	if row.Phase == "queued" && request.RuntimeDigest == "" {
+		return nil, nil, nil, MediaError(409, "AI_TASK_CONFIGURATION_UNAVAILABLE")
+	}
+	if request.ModelKey != row.ModelKey || request.Capability != row.Capability || (request.Execution == nil && (row.BindingUUID != "" || row.ConfigDigest != "" || row.ProtocolID != "")) {
+		return nil, nil, nil, MediaError(409, "AI_TASK_PAYLOAD_INVALID")
+	}
+	if plan := request.Execution; plan != nil {
+		if plan.ConfigDigest == "" || plan.ConfigDigest != row.ConfigDigest || plan.BindingUUID != row.BindingUUID || plan.Policy.Select(row.Capability == catalog.ImageGeneration && len(buildImageRefParts(request.Inputs)) > 0) != row.ProtocolID {
+			return nil, nil, nil, MediaError(409, "AI_TASK_PAYLOAD_INVALID")
+		}
+		mc, err := s.ai.settings.ConfigForExecution(ctx, row.TenantUUID, row.Env, plan)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if runtimeDigest(mc) != request.RuntimeDigest {
+			return nil, nil, nil, MediaError(409, "AI_CONNECTION_VERSION_UNAVAILABLE")
+		}
+		return &request, nil, mc, nil
+	}
+	// 已有其他驱动使用存量配置解析，版本有变化时拒绝执行，禁止切换网关。
 	model, err := s.ai.mediaModel(ctx, row.Env, row.TenantUUID, row.ModelKey, row.Capability)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	mc, _, err := s.ai.mediaConfig(ctx, row.Env, row.TenantUUID, model, row.Capability)
+	if err == nil && request.RuntimeDigest != "" && runtimeDigest(mc) != request.RuntimeDigest {
+		return nil, nil, nil, MediaError(409, "AI_CONNECTION_VERSION_UNAVAILABLE")
+	}
 	return &request, model, mc, err
 }
 
 func (s *MediaRuntime) EventChannel(tenant, task string) string {
 	return redisnamespace.Key(s.namespace, MediaTaskEventChannel(tenant, task))
+}
+
+// runtimeDigest 只存摘要。受控协议绑定的密钥版本已纳入连接版本，不把凭据写入快照。
+func runtimeDigest(mc *aiconfig.ModelConfig) string {
+	if mc.Execution != nil {
+		extra := mc.Extra
+		if len(extra) == 0 {
+			extra = nil
+		}
+		return protocol.Digest([]any{mc.Execution, mc.Endpoint, mc.Organization, mc.Timeout, extra})
+	}
+	return protocol.Digest(mc)
 }

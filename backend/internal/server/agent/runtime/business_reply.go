@@ -69,6 +69,12 @@ func businessGuidance(state routing.Projection) BusinessGuidance {
 		return item("result", "none", state.Value)
 	case "completed/routing.empty_result":
 		return item("empty", "adjustFilters", "没有找到符合这些条件的记录。你可以换个条件再查。")
+	case "blocked/routing.data_conflict":
+		return item("dataConflict", "review", "这一步用到的规则互相冲突，已暂停。请确认应采用哪条规则后再继续。")
+	case "blocked/routing.missing_data":
+		return item("missingData", "review", "这一步缺少必要的业务数据，已暂停。请补齐相关记录后再试。")
+	case "unknown/routing.read_unverified":
+		return item("readUnverified", "review", "我暂时无法确认这次查询的结果，请稍后再查。")
 	case "blocked/routing.unavailable":
 		return item("unavailable", "review", "这次请求没有执行，我还无法确认结果。你可以先到对应的业务页面查看。")
 	case "no_match/routing.no_candidate":
@@ -79,6 +85,10 @@ func businessGuidance(state routing.Projection) BusinessGuidance {
 		return item("spuCodeRequired", "provideInput", "请提供完整的 SPU 编码，我再帮你查商品状态。")
 	case "clarify/routing.missing_input":
 		return item("missingInput", "provideInput", "请补充所需信息，比如要查询的记录编号。")
+	case "clarify/routing.requirement_revision":
+		return item("ambiguous", "clarify", "我记下了这次调整。请把要处理的对象和最终条件一起告诉我，我再继续。")
+	case "skipped/routing.requirement_revised":
+		return item("skipped", "none", "你已调整要求，这一步没有按旧条件执行。")
 	case "clarify/routing.ambiguous":
 		return item("ambiguous", "clarify", "你想先处理哪件事？请说一下具体对象和要做的操作。")
 	case "blocked/routing.invalid_input":

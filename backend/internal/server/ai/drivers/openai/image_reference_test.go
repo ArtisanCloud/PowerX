@@ -18,9 +18,19 @@ import (
 
 	"github.com/ArtisanCloud/PowerX/internal/server/agent/contract"
 	"github.com/ArtisanCloud/PowerX/internal/server/ai/drivers/config"
+	"github.com/ArtisanCloud/PowerX/internal/server/ai/protocol"
 	"github.com/ArtisanCloud/PowerX/pkg/dto"
 	"github.com/stretchr/testify/require"
 )
+
+// Independent wire expectations ensure changes to the template do not alter the assertions.
+type openAIImageReq struct {
+	Model  string                 `json:"model"`
+	Images []openAIImageReference `json:"images"`
+}
+type openAIImageReference struct {
+	URL string `json:"image_url"`
+}
 
 func referencePNG(t *testing.T, shade uint8) []byte {
 	t.Helper()
@@ -33,8 +43,13 @@ func referencePNG(t *testing.T, shade uint8) []byte {
 func referencePart(data []byte) contract.ContentPart {
 	return contract.ContentPart{Type: "image_url", URL: "data:image/png;base64," + base64.StdEncoding.EncodeToString(data)}
 }
+func testImageExecution(provider, model, edit string) *protocol.Execution {
+	opts := protocol.ImageOptions()
+	return &protocol.Execution{Provider: provider, Model: model, Modality: "image", Policy: protocol.Policy{Protocol: protocol.Generate, EditProtocol: edit, Limits: opts.Limits, InputFormats: opts.InputFormats, Formats: opts.Formats, Sizes: opts.Sizes, Qualities: []string{"auto", "low", "medium", "high"}, MaxCount: 10}}
+}
+
 func referenceRequest(endpoint string, refs ...contract.ContentPart) contract.ImageRequest {
-	return contract.ImageRequest{Prompt: "图1保持人物，图2保持装束", Size: "1024x1024", Quality: "auto", Format: "png", RefImages: refs, Runtime: map[string]any{"config": &config.ModelConfig{Model: "gpt-image-2", APIKey: "fixture-only", Endpoint: endpoint}, "n": 1}}
+	return contract.ImageRequest{Prompt: "图1保持人物，图2保持装束", Size: "1024x1024", Quality: "auto", Format: "png", RefImages: refs, Runtime: map[string]any{"config": &config.ModelConfig{Model: "gpt-image-2", Execution: testImageExecution("", "gpt-image-2", protocol.EditJSON), APIKey: "fixture-only", Endpoint: endpoint}, "n": 1}}
 }
 func requireImageCode(t *testing.T, err error, code string) *dto.AppError {
 	t.Helper()
@@ -209,5 +224,22 @@ func TestImageReferenceChannelConfigurationRejectsInvalidBindings(t *testing.T) 
 	for _, limit := range []any{-1, 17, 1.5, "2", true} {
 		_, err := ImageReferenceLimit(&config.ModelConfig{Model: "gpt-image-2", Extra: map[string]any{"image_edit_max_images": limit}})
 		requireImageCode(t, err, "AI_MODEL_CONFIGURATION_INVALID")
+	}
+}
+
+func TestBoundImageTemplateIgnoresLegacyPathOverrides(t *testing.T) {
+	for _, tpl := range []string{protocol.EditJSON, protocol.EditMultipart} {
+		in := referenceRequest("https://gateway.invalid/prefix/v1/", referencePart(referencePNG(t, 90)))
+		mc := in.Runtime["config"].(*config.ModelConfig)
+		mc.Execution.BindingUUID = "fixture"
+		mc.Execution.Policy.EditProtocol = tpl
+		mc.Extra = map[string]any{"api_path": "/custom-generation", "image_edit_api_path": "/custom-edit"}
+		request, _, err := NewImageClient("openai").buildRequest(context.Background(), in)
+		require.NoError(t, err)
+		require.Equal(t, "/prefix/v1/images/edits", request.URL.Path)
+		in.RefImages = nil
+		request, _, err = NewImageClient("openai").buildRequest(context.Background(), in)
+		require.NoError(t, err)
+		require.Equal(t, "/prefix/v1/images/generations", request.URL.Path)
 	}
 }

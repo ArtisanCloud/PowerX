@@ -83,6 +83,9 @@ func (p *PackagePublisher) PublishCanonical(ctx context.Context, in CanonicalSki
 	if strings.TrimSpace(in.DisplayName) == "" || strings.TrimSpace(in.Description) == "" {
 		return nil, errors.New("skill.package_standard_manifest_invalid")
 	}
+	if err := checkRevisionCoverage(in.Definition, true); err != nil {
+		return nil, err
+	}
 	if err := validatePowerXDefinition(in.Definition); err != nil {
 		return nil, err
 	}

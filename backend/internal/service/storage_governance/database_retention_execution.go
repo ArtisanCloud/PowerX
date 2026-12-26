@@ -85,6 +85,10 @@ func (s *Service) databaseBatch(ctx context.Context, revision int64, key string,
 	return s.databaseBatchConfirmed(ctx, revision, key, "", apply, scheduled, false)
 }
 func (s *Service) databaseBatchConfirmed(ctx context.Context, revision int64, key, preview string, apply, scheduled, expiryOnly bool) (DatabaseRetentionRun, error) {
+	return s.runRetentionBatch(ctx, revision, key, preview, apply, scheduled, expiryOnly, true)
+}
+
+func (s *Service) runRetentionBatch(ctx context.Context, revision int64, key, preview string, apply, scheduled, expiryOnly, trim bool) (DatabaseRetentionRun, error) {
 	out := DatabaseRetentionRun{ID: key, Revision: revision, At: s.opts.Now().UTC(), Actor: rootActor(ctx), State: "preview", Trigger: "manual", PreviewID: preview}
 	if !scheduled && !auth.IsPlatformRootSession(ctx) {
 		return out, ErrRootRequired
@@ -229,10 +233,17 @@ func (s *Service) databaseBatchConfirmed(ctx context.Context, revision int64, ke
 					return e
 				}
 			}
+			// One bounded expiry scan per scheduled cycle, even if no eligible
+			// invocation exists. Do not rescan 30 days of receipts on every batch.
+			if trim {
+				if e = ledger.TrimExpired(run, tx, out.At); e != nil {
+					return e
+				}
+			}
 			if scheduled && out.Counts == (caprepo.RetentionBatch{}) {
 				return nil
 			}
-			if e = ledger.Trim(run, tx, out.At); e != nil {
+			if e = ledger.CheckCapacity(run, tx); e != nil {
 				return e
 			}
 			raw, e := json.Marshal(out)

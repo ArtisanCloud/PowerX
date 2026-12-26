@@ -123,7 +123,12 @@ func TestConditionsConfirmationUnknownAndReplay(t *testing.T) {
 	require.ErrorIs(t, err, ErrDenied)
 	d.resources[h.query] = previous
 	require.Zero(t, h.checks.Load())
-	result, err := o.Reconcile(ctx, expired, plan.ID, plan.Goals[1].ID)
+	restored, err := NewRouter(o.registry, h, o.options)
+	require.NoError(t, err)
+	result, err := restored.Reconcile(ctx, expired, plan.ID, plan.Goals[1].ID)
+	require.NoError(t, err)
+	replayed, err := restored.Reconcile(ctx, expired, plan.ID, plan.Goals[1].ID)
+	require.Equal(t, result, replayed)
 	require.NoError(t, err)
 	require.Equal(t, "completed", result.Status)
 	require.Equal(t, "申请已提交", result.Value)

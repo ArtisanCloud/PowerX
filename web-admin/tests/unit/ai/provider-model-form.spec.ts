@@ -26,10 +26,23 @@ const render = (props: Record<string, unknown> = {}) => {
     },
   });
 };
-beforeEach(() => { vi.stubGlobal("useI18n", () => ({ t })); vi.stubGlobal("computed", computed); vi.stubGlobal("watch", watch); });
+vi.mock("vue-i18n", () => ({ useI18n: () => ({ t }) }));
+beforeEach(() => { vi.stubGlobal("computed", computed); vi.stubGlobal("watch", watch); });
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Provider / Model 选择器状态", () => {
+  it("目录暂不可用时展示上次更新时间，恢复后清除提示", async () => {
+    const at = "2026-12-18T06:00:00Z";
+    const wrapper = render({ catalogSource: "online", catalogStale: true, catalogUpdatedAt: at });
+    const notice = wrapper.get('[data-testid="ai-models-stale"]');
+    expect(notice.attributes("role")).toBe("status");
+    expect(notice.text()).toContain(new Date(at).toLocaleString());
+    await wrapper.setProps({ catalogStale: false });
+    expect(wrapper.find('[data-testid="ai-models-stale"]').exists()).toBe(false);
+    await wrapper.setProps({ catalogSource: "local" });
+    expect(wrapper.get('[data-testid="ai-model-source"]').text()).toBe("租户已保存");
+  });
+
   it('已保存的 Provider 凭据跨模态复用，留空不再标必填，输入新 Key 明确提示共享更新', async () => {
     const state = reactive({ provider: 'openai', model: 'gpt-image-1', apiKey: '', baseURL: '', region: '', organization: '' });
     const wrapper = render({ state, hasSavedCredentials: true, activeProvider: { id: 'openai', name: 'OpenAI', auth: { scheme: 'bearer', fields: ['api_key', 'base_url'], defaults: { base_url: 'https://api.openai.com/v1' } } } });

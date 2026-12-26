@@ -7,16 +7,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/ArtisanCloud/PowerX/internal/server/ai/drivers/config"
-	"github.com/ArtisanCloud/PowerX/internal/server/ai/drivers/core"
-	"github.com/ArtisanCloud/PowerX/pkg/corex/audit"
-	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
-	"github.com/ArtisanCloud/PowerX/pkg/utils/logger"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/ArtisanCloud/PowerX/internal/server/ai/drivers/config"
+	"github.com/ArtisanCloud/PowerX/internal/server/ai/drivers/core"
+	"github.com/ArtisanCloud/PowerX/pkg/corex/audit"
+	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
+	"github.com/ArtisanCloud/PowerX/pkg/utils/logger"
 
 	"go.uber.org/zap"
 )
@@ -221,6 +222,10 @@ func (c *openaiClient) httpClient(mc *config.ModelConfig) *http.Client {
 /* ------------ Invoke（非流） ------------ */
 
 func (c *openaiClient) Invoke(ctx context.Context, mc *config.ModelConfig, userMessage string) (*config.InvokeResult, error) {
+	if mc != nil && mc.Execution != nil {
+		return invokeTemplateText(ctx, mc, userMessage, nil, false, nil)
+	}
+
 	start := time.Now()
 	url, headers, err := c.buildEndpointAndHeaders(mc, false)
 	if err != nil {
@@ -349,6 +354,14 @@ func (c *openaiClient) Invoke(ctx context.Context, mc *config.ModelConfig, userM
 /* ------------ Stream（优先流；不支持时自动回退） ------------ */
 
 func (c *openaiClient) Stream(ctx context.Context, mc *config.ModelConfig, prompt string, onDelta func(string)) (string, error) {
+	if mc != nil && mc.Execution != nil {
+		result, err := invokeTemplateText(ctx, mc, prompt, nil, true, onDelta)
+		if err != nil {
+			return "", err
+		}
+		return result.Text, nil
+	}
+
 	start := time.Now()
 	// 若上层“配置禁用流”，你可以在外部判断；这里即便请求流，也能自动回退到 Invoke
 	url, headers, err := c.buildEndpointAndHeaders(mc, true)

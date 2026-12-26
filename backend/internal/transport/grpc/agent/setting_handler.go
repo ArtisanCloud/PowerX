@@ -15,6 +15,7 @@ import (
 	agentSvc "github.com/ArtisanCloud/PowerX/internal/service/agent"
 
 	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
+	"github.com/ArtisanCloud/PowerX/pkg/dto"
 	"github.com/ArtisanCloud/PowerX/pkg/utils"
 	"gorm.io/datatypes"
 )
@@ -64,10 +65,26 @@ func (s *SettingAIServiceServer) ListProviders(ctx context.Context, req *setting
 
 /*************** ListModels ***************/
 func (s *SettingAIServiceServer) ListModels(ctx context.Context, req *settingv1.ListModelsRequest) (*settingv1.ListModelsResponse, error) {
-	models, err := s.svc.Models(modalityToString(req.GetModality()), strings.TrimSpace(req.GetProvider()), "")
+	// 目录必须使用认证上下文中的租户，禁止用请求属性替换连接归属。
+	tenant, err := requireTenantUUID(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	env := reqctx.GetEnv(ctx)
+	if env == "" {
+		var configured bool
+		env, configured, err = s.svc.GetTenantCurrentAIEnv(ctx, tenant)
+		if err != nil {
+			return &settingv1.ListModelsResponse{Meta: badMeta(ctx, 503, "AI_ENV_READ_FAILED", req.GetCtx().GetRequestId())}, nil
+		}
+		if !configured {
+			return &settingv1.ListModelsResponse{Meta: badMeta(ctx, 409, "AI_ENV_NOT_CONFIGURED", req.GetCtx().GetRequestId())}, nil
+		}
+	}
+	models, err := s.svc.ModelsForTenant(ctx, env, &tenant, modalityToString(req.GetModality()), strings.TrimSpace(req.GetProvider()), "", "")
 	if err != nil {
 		return &settingv1.ListModelsResponse{
-			Meta: badMeta(ctx, 400, err.Error(), req.GetCtx().GetRequestId()),
+			Meta: badMeta(ctx, int32(dto.StatusCode(err)), utils.FirstNonEmpty(dto.CodeOf(err), "AI_MODEL_CATALOG_READ_FAILED"), req.GetCtx().GetRequestId()),
 			Data: &settingv1.ListModelsData{Items: nil},
 		}, nil
 	}

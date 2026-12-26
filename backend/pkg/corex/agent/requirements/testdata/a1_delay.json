@@ -1,0 +1,23 @@
+{
+  "case": "A1.delay",
+  "text": "航班量增加 20%，侧风影响系数用 0.8，两个条件都要考虑。平均延误增加多少",
+  "revision": {
+    "schema": "powerx.requirements/v1", "task": "delay", "revision": 1, "source": "a1.delay",
+    "items": [
+      {"id":"volume","quote":"航班量增加 20%","term":"traffic.growth","unit":"percent","value":"20","required":true},
+      {"id":"wind","quote":"侧风影响系数用 0.8","term":"weather.crosswind","unit":"ratio","value":"0.8","required":true},
+      {"id":"delay","quote":"平均延误","term":"delay.stat","unit":"enum","value":"mean","required":true,"depends_on":["volume","wind"]},
+      {"id":"compare","quote":"增加多少","term":"delay.compare","unit":"enum","value":"baseline","required":true,"depends_on":["delay"]}
+    ]
+  },
+  "snapshot": "airside",
+  "expected": {
+    "required_covered": false,
+    "items": {
+      "volume": ["ready","matched","L0"],
+      "wind": ["needs_extension","missing_consumer","L5"],
+      "delay": ["blocked","dependency","L0"],
+      "compare": ["blocked","dependency","L0"]
+    }
+  }
+}

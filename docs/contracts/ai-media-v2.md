@@ -108,15 +108,16 @@ v2 能力名为 `vision_understanding/image_generation/video_generation/speech_s
 - `defaults`：该型号、该操作的有效默认参数；Framework 先据此建立表单。
 - `input_types/max_images/max_videos`：实际接入支持的输入集合及上限。
 - `max_image_bytes/max_total_image_bytes/max_image_pixels`：可选的参考图解码字节及像素限制；与图片数量共同生效，不能只检查数量。
-
+- `input_formats` 限定接收的参考图格式。`requires_image=true` 表示仅支持编辑，必须提供至少一张图片。图像生成同时支持纯文字时，显式返回 `requires_image=false`。
+- `verified` 为可选布尔映射。`text_to_image/image_edit/multi_reference` 分别取该绑定对应试跑的最近结果。成功且版本仍匹配才为真，缺失表示没有记录。已配置图像协议绑定且还没有管理员试跑记录时返回 `verified={}`。管理端可区分待处理、失败和已过期。插件获得的结果不含试跑输入、任务 UUID、协议或上游凭据。
 - `available/reason_code`：该操作在当前凭证下的可执行判断。
 - `async`：供应商适配器是否使用原生异步任务；Core 生成接口均返回 Core 任务。
 
-OpenAI GPT-Image-2 的参考图协议、限制及受控验收见 [参考图输入合同](openai-image-reference.md)。
+OpenAI 和 OpenAI Compatible 允许同一上游型号绑定多个独立网关。单一默认连接继续支持旧键。存在其他连接绑定同名模型时，默认项和命名连接都使用带连接 UUID 的限定键。缺少连接标识会返回 `AI_MODEL_CONNECTION_AMBIGUOUS`，调用方应重新读取目录并由用户选择。`model` 保留上游完整 ID，`label` 可附带连接名称。参见[参考图输入合同](openai-image-reference.md)及[管理操作与上线步骤](../guides/features/032-ai-model-protocols/guide.md)。
 
-`configured` 表示目标租户具有有效的型号配置和可解封凭据；`available` 还要求当前调用主体具备相应生成授权。这是调用前的配置／授权判断，不承诺供应商实时成功或余额充足。调用时再次验证。
+`discovered` 表示当前连接在线目录中存在该型号。显式配置的 `configured` 表示绑定已保存，停用或目录失效时保留该标记。旧画像继续按可用配置与可解封凭据判断。`available` 要求目录、连接、有效配置、预算策略与调用权限均允许本次操作。调用时会再次验证。实际成功与余额需按供应商记录核实。
 
-当前明确接入的媒体 operations 包括 Qwen 已声明 VLM 型号、Qwen Image 2.0 系列的文生图、Qwen3 TTS Flash、OpenAI 已登记图像生成型号，以及 Seedance 已登记视频型号。未声明 operation 的供应商目录条目不宣称可执行。Qwen TTS 当前仅声明已适配的 voice/language_type，不把不支持的语速、输出格式参数静默接受。
+当前明确接入的媒体 operations 包括 Qwen 已声明 VLM 型号、Qwen Image 2.0 系列的文生图、Qwen3 TTS Flash、OpenAI 兼容的显式绑定图像、视觉和语音型号，以及 Seedance 已登记视频型号。未声明 operation 的供应商目录条目不宣称可执行。Qwen TTS 当前仅声明已适配的 voice/language_type，不把不支持的语速、输出格式参数静默接受。
 
 ### Agnes AI
 
@@ -224,7 +225,7 @@ Framework 对齐位置（本轮仅核对，未修改 Framework）：`framework/b
 
 ## 部署与验收边界
 
-新增表通过 `pkg/corex/db/database/migration.go` 集中挂载；运行时启动不执行 AutoMigrate。部署时执行正常数据库迁移、`make capability-check`、`make capability-seed`，再检查 Host API Key 的 grant-status；授予目录、对应生成、任务读取／取消及所需媒体上传／读取能力。保留用户现有服务，重编译与重启由部署负责人执行。
+发布包含模型绑定的版本前须先排空旧队列。缺少运行快照的旧排队任务会以 `AI_TASK_CONFIGURATION_UNAVAILABLE` 终止。新增表通过 `pkg/corex/db/database/migration.go` 集中挂载；运行时启动不执行 AutoMigrate。部署时执行正常数据库迁移、`make capability-check`、`make capability-seed`，再检查 Host API Key 的 grant-status；授予目录、对应生成、任务读取／取消及所需媒体上传／读取能力。保留用户现有服务，重编译与重启由部署负责人执行。
 
 本轮验收使用隔离数据库、真实 TaskBus 驱动＋受控 Redis、受控供应商 HTTP、真实媒体本地存储。真实供应商调用、余额、租户权限和部署运行态由后续单独验收确认。
 

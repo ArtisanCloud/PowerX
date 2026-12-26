@@ -58,7 +58,7 @@ func MigrateCoreModels(db *gorm.DB) (err error) {
 		return err
 	}
 
-	if err = db.AutoMigrate(&modelAIMedia.MediaTask{}); err != nil {
+	if err = db.AutoMigrate(&modelAIMedia.MediaTask{}, &modelAIMedia.ModelBinding{}); err != nil {
 		return err
 	}
 	if err = migratePluginInstallModels(db); err != nil {

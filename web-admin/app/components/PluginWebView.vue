@@ -24,6 +24,7 @@ const props = withDefaults(
     pluginId: string
     instanceId?: string
     navigatePath?: string
+    requestHostNavigation?: (path: string) => Promise<void>
   }>(),
   {
     trust: "trusted",
@@ -385,6 +386,7 @@ function registerFrame() {
   frameInstanceId.value = crypto.randomUUID();
   register(iframeRef.value, {
     pluginId: props.pluginId, instanceId: frameInstanceId.value,
+    onNavigationRequest: props.requestHostNavigation,
     onStatus: status => {
       if (retryTimer) return;
       loading.value = status.state === 'loading';

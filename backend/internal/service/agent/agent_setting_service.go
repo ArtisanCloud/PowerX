@@ -22,14 +22,12 @@ import (
 	dbmodel "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/model"
 	repoai "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/repository"
 	agentcfg "github.com/ArtisanCloud/PowerX/internal/server/ai/drivers/config"
-	ollamadriver "github.com/ArtisanCloud/PowerX/internal/server/ai/drivers/ollama"
 	agentllm "github.com/ArtisanCloud/PowerX/internal/server/ai/factory/llm"
 	"github.com/ArtisanCloud/PowerX/internal/server/ai/modeldiscovery"
 	dbsetting "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/setting"
 	settingrepo "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/setting"
 	tenantrepo "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/tenant"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/tenantkeys"
-	"github.com/ArtisanCloud/PowerX/pkg/dto"
 	"github.com/ArtisanCloud/PowerX/pkg/utils"
 	"github.com/ArtisanCloud/PowerX/pkg/utils/logger"
 	"gorm.io/datatypes"
@@ -271,75 +269,14 @@ func (s *AgentSettingService) Providers(modality string) []aiProviderItem {
 	}
 	return out
 }
-func (s *AgentSettingService) Models(modality, provider, app string) ([]string, error) {
-	models, err := catalogGetModels(strings.TrimSpace(modality), strings.TrimSpace(provider), strings.TrimSpace(app))
+
+// ModelsForTenant 与 HTTP、gRPC 和插件使用同一份租户目录。
+func (s *AgentSettingService) ModelsForTenant(ctx context.Context, env string, tenant *string, modality, provider, app, baseURL string) ([]string, error) {
+	view, err := s.ModelCatalogForTenant(ctx, env, tenant, modality, provider, app, baseURL)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]string, 0, len(models))
-	seen := map[string]struct{}{}
-	for _, m := range models {
-		id := strings.TrimSpace(m.ID)
-		if id == "" || id == "*" {
-			continue
-		}
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		out = append(out, id)
-	}
-	return out, nil
-}
-
-// ModelsForTenant 优先供应商在线目录；没有模型接口的供应商才提供本地目录。
-func (s *AgentSettingService) ModelsForTenant(
-	ctx context.Context,
-	env string,
-	tenantUUID *string,
-	modality string,
-	provider string,
-	app string,
-	baseURL string,
-) ([]string, error) {
-	mod := strings.TrimSpace(strings.ToLower(modality))
-	prov := strings.TrimSpace(strings.ToLower(provider))
-	app = strings.TrimSpace(strings.ToLower(app))
-	if reg := catalog.GetGlobalAIRegister(); reg != nil {
-		if canonical := reg.CanonicalProvider(prov); canonical != "" {
-			prov = canonical
-		}
-	}
-	if prov == "ollama" {
-		baseURL = strings.TrimSpace(baseURL)
-		if baseURL == "" {
-			storedBase, _, err := s.resolveConnFromStore(ctx, env, tenantUUID, prov, "", "")
-			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil, err
-			}
-			baseURL = storedBase
-			if baseURL == "" {
-				baseURL = catalog.AuthReqFromCatalog(prov).DefaultBaseURL
-			}
-		}
-		// 私有实例失败必须显式报错，不能把静态样例冒充已安装型号。
-		return ollamadriver.ListModels(ctx, baseURL, mod)
-	}
-
-	// 在线同步结果按租户、环境、供应商、App 和连接指纹隔离；不污染全局 YAML。
-	if online, exists, err := s.onlineModels(ctx, env, tenantUUID, mod, prov, app); err != nil {
-		if dto.CodeOf(err) == "AI_MODEL_SYNC_UNSUPPORTED" {
-			// 明确不支持目录协议的接入方式（如 Azure deployment）保留本地型号；上游失败不能走此分支。
-			return s.Models(mod, prov, app)
-		}
-		return nil, err
-	} else if exists {
-		return online, nil
-	}
-	if _, supported := modeldiscovery.ProviderSpec(prov); supported {
-		return nil, syncError(409, "AI_SETTINGS_PROVIDER_NOT_CONFIGURED")
-	}
-	return s.Models(mod, prov, app)
+	return view.Models, nil
 }
 
 type openRouterModelsResponse struct {
@@ -468,29 +405,16 @@ func (s *AgentSettingService) SaveCredentialAndProfile(
 	// 是否提交了新密钥？
 	sensKeys := []string{"api_key", "secret_id", "secret_key", "access_token", "client_secret", "secret"}
 	hasNewSecret, placeholderKeys := normalizeCredentialSecretInput(cred.Data, sensKeys...)
-	connectionChanged := hasNewSecret
 
 	// Resolve unchanged secrets before entering the atomic save. Validation below
 	// reads the submitted connection from the transaction, never the old profile.
 	if !hasNewSecret {
 		if old, err := s.credRepo.FindByEquivalentScopeNameProvider(ctx, env, tenantUUID, cred.Name, cred.Provider); err == nil && old != nil {
-			for _, field := range []string{"base_url", "auth_mode", "organization", "anthropic_version", "azure_deployment"} {
-				if incoming, present := cred.Data[field]; present {
-					newText, _ := incoming.(string)
-					oldText, _ := old.Data[field].(string)
-					if strings.TrimSpace(newText) != strings.TrimSpace(oldText) {
-						connectionChanged = true
-					}
-				}
-			}
-
 			if err := s.inheritCredentialForEnvironment(ctx, env, tenantUUID, cred, old); err != nil {
 				return err
 			}
 		} else if len(placeholderKeys) > 0 {
 			return fmt.Errorf("密钥字段为占位符且没有可保留的已保存密钥：%s", strings.Join(placeholderKeys, ","))
-		} else {
-			connectionChanged = true
 		}
 	}
 
@@ -504,23 +428,15 @@ func (s *AgentSettingService) SaveCredentialAndProfile(
 
 	// 事务：凭据 + 画像 +（可选）激活项
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := repoai.NewAIProviderCredentialRepository(tx).
-			UpsertByScopeNameProvider(ctx, env, tenantUUID, cred); err != nil {
+		if err := saveLegacyCredential(ctx, tx, cred); err != nil {
 			return err
 		}
 		scoped := NewAgentSettingService(tx)
 		scoped.modelDiscoveryTimeout = s.modelDiscoveryTimeout
-		if _, supported := modeldiscovery.ProviderSpec(prof.Provider); supported && tenantUUID != nil && (connectionChanged || findModelManifest(prof.Modality, prof.Provider, prof.Model) == nil) {
+		if _, supported := modeldiscovery.ProviderSpec(prof.Provider); supported && tenantUUID != nil {
 			mode, _ := cred.Data["auth_mode"].(string)
 			deployment, _ := cred.Data["azure_deployment"].(string)
 			if mode != "tc3" && mode != "aksk" && strings.TrimSpace(deployment) == "" {
-				// Refresh only when the current connection fingerprint has no snapshot.
-				if _, _, err := scoped.onlineModels(ctx, env, tenantUUID, prof.Modality, prof.Provider, func() string {
-					app, _ := splitAppModel(catalog.GetGlobalAIRegister(), prof.Provider, prof.Model)
-					return app
-				}()); err != nil {
-					return err
-				}
 				model, err := scoped.TenantModelManifest(ctx, env, tenantUUID, prof.Modality, prof.Provider, prof.Model)
 				if err != nil {
 					return err
@@ -601,7 +517,7 @@ func (s *AgentSettingService) SaveCredentialOnly(
 	}
 	cred.Data = enc
 
-	return s.credRepo.UpsertByScopeNameProvider(ctx, env, tenantUUID, cred)
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return saveLegacyCredential(ctx, tx, cred) })
 }
 
 // 从库里解密出 api_key/base_url 作为回退
@@ -625,6 +541,18 @@ func (s *AgentSettingService) resolveConnFromStore(
 
 // resolveConnFromCredential 从同一凭据快照解析地址及密钥，避免并发修改时混用两次读取。
 func (s *AgentSettingService) resolveConnFromCredential(ctx context.Context, env string, tenantUUID *string, provider string, cred *dbmodel.AIProviderCredential, baseURL, apiKey string) (string, string, error) {
+	if tenantUUID != nil && cred.Data[policyField] != nil {
+		view, err := describeConnection(*tenantUUID, cred)
+		if err != nil {
+			return "", "", err
+		}
+		if !view.Policy.Enabled {
+			return "", "", syncError(409, "AI_CONNECTION_DISABLED")
+		}
+		if baseURL != "" && apiKey == "" && view.HasKey && strings.TrimRight(baseURL, "/") != strings.TrimRight(view.BaseURL, "/") {
+			return "", "", syncError(422, "AI_CONNECTION_KEY_REQUIRED")
+		}
+	}
 	name := cred.Name
 	if cred.Env != dbmodel.CanonicalAIEnvironment(env) {
 		logger.InfoF(ctx, "[ai.settings] legacy credential selected tenant=%s provider=%s canonical_env=%s storage_env=%s credential_name=%s", s.tenantScopeKey(tenantUUID), provider, dbmodel.CanonicalAIEnvironment(env), cred.Env, cred.Name)
@@ -1101,12 +1029,18 @@ func (s *AgentSettingService) BuildModelConfig(
 	if mod == "" {
 		return nil, fmt.Errorf("modality 不能为空")
 	}
-	if err := s.ensureTenantModelExists(ctx, env, tenantUUID, mod, provider, model); err != nil {
-		// 目录复核不应中断租户先前已明确保存的未知文本／向量配置。
-		// 已知媒体冲突仍拒绝；新选择和保存继续走严格的候选校验。
-		if !s.legacyConfiguredCandidate(ctx, env, tenantUUID, mod, provider, model) {
+	if mod == "llm" && tenantUUID != nil && supportedConnection(catalog.GetGlobalAIRegister().CanonicalProvider(provider)) {
+		bound, native, err := s.ExplicitModel(ctx, *tenantUUID, env, provider, mod, model)
+		if err != nil {
 			return nil, err
 		}
+		if bound != nil {
+			return s.TextConfig(ctx, *tenantUUID, env, bound, nil)
+		}
+		model = native
+	}
+	if err := s.ensureTenantModelExists(ctx, env, tenantUUID, mod, provider, model); err != nil {
+		return nil, err
 	}
 	p := strings.ToLower(strings.TrimSpace(provider))
 	m := strings.TrimSpace(model)
@@ -1115,7 +1049,9 @@ func (s *AgentSettingService) BuildModelConfig(
 	}
 
 	req := catalog.AuthReqFromCatalog(p)
-	if strings.TrimSpace(baseURL) == "" {
+	// 租户在线目录和调用必须解析到同一连接。驱动默认地址仅在未配置连接时补齐。
+	_, discoverable := modeldiscovery.ProviderSpec(p)
+	if strings.TrimSpace(baseURL) == "" && (tenantUUID == nil || !discoverable) {
 		if manifest := findModelManifest(mod, p, m); manifest != nil {
 			if v, ok := manifest.Defaults["base_url"].(string); ok && strings.TrimSpace(v) != "" {
 				baseURL = strings.TrimSpace(v)
@@ -1425,6 +1361,36 @@ func (s *AgentSettingService) QuickCallLLMResult(
 		maxTokens = 0
 	}
 	p := strings.TrimSpace(strings.ToLower(provider))
+	if tenantUUID != nil && supportedConnection(catalog.GetGlobalAIRegister().CanonicalProvider(p)) {
+		bound, native, err := s.ExplicitModel(ctx, *tenantUUID, env, p, "llm", model)
+		if err != nil {
+			return nil, err
+		}
+		if bound != nil {
+			params := map[string]any{}
+			if temperature != 0 || len(options) > 0 && options[0].TemperatureSet {
+				params["temperature"] = temperature
+			}
+			if maxTokens > 0 {
+				params["max_tokens"] = maxTokens
+			}
+			if len(options) > 0 && options[0].TopPSet {
+				params["top_p"] = options[0].TopP
+			}
+			if len(options) > 0 && options[0].ReasoningEffort != "" {
+				return nil, syncError(422, "AI_PARAMETER_INVALID")
+			}
+			mc, err := s.TextConfig(ctx, *tenantUUID, env, bound, params)
+			if err != nil {
+				return nil, err
+			}
+			if (baseURL != "" && strings.TrimRight(baseURL, "/") != strings.TrimRight(mc.Endpoint, "/")) || apiKey != "" || secretID != "" || secretKey != "" {
+				return nil, syncError(409, "AI_CONNECTION_VERSION_REQUIRED")
+			}
+			return agentllm.Invoke(ctx, mc, prompt)
+		}
+		model = native
+	}
 	if p == "hunyuan" {
 		mode := authMode
 		if strings.TrimSpace(mode) == "" {
@@ -1971,17 +1937,11 @@ type aiProviderItem struct {
 	Apps []aiAppItem
 }
 
-type aiModelItem struct {
-	ID   string
-	Name string
-}
-
 type aiAppItem struct {
 	ID   string
 	Name string
 }
 
-// 这两个函数直接调用你现有的 catalog，全局注册器：catalog.GetGlobalAIRegister()
 func catalogGetProviders(mod string) []aiProviderItem {
 	m := strings.TrimSpace(strings.ToLower(mod))
 	reg := catalog.GetGlobalAIRegister()
@@ -2004,29 +1964,6 @@ func catalogGetProviders(mod string) []aiProviderItem {
 	}
 	return out
 }
-func catalogGetModels(mod, prov, app string) ([]aiModelItem, error) {
-	m := strings.TrimSpace(strings.ToLower(mod))
-	reg := catalog.GetGlobalAIRegister()
-	p := strings.TrimSpace(strings.ToLower(prov))
-	a := strings.TrimSpace(strings.ToLower(app))
-
-	// 对有 apps 的 provider：要求显式 app 过滤，避免跨 app 混合模型列表。
-	if a == "" {
-		if apps := reg.Apps(p, m); len(apps) > 0 {
-			return []aiModelItem{}, nil
-		}
-	}
-
-	ms, err := reg.ModelsByApp(m, p, a)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]aiModelItem, 0, len(ms))
-	for _, m := range ms {
-		out = append(out, aiModelItem{ID: m.ID})
-	}
-	return out, nil
-}
 
 func (s *AgentSettingService) ListProfiles(
 	ctx context.Context, env string, tenantUUID *string, modalities ...string,
@@ -2041,7 +1978,17 @@ func (s *AgentSettingService) ListCredentials(
 	ctx context.Context, env string, tenantUUID *string,
 ) ([]dbmodel.AIProviderCredential, error) {
 
-	return s.credRepo.ListByEquivalentScope(ctx, env, tenantUUID)
+	creds, err := s.credRepo.ListByEquivalentScope(ctx, env, tenantUUID)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]dbmodel.AIProviderCredential, 0, len(creds))
+	for _, c := range creds {
+		if !strings.HasPrefix(c.Name, namedConnectionPrefix) {
+			result = append(result, c)
+		}
+	}
+	return result, nil
 }
 
 func (s *AgentSettingService) GetActiveProfile(

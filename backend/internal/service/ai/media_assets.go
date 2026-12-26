@@ -16,6 +16,7 @@ import (
 	"time"
 
 	budget "github.com/ArtisanCloud/PowerX/internal/infra/storage_budget"
+	"github.com/ArtisanCloud/PowerX/internal/server/agent/contract"
 	"github.com/ArtisanCloud/PowerX/pkg/dto"
 )
 
@@ -136,6 +137,9 @@ func (s *MediaRuntime) storeOutput(ctx context.Context, tenant, task string, ind
 	head := make([]byte, 512)
 	n, _ := file.Read(head)
 	mime := http.DetectContentType(head[:n])
+	if kind == "audio" {
+		mime = contract.AudioMIME(head[:n])
+	}
 	if !strings.HasPrefix(mime, kind+"/") {
 		return nil, MediaError(502, "AI_OUTPUT_TYPE_MISMATCH")
 	}

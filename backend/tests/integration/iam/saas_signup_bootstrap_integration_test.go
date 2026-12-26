@@ -37,6 +37,7 @@ func TestSaaSSignupBootstrapCreatesTenantOwnerAndTokens(t *testing.T) {
 	require.Equal(t, "acme-inc.tenant.powerx.local", result.Tenant.Domain)
 	require.Equal(t, "owner@example.com", result.User.Email)
 	require.Equal(t, result.Tenant.UUID.String(), result.Member.TenantUUID)
+	require.Equal(t, result.User.UUID.String(), result.Member.UserUUID)
 
 	var roles []modeliam.Role
 	require.NoError(t, fx.DB.Where("tenant_uuid = ?", result.Tenant.UUID.String()).Find(&roles).Error)

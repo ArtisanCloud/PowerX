@@ -21,6 +21,8 @@ import (
 
 const maintenanceTenant = "platform:storage-maintenance"
 const maintenanceTopic = "powerx.storage.database.maintenance.v1"
+const maintenanceRootCheckUnavailable = "DATABASE_MAINTENANCE_ROOT_CHECK_UNAVAILABLE"
+const maintenanceRootRevoked = "DATABASE_MAINTENANCE_ROOT_REVOKED"
 
 func newDatabaseMaintenance(s *Service) *databaseMaintenance {
 	x := &databaseMaintenance{backend: s.opts.MaintenanceBackend, done: make(chan struct{}), wake: make(chan struct{}, 1)}
@@ -45,8 +47,17 @@ func (s *Service) maintenanceReady(ctx context.Context) error {
 	return s.opts.Control.CheckReady(ctx)
 }
 func (s *Service) maintenanceRootActive(ctx context.Context) error {
-	if e := s.maintenance.backend.RootActive(ctx, rootActor(ctx)); e != nil {
-		return controlError(403, "DATABASE_MAINTENANCE_ROOT_REVOKED")
+	return s.checkMaintenanceRoot(ctx, rootActor(ctx))
+}
+
+func (s *Service) checkMaintenanceRoot(ctx context.Context, actor uint64) error {
+	active, err := s.maintenance.backend.RootActive(ctx, actor)
+	if err != nil {
+		// An unreadable IAM record grants no access and proves no revocation.
+		return controlError(503, maintenanceRootCheckUnavailable)
+	}
+	if !active {
+		return controlError(403, maintenanceRootRevoked)
 	}
 	return nil
 }
@@ -124,7 +135,7 @@ func decodeMaintenance(row *m.CleanupRun, scope string) (DatabaseMaintenanceRun,
 	}
 	if wait := out.Wait; wait != nil &&
 		(out.WindowEndsAt == nil || out.Session != nil || out.State != "running" && out.State != "cancel_requested" ||
-			!isMaintenanceBudgetWait(wait.Code) && wait.Code != maintenanceLockTimeout && wait.Code != repo.IncrementalLongTransactionCode &&
+			!isMaintenanceSafetyWait(wait.Code) && wait.Code != maintenanceLockTimeout && wait.Code != repo.IncrementalLongTransactionCode &&
 				wait.Code != "DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET" ||
 			(wait.Code == "DATABASE_MAINTENANCE_INCREMENTAL_WAL_BUDGET") != (wait.WAL != nil)) {
 		return out, ErrStateUnavailable
@@ -341,7 +352,9 @@ func (s *Service) PreviewDatabaseMaintenance(ctx context.Context, in DatabaseMai
 		return out, ErrRootRequired
 	}
 	if (in.Mode == repo.IncrementalMaintenanceMode && len(in.Tables) > 1 && in.DailyStartUTCMinute == nil) ||
-		!validMaintenanceWindow(in.Mode, in.WindowMinutes, in.TargetDatabaseBytes) || !validDailyMinute(in.DailyStartUTCMinute, in.TargetDatabaseBytes) {
+		!validMaintenanceWindow(in.Mode, in.WindowMinutes, in.TargetDatabaseBytes) || !validDailyMinute(in.DailyStartUTCMinute, in.TargetDatabaseBytes) ||
+		!validOtherWindow(in.DailyStartUTCMinute, in.WindowMinutes, in.OtherDailyWindow) ||
+		!validRoundMinutes(in.RoundMinutes, in.WindowMinutes, in.OtherDailyWindow) {
 		return out, controlError(400, "DATABASE_MAINTENANCE_INPUT_INVALID")
 	}
 	if e := s.maintenanceReady(ctx); e != nil {
@@ -377,7 +390,7 @@ func (s *Service) PreviewDatabaseMaintenance(ctx context.Context, in DatabaseMai
 	now := s.opts.Now().UTC()
 	expiry := now.Add(5 * time.Minute)
 	out = DatabaseMaintenanceRun{ID: uuid.NewString(), Version: 1, ScopeID: s.opts.Control.opts.Scope.ID(), State: "preview", Mode: in.Mode, Actor: rootActor(ctx), At: now, UpdatedAt: now, ExpiresAt: &expiry, Tables: ids, Before: snapshot, PeakBytes: peak, Steps: []DatabaseMaintenanceStep{},
-		WindowMinutes: in.WindowMinutes, TargetDatabaseBytes: in.TargetDatabaseBytes, DailyStartUTCMinute: in.DailyStartUTCMinute}
+		RoundMinutes: in.RoundMinutes, WindowMinutes: in.WindowMinutes, TargetDatabaseBytes: in.TargetDatabaseBytes, DailyStartUTCMinute: in.DailyStartUTCMinute, OtherDailyWindow: in.OtherDailyWindow}
 	e = s.maintenanceLedger().Create(run, s.opts.DB, maintenanceRow(out))
 	return out, maintenanceError(e)
 }
@@ -610,6 +623,8 @@ func (s *Service) cancelUnregisteredMaintenance(ctx context.Context, id, preview
 		out.State = "cancelled"
 		out.CancelledBy = rootActor(ctx)
 		out.DailyStartUTCMinute = nil
+		out.OtherDailyWindow = nil
+		out.RoundMinutes = nil
 		out.WindowMinutes = 0
 		out.TargetDatabaseBytes = 0
 		out.At = now

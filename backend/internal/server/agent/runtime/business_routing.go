@@ -114,7 +114,7 @@ func (e *Engine) planBusiness(ctx context.Context, message, explicitFlow string)
 		}
 		return nil, nil
 	}
-	plan, handled, err := router.Plan(ctx, run, req, selector)
+	plan, handled, err := router.PlanSession(ctx, run, req, selector)
 	if err != nil || !handled {
 		return nil, err
 	}
@@ -215,7 +215,7 @@ func (b *businessExecution) invoke(ctx context.Context, taskID string) (*aschema
 			continue
 		}
 		if step.Outcome == "selected" {
-			p, err = b.router.Execute(ctx, b.run, b.plan.ID, taskID)
+			p, err = b.router.ExecuteForReply(ctx, b.run, b.plan.ID, taskID)
 		} else {
 			var states []routing.Projection
 			states, err = b.router.Current(ctx, b.run, b.plan.ID)

@@ -90,6 +90,12 @@ func (s *DefinitionInvokeService) Execute(
 	if err := validatePowerXDefinition(definition); err != nil {
 		return nil, err
 	}
+	if _, planned := ctx.Value(planKey{}).(*plannedInputs); planned {
+		executor := nestedManifestMap(definition, "executor")
+		if executor["type"] != "capability" || executor["response_contract"] != evidence.ReportSchemaV5 {
+			return nil, errPlanContract
+		}
+	}
 	if err := validateEntrypointAllowed(definition, req.Entrypoint); err != nil {
 		return nil, err
 	}

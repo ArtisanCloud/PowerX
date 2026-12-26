@@ -812,6 +812,26 @@ components:
         input_types:
           type: array
           items: *id001
+        input_formats:
+          type: array
+          description: 支持的参考图原始文件格式。未声明时沿用原有操作合同。
+          items:
+            type: string
+            enum: [png, jpeg, webp]
+        requires_image:
+          type: boolean
+          description: 仅开启编辑时为 true，调用必须包含至少一张参考图。
+        verified:
+          type: object
+          description: 当前配置每种图像任务最近一次管理员试跑的结果。缺少某种任务表示没有该任务的验证记录。
+          additionalProperties: false
+          properties:
+            text_to_image:
+              type: boolean
+            image_edit:
+              type: boolean
+            multi_reference:
+              type: boolean
         max_images:
           type: integer
         max_image_bytes:
@@ -861,6 +881,20 @@ components:
         capabilities:
           type: array
           items: *id001
+        discovered:
+          type: boolean
+          description: 当前连接的在线目录中包含该上游型号。
+        usage_source: *id001
+        inference_verified:
+          type: boolean
+        vision:
+          type: object
+          properties:
+            status: *id001
+            reason_code: *id001
+            source: *id001
+            source_url: *id001
+            checked_at: *id001
         configured:
           type: boolean
         available:

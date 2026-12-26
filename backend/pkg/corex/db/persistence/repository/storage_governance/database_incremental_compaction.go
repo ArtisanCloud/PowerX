@@ -31,13 +31,15 @@ const (
 	incrementalRowsPerTransaction          = 500
 	incrementalMoveTimeLimit               = 4 * time.Second
 	incrementalRollbackReserve             = time.Second
+	incrementalTableLockRetry              = 2 * time.Second
 	incrementalVersionsPerTransaction      = 1200
 	incrementalSlicesPerRun                = 64
 	incrementalSlicesPerPlan               = 512
 	incrementalMinimumSliceTime            = 4 * time.Minute
 	incrementalTruncationRetries           = 2
 	incrementalWALBurstBytes               = 96 << 20
-	incrementalRunLimit                    = 12 * time.Minute
+	incrementalDefaultRound                = 12 * time.Minute
+	incrementalStatementLimit              = 12 * time.Minute
 )
 
 var (
@@ -49,10 +51,13 @@ var (
 	ErrIncrementalLimit       = errors.New("database_maintenance_incremental_limit")
 	ErrIncrementalWAL         = errors.New("database_maintenance_incremental_wal_budget")
 	ErrIncrementalNoReclaim   = errors.New("database_maintenance_incremental_no_reclaim")
-	// ErrIncrementalTableLock 表示搬行表锁被拒绝，且本次事务已确认回滚。
+	// ErrIncrementalTableLock indicates that the table lock was refused and the move transaction rolled back.
 	ErrIncrementalTableLock = errors.New("database_maintenance_incremental_table_lock")
 	// ErrIncrementalLongTransaction 表示集群配置受支持，但仍有超过安全阈值的事务。
 	ErrIncrementalLongTransaction = errors.New("database_maintenance_incremental_long_transaction")
+	// ErrIncrementalWALProbeTimeout identifies only our read-only VACUUM guard's deadline.
+	// A new attempt still requires independent confirmation that its session is gone.
+	ErrIncrementalWALProbeTimeout = errors.New("database_maintenance_incremental_wal_probe_timeout")
 )
 
 // IncrementalWALStop records the protection measurement in the maintenance receipt.
@@ -263,7 +268,7 @@ func incrementalPagesForWAL(remainingBytes int64) int64 {
 }
 
 func growIncrementalWindow(pages, limit int64, batch MaintenanceIncrementalBatch) int64 {
-	if batch.VacuumAttempts == 1 && batch.ElapsedMS < (incrementalRunLimit/3).Milliseconds() &&
+	if batch.VacuumAttempts == 1 && batch.ElapsedMS < incrementalMinimumSliceTime.Milliseconds() &&
 		batch.HeapReclaimedBytes >= pages*incrementalBlockBytes && batch.TableChangeBytes != nil && *batch.TableChangeBytes < 0 {
 		return min(2*pages, limit)
 	}
@@ -307,7 +312,7 @@ func (r *DatabaseMaintenanceRepository) executeIncremental(ctx context.Context, 
 	if _, e = c.ExecContext(ctx, `SELECT set_config('search_path','pg_catalog,pg_temp',false),
 set_config('lock_timeout','500ms',false),set_config('vacuum_cost_delay','5ms',false),
 set_config('vacuum_cost_limit','200',false),set_config('statement_timeout',$1,false)`,
-		fmt.Sprintf("%dms", incrementalRunLimit.Milliseconds())); e != nil {
+		fmt.Sprintf("%dms", incrementalStatementLimit.Milliseconds())); e != nil {
 		return e
 	}
 	name := pgx.Identifier{r.schema, maintenanceTables[id]}.Sanitize()
@@ -449,13 +454,14 @@ WHERE to_regclass($2)=$1::oid`, table.OID, name).Scan(&table.filenode); e != nil
 		err := c.QueryRowContext(ctx, "SELECT pg_catalog.pg_database_size(pg_catalog.current_database())").Scan(&current)
 		return current <= plan.TargetDatabaseBytes, err
 	}
-	return runIncrementalRounds(ctx, slices, !plan.Until.IsZero(), targetReached,
+	plan.Resume = resume
+	return runIncrementalRounds(ctx, slices, plan, targetReached,
 		runSlice, func(result MaintenanceIncrementalReport) error {
 			if result.Batch != nil {
 				resume.pages = growIncrementalWindow(resume.pages, pageLimit, *result.Batch)
 			}
 			return report(result)
-		}, resume)
+		})
 }
 
 // IncrementalTransactionReady 复查长事务是否结束，同时核验集群仍支持分批缩容。
@@ -500,20 +506,21 @@ func (r *DatabaseMaintenanceRepository) IncrementalRecoveryReady(ctx context.Con
 	return next.trafficBytes < stop.LimitBytes, err
 }
 
-func runIncrementalRounds(ctx context.Context, slices int64, continuous bool, targetReached func(context.Context) (bool, error),
-	runSlice func(context.Context, *MaintenanceIncrementalBatch) error, report func(MaintenanceIncrementalReport) error,
-	resume ...*MaintenanceIncrementalResume) error {
-	progress := &MaintenanceIncrementalResume{}
-	if len(resume) > 0 {
-		progress = resume[0]
+func runIncrementalRounds(ctx context.Context, slices int64, plan MaintenanceIncrementalPlan, targetReached func(context.Context) (bool, error),
+	runSlice func(context.Context, *MaintenanceIncrementalBatch) error, report func(MaintenanceIncrementalReport) error) error {
+	progress := plan.Resume
+	if progress == nil {
+		progress = &MaintenanceIncrementalResume{}
+	}
+	continuous := !plan.Until.IsZero()
+	roundDuration := incrementalDefaultRound
+	if continuous && plan.RoundDuration > 0 {
+		roundDuration = plan.RoundDuration
 	}
 	windowEnd, hasWindowEnd := ctx.Deadline()
-	var previousSliceDuration time.Duration
+	estimate := incrementalMinimumSliceTime
 	for {
-		roundEnd := time.Now().Add(incrementalRunLimit)
-		if hasWindowEnd && windowEnd.Before(roundEnd) {
-			roundEnd = windowEnd
-		}
+		roundEnd := time.Now().Add(roundDuration)
 		stopReason := "batch_limit"
 		round := progress.round + 1
 		for slice := int64(0); slice < slices; slice++ {
@@ -527,8 +534,11 @@ func runIncrementalRounds(ctx context.Context, slices int64, continuous bool, ta
 			if reached {
 				return report(MaintenanceIncrementalReport{StopReason: "target_reached"})
 			}
-			// Leave enough time for the next index pass. A new round carries the measured pace forward.
-			if (continuous || slice > 0) && time.Until(roundEnd) < max(incrementalMinimumSliceTime, previousSliceDuration) {
+			if continuous && hasWindowEnd && time.Until(windowEnd) < estimate {
+				return report(MaintenanceIncrementalReport{StopReason: "time_budget"})
+			}
+			// A new round always admits its first slice, even after a slower previous round.
+			if slice > 0 && time.Until(roundEnd) < estimate {
 				stopReason = "time_budget"
 				break
 			}
@@ -541,12 +551,16 @@ func runIncrementalRounds(ctx context.Context, slices int64, continuous bool, ta
 			batch := MaintenanceIncrementalBatch{}
 			if continuous {
 				batch.Round = round
+				// Do not cancel a healthy VACUUM at a pacing boundary. The approved
+				// window, cancellation, lease, disk and WAL guards still apply.
+				err = runSlice(ctx, &batch)
+			} else {
+				work, cancel := context.WithDeadline(ctx, roundEnd)
+				err = runSlice(work, &batch)
+				cancel()
 			}
-			work, cancel := context.WithDeadline(ctx, roundEnd)
-			err = runSlice(work, &batch)
-			cancel()
-			previousSliceDuration = time.Since(started)
-			batch.ElapsedMS = previousSliceDuration.Milliseconds()
+			elapsed := time.Since(started)
+			batch.ElapsedMS = elapsed.Milliseconds()
 			if err != nil {
 				if errors.Is(err, ErrIncrementalWAL) {
 					progress.pages = max(int64(incrementalPages), progress.pages/2)
@@ -556,11 +570,19 @@ func runIncrementalRounds(ctx context.Context, slices int64, continuous bool, ta
 			if err = report(MaintenanceIncrementalReport{Batch: &batch}); err != nil {
 				return err
 			}
-		}
-		if !continuous || (hasWindowEnd && time.Until(windowEnd) < max(incrementalMinimumSliceTime, previousSliceDuration)) {
-			if continuous {
-				stopReason = "time_budget"
+			// The reporter updates the planned page count. Budget for growth
+			// before admitting the next slice, including at a window boundary.
+			if continuous && batch.TailPages > 0 && progress.pages > batch.TailPages {
+				if hasWindowEnd && time.Until(windowEnd) < elapsed*2 {
+					// Keep the proven size when only that size fits the window.
+					progress.pages = max(int64(incrementalPages), batch.TailPages)
+				} else {
+					elapsed *= 2
+				}
 			}
+			estimate = max(incrementalMinimumSliceTime, elapsed)
+		}
+		if !continuous {
 			return report(MaintenanceIncrementalReport{StopReason: stopReason})
 		}
 	}
@@ -577,6 +599,7 @@ FROM pg_class WHERE oid=to_regclass($1) AND oid=$2 AND pg_relation_filenode(oid)
 
 func prepareIncrementalTail(ctx context.Context, c *sql.Conn, name string, table MaintenanceTable, start, end int64, check, pace func() error, walLimit int64) error {
 	pages := int64(incrementalPagesPerTransaction)
+	retriedLock := false
 	for end > start {
 		if e := check(); e != nil {
 			return e
@@ -586,6 +609,22 @@ func prepareIncrementalTail(ctx context.Context, c *sql.Conn, name string, table
 		}
 		low := max(start, end-pages)
 		e := moveIncrementalWindow(ctx, c, name, table, low, end, walLimit)
+		if errors.Is(e, ErrIncrementalTableLock) {
+			// Only one short retry per range. Persistent contention must release
+			// the pinned connection and enter the worker's visible lock wait.
+			if retriedLock {
+				return e
+			}
+			retriedLock = true
+			timer := time.NewTimer(incrementalTableLockRetry)
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+				return errors.Join(e, ctx.Err())
+			}
+			continue
+		}
 		if errors.Is(e, ErrIncrementalLimit) && pages > 1 {
 			pages /= 2
 			continue
@@ -593,6 +632,7 @@ func prepareIncrementalTail(ctx context.Context, c *sql.Conn, name string, table
 		if e != nil {
 			return e
 		}
+		retriedLock = false
 		end = low
 	}
 	return nil
@@ -657,6 +697,39 @@ func (r *DatabaseMaintenanceRepository) vacuumIncrementalTail(ctx context.Contex
 	if e = checkIncrementalWALFiles("vacuum", walBytes, walLimit); e != nil {
 		return e
 	}
+	probe := func(check context.Context) (bool, error) {
+		var bytes int64
+		var waiting bool
+		err := pool.QueryRowContext(check, `SELECT (`+incrementalWALFilesSQL+`), EXISTS(
+ SELECT FROM pg_catalog.pg_stat_activity WHERE pid=$1 AND wait_event='VacuumTruncate')`, pid).Scan(&bytes, &waiting)
+		if err != nil {
+			return false, err
+		}
+		if err := checkIncrementalWALFiles("vacuum", bytes, walLimit); err != nil {
+			return waiting, err
+		}
+		if !r.incrementalDiskSafe() {
+			return waiting, ErrMaintenanceDisk
+		}
+		return waiting, nil
+	}
+	indexCleanup := "OFF"
+	if batch.VacuumAttempts == 0 {
+		indexCleanup = "ON"
+	}
+	batch.VacuumAttempts++
+	waited, err := runGuardedIncrementalVacuum(ctx, probe, func(work context.Context) error {
+		_, err := c.ExecContext(work, `VACUUM (TRUNCATE TRUE, INDEX_CLEANUP `+indexCleanup+`, PROCESS_TOAST FALSE,
+SKIP_DATABASE_STATS TRUE, PARALLEL 0, BUFFER_USAGE_LIMIT '2MB') `+name)
+		return err
+	})
+	if waited {
+		batch.TruncateLockWaits++
+	}
+	return err
+}
+
+func runGuardedIncrementalVacuum(ctx context.Context, probe func(context.Context) (bool, error), vacuum func(context.Context) error) (bool, error) {
 	work, stop := context.WithCancelCause(ctx)
 	done := make(chan struct{})
 	var observedTruncateLock bool
@@ -669,48 +742,36 @@ func (r *DatabaseMaintenanceRepository) vacuumIncrementalTail(ctx context.Contex
 			case <-work.Done():
 				return
 			case <-tick.C:
-				check, cancel := context.WithTimeout(work, time.Second)
-				var bytes int64
-				var waiting bool
-				e := pool.QueryRowContext(check, `SELECT (`+incrementalWALFilesSQL+`), EXISTS(
- SELECT FROM pg_catalog.pg_stat_activity WHERE pid=$1 AND wait_event='VacuumTruncate')`, pid).Scan(&bytes, &waiting)
+				check, cancel := context.WithTimeoutCause(work, time.Second, ErrIncrementalWALProbeTimeout)
+				waiting, err := probe(check)
+				if errors.Is(err, context.DeadlineExceeded) && context.Cause(check) == ErrIncrementalWALProbeTimeout {
+					err = ErrIncrementalWALProbeTimeout
+				}
 				cancel()
 				observedTruncateLock = observedTruncateLock || waiting
 				if work.Err() != nil {
 					return
 				}
-				if e != nil {
-					stop(e)
-					return
-				}
-				if e = checkIncrementalWALFiles("vacuum", bytes, walLimit); e != nil {
-					stop(e)
-					return
-				}
-				if !r.incrementalDiskSafe() {
-					stop(ErrMaintenanceDisk)
+				if err != nil {
+					stop(err)
 					return
 				}
 			}
 		}
 	}()
-	indexCleanup := "OFF"
-	if batch.VacuumAttempts == 0 {
-		indexCleanup = "ON"
-	}
-	batch.VacuumAttempts++
-	_, e = c.ExecContext(work, `VACUUM (TRUNCATE TRUE, INDEX_CLEANUP `+indexCleanup+`, PROCESS_TOAST FALSE,
-SKIP_DATABASE_STATS TRUE, PARALLEL 0, BUFFER_USAGE_LIMIT '2MB') `+name)
+	err := vacuum(work)
 	cause := context.Cause(work)
 	stop(nil)
 	<-done
-	if observedTruncateLock {
-		batch.TruncateLockWaits++
+	// A probe timeout or the worker's concurrent safety check must not
+	// overwrite a separate SQL error (including 57014) or a successful VACUUM.
+	if (cause == ErrIncrementalWALProbeTimeout || ctx.Err() != nil) && !errors.Is(err, context.Canceled) {
+		return observedTruncateLock, err
 	}
 	if cause != nil {
-		return cause
+		return observedTruncateLock, cause
 	}
-	return e
+	return observedTruncateLock, err
 }
 
 // Relocate untouched legacy notifications without adopting them into retention

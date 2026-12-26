@@ -20,7 +20,8 @@ function render(props: Record<string, unknown> = {}) {
     UIcon: true,
   } } });
 }
-beforeEach(() => { sync.mockReset(); vi.stubGlobal('useI18n', () => ({ t })); });
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t }) }));
+beforeEach(() => { sync.mockReset(); });
 afterEach(() => vi.unstubAllGlobals());
 
 describe('在线目录获取和匹配保存', () => {

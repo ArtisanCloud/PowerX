@@ -35,6 +35,7 @@ type OnlineModelDraftConnection struct {
 }
 
 type OnlineModelSyncRequest struct {
+	connectionID   string                      // 只由受保护的绑定服务传入，不与外部草稿连接混用。
 	Connection     *OnlineModelDraftConnection `json:"connection,omitempty"`
 	Env            string                      `json:"env"`
 	Provider       string                      `json:"provider"`
@@ -62,6 +63,8 @@ type OnlineCatalogModel struct {
 	Vision             *catalog.VisionUsage `json:"vision,omitempty"`
 }
 type OnlineModelCatalog struct {
+	Stale          bool                 `json:"stale,omitempty"`
+	RefreshError   string               `json:"refresh_error,omitempty"`
 	Provider       string               `json:"provider"`
 	Env            string               `json:"env"`
 	App            string               `json:"app"`
@@ -102,6 +105,15 @@ func (s *AgentSettingService) savedCatalogConnection(ctx context.Context, env, t
 	}
 	if err != nil {
 		return in, syncError(503, "AI_DEPENDENCY_UNAVAILABLE")
+	}
+	if supportedConnection(provider) && cred.Data[policyField] != nil {
+		view, err := describeConnection(tenant, cred)
+		if err != nil {
+			return in, err
+		}
+		if !view.Policy.Enabled {
+			return in, syncError(409, "AI_SETTINGS_PROVIDER_NOT_CONFIGURED")
+		}
 	}
 	mode, _ := cred.Data["auth_mode"].(string)
 	if strings.EqualFold(mode, "tc3") || strings.EqualFold(mode, "aksk") {
@@ -144,6 +156,9 @@ func decodeOnlineCatalog(item *dbsetting.TenantSetting) (*storedOnlineCatalog, e
 
 // Draft discovery never writes credentials or the active model profile.
 func (s *AgentSettingService) onlineCatalogConnection(ctx context.Context, tenant string, in OnlineModelSyncRequest) (modeldiscovery.Input, error) {
+	if in.connectionID != "" {
+		return s.boundDiscovery(ctx, tenant, in.Env, in.Provider, in.connectionID)
+	}
 	if in.Connection == nil {
 		return s.savedCatalogConnection(ctx, in.Env, tenant, in.Provider)
 	}
@@ -216,8 +231,9 @@ func (s *AgentSettingService) SyncOnlineModels(ctx context.Context, tenant strin
 	var saved storedOnlineCatalog
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		repo := settingrepo.NewTenantSettingRepository(tx)
-		key := onlineCatalogKey(in.Env, in.Provider, in.App)
-		item, e := findOnlineCatalogSetting(ctx, repo, tenant, in.Env, in.Provider, in.App, true)
+		scope := boundCatalogScope(tenant, in.Env, in.Provider, in.App, in.connectionID)
+		key := onlineCatalogKey(in.Env, in.Provider, scope)
+		item, e := findOnlineCatalogSetting(ctx, repo, tenant, in.Env, in.Provider, scope, true)
 		if e != nil {
 			return e
 		}
@@ -227,7 +243,7 @@ func (s *AgentSettingService) SyncOnlineModels(ctx context.Context, tenant strin
 		}
 		// 连接在抓取期间被改动，不能把旧账号的清单写入新连接。
 		if in.Connection == nil {
-			current, e := NewAgentSettingService(tx).savedCatalogConnection(ctx, in.Env, tenant, in.Provider)
+			current, e := NewAgentSettingService(tx).onlineCatalogConnection(ctx, tenant, in)
 			if e != nil {
 				return e
 			}
@@ -244,6 +260,9 @@ func (s *AgentSettingService) SyncOnlineModels(ctx context.Context, tenant strin
 				}
 			}
 			for _, m := range remote.Models {
+				if m.ID == "" || m.ID == "*" || strings.HasPrefix(m.ID, ConnectionMarker) {
+					continue
+				}
 				entry := manual[m.ID]
 				entry.ID, entry.Label, entry.ReportedModalities = m.ID, m.Label, m.Modalities
 				entry.InputModalities, entry.OutputModalities = m.InputModalities, m.OutputModalities
@@ -339,97 +358,42 @@ func appendUnique(values []string, value string) []string {
 	return append(values, value)
 }
 
-func (s *AgentSettingService) onlineModels(ctx context.Context, env string, tenant *string, mod, provider, app string) ([]string, bool, error) {
-	if _, supported := modeldiscovery.ProviderSpec(provider); !supported {
-		return nil, false, nil
-	}
-	if s == nil || s.db == nil || tenant == nil || strings.TrimSpace(*tenant) == "" {
-		return nil, false, nil
-	}
-	item, err := findOnlineCatalogSetting(ctx, s.settingRepo, *tenant, env, provider, app, false)
-	if err != nil {
-		return nil, false, err
-	}
-	snapshot, err := decodeOnlineCatalog(item)
-	if err != nil {
-		return nil, false, err
-	}
-	conn, err := s.savedCatalogConnection(ctx, env, *tenant, provider)
-	if err != nil {
-		return nil, false, err
-	}
-	if snapshot == nil || snapshot.Fingerprint != connectionFingerprint(conn) {
-		fresh, fetchErr := s.SyncOnlineModels(ctx, *tenant, OnlineModelSyncRequest{Env: env, Provider: provider, App: app, Modality: mod, Action: "refresh"})
-		if fetchErr != nil {
-			return nil, true, fetchErr
-		}
-		snapshot = &storedOnlineCatalog{OnlineModelCatalog: *fresh, Fingerprint: connectionFingerprint(conn)}
-	}
-	models := []string{}
-	for _, stored := range snapshot.Models {
-		// 型号存在性以当前连接的在线结果为准；用途元数据独立展示，不截断在线清单。
-		models = appendUnique(models, stored.ID)
-	}
-	return models, true, nil
-}
-
 func (s *AgentSettingService) ensureTenantModelExists(ctx context.Context, env string, tenant *string, mod, provider, model string) error {
-	initial := ensureModelExists(mod, provider, model)
 	reg := catalog.GetGlobalAIRegister()
 	provider = reg.CanonicalProvider(provider)
 	app, id := splitAppModel(reg, provider, model)
-	if initial == nil {
-		// 允许首次保存连接及已有未同步配置；已有在线快照时不再让本地型号绕过在线存在性。
-		if _, supported := modeldiscovery.ProviderSpec(provider); !supported || tenant == nil || s == nil || s.db == nil {
-			return nil
-		}
-		item, err := findOnlineCatalogSetting(ctx, s.settingRepo, *tenant, env, provider, app, false)
-		if err != nil {
-			return err
-		}
-		snapshot, err := decodeOnlineCatalog(item)
-		if err != nil {
-			return err
-		}
-		if snapshot == nil {
-			return nil
-		}
+	if id == "" || id == "*" {
+		return syncError(422, "AI_MODEL_NOT_IN_ONLINE_CATALOG")
 	}
-	models, _, err := s.onlineModels(ctx, env, tenant, mod, provider, app)
+	if _, supported := modeldiscovery.ProviderSpec(provider); !supported || tenant == nil || s == nil || s.db == nil {
+		return ensureModelExists(mod, provider, model)
+	}
+	snapshot, err := s.tenantOnlineCatalog(ctx, env, tenant, mod, provider, app)
+	if dto.CodeOf(err) == "AI_MODEL_SYNC_UNSUPPORTED" {
+		return ensureModelExists(mod, provider, model)
+	}
 	if err != nil {
 		return err
 	}
-	for _, candidate := range models {
-		if candidate == id {
-			if mod == "vlm" {
-				item, e := findOnlineCatalogSetting(ctx, s.settingRepo, *tenant, env, provider, app, false)
-				if e != nil {
-					return e
-				}
-				snapshot, e := decodeOnlineCatalog(item)
-				if e != nil {
-					return e
-				}
-				if snapshot != nil {
-					for _, entry := range snapshot.Models {
-						if entry.ID == id {
-							usage := resolveVisionUsage(provider, entry)
-							if usage.Status == "unsupported" {
-								return &dto.AppError{HTTPCode: 422, Code: usage.Reason, Message: usage.Reason, Details: map[string]any{"provider": provider, "model": id, "modality": mod, "vision": usage}}
-							}
-						}
-					}
-				}
-			}
-			if manifest, ok := reg.Manifest(provider); ok && manifest.Drivers[mod] != "" {
-				return nil
+	for _, entry := range snapshot.Models {
+		if entry.ID != id {
+			continue
+		}
+		if mod == "llm" && entry.ExcludesText() {
+			return syncError(422, "AI_MODEL_CAPABILITY_UNSUPPORTED")
+		}
+		if mod == "vlm" {
+			usage := resolveVisionUsage(provider, entry)
+			if usage.Status == "unsupported" {
+				return &dto.AppError{HTTPCode: 422, Code: usage.Reason, Message: usage.Reason, Details: map[string]any{"provider": provider, "model": id, "modality": mod, "vision": usage}}
 			}
 		}
+		if manifest, ok := reg.Manifest(provider); ok && manifest.Drivers[mod] != "" {
+			return nil
+		}
+		return syncError(422, "AI_DRIVER_UNSUPPORTED")
 	}
-	if initial == nil {
-		return syncError(422, "AI_MODEL_NOT_IN_ONLINE_CATALOG")
-	}
-	return initial
+	return syncError(422, "AI_MODEL_NOT_IN_ONLINE_CATALOG")
 }
 
 func stringPointer(value string) *string { return &value }

@@ -59,7 +59,7 @@
           { "properties": { "kind": { "enum": ["expired"] }, "next": { "const": "restart" } } },
           { "properties": { "kind": { "enum": ["accessChanged"] }, "next": { "const": "checkAccess" } } },
           { "properties": { "kind": { "enum": ["userRequired"] }, "next": { "const": "signIn" } } },
-          { "properties": { "kind": { "enum": ["objectChanged", "precheckFailed", "unavailable", "productListUnavailable", "productListUnverified"] }, "next": { "const": "review" } } },
+          { "properties": { "kind": { "enum": ["objectChanged", "precheckFailed", "unavailable", "productListUnavailable", "productListUnverified", "dataConflict", "missingData", "readUnverified"] }, "next": { "const": "review" } } },
           { "properties": { "kind": { "enum": ["duplicate", "unknown"] }, "next": { "const": "checkReceipt" } } }
         ]
       }

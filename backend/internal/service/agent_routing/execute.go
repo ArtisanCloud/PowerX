@@ -34,9 +34,16 @@ func condition(tx *gorm.DB, run Run, plan uuid.UUID, goals []goal, g goal) (bool
 		if task.Status != "completed" || task.ReasonCode == "routing."+EmptyResult {
 			return false, nil
 		}
+		var receipt storedReceipt
+		if json.Unmarshal(task.Receipt, &receipt) != nil {
+			return false, ErrDependency
+		}
+		// 空列表与仅统计总数都没有可供下一步操作的对象。
+		if page := receipt.Receipt.Products; page != nil && (page.Total == 0 || page.CountOnly) {
+			return false, nil
+		}
 		if g.When != "" {
-			var receipt storedReceipt
-			if json.Unmarshal(task.Receipt, &receipt) != nil || receipt.Receipt.Condition == nil {
+			if receipt.Receipt.Condition == nil {
 				return false, ErrDependency
 			}
 			if *receipt.Receipt.Condition != (g.When == "if_true") {
@@ -76,6 +83,12 @@ func (o *Router) check(ctx context.Context, db *gorm.DB, run Run, g goal) (Resou
 	res, err := b.resource(*g.Decision.Target)
 	if err != nil {
 		return Resource{}, ErrDenied
+	}
+	if spu.IsTarget(res.Target.ID) && (res.Binding.Version != spu.Version || res.Target.ID != spu.Read) {
+		_, pin, err := queryPolicy(res)
+		if err != nil || pin != g.QueryPin || g.QueryComparison != "equal" || g.SkillPin != res.SkillPin {
+			return Resource{}, ErrDenied
+		}
 	}
 	// An upgrade may keep a pinned version alive. A stronger current policy
 	// must still be satisfied. Never reinterpret an earlier approval.
@@ -256,7 +269,7 @@ func (o *Router) Execute(ctx context.Context, run Run, planID uuid.UUID, goalID 
 	}
 	call := Call{Run: run, Goal: g.ID, Resource: res, Inputs: g.Inputs, Object: g.Object, Operation: *task.Operation, CountOnly: g.CountOnly}
 	receipt, invokeErr := o.host.Invoke(ctx, call)
-	return o.finish(ctx, task, call, receipt, invokeErr)
+	return o.finish(ctx, goals, task, call, receipt, invokeErr)
 }
 
 func (o *Router) task(ctx context.Context, run Run, id uuid.UUID, goals []goal, goalID string) (goal, *m.RoutingTask, error) {
@@ -279,9 +292,18 @@ func (o *Router) finishLocal(ctx context.Context, task *m.RoutingTask, status, r
 	return project(task), nil
 }
 
-func (o *Router) finish(ctx context.Context, task *m.RoutingTask, call Call, receipt Receipt, invokeErr error) (Projection, error) {
+func (o *Router) finish(ctx context.Context, goals []goal, task *m.RoutingTask, call Call, receipt Receipt, invokeErr error) (Projection, error) {
 	status, reason := "unknown", "reconciliation_required"
 	display, ok := call.Resource.PublicValues[receipt.Value]
+	// 只有确认是只读调用且调用失败时才可以建议稍后再查。
+	if invokeErr != nil && call.Resource.Binding.Policy.Effect == "read" {
+		for _, g := range goals {
+			if g.ID == call.Goal && g.Decision.Policy != nil && g.Decision.Policy.Effect == "read" {
+				reason = "read_unverified"
+				break
+			}
+		}
+	}
 	if call.Resource.Target.ID == spu.ListRead {
 		reason = "spu_list_unverified"
 		limit, valid := spu.Limit(call.Inputs)
@@ -302,7 +324,8 @@ func (o *Router) finish(ctx context.Context, task *m.RoutingTask, call Call, rec
 	}
 	if invokeErr == nil && receipt.Operation == call.Operation && receipt.Ref != uuid.Nil &&
 		receipt.Tenant == call.Run.Tenant && receipt.Object == call.Object.ID && ok && display != "" {
-		raw, err := json.Marshal(storedReceipt{Receipt: receipt, Public: display})
+		checked := o.checkUsage(ctx, goals, task, call, receipt)
+		raw, err := json.Marshal(storedReceipt{Receipt: receipt, Public: display, Checked: checked})
 		if err != nil {
 			return Projection{}, err
 		}
@@ -371,5 +394,5 @@ func (o *Router) Reconcile(ctx context.Context, run Run, id uuid.UUID, goalID st
 	}
 	call := Call{Run: run, Goal: goalID, Resource: res, Object: g.Object, Operation: *task.Operation}
 	receipt, err := o.host.Reconcile(ctx, call)
-	return o.finish(ctx, task, call, receipt, err)
+	return o.finish(ctx, goals, task, call, receipt, err)
 }

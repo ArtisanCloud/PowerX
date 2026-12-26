@@ -55,6 +55,7 @@ func (s *InvocationService) OpenStream(ctx context.Context, in InvocationInput, 
 	}
 	started := s.now()
 	protocolUsed := "rest"
+	responseSummary := map[string]any{"stream": true}
 	audit := func(status, summary string) {
 		if s.audit != nil {
 			auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
@@ -62,7 +63,7 @@ func (s *InvocationService) OpenStream(ctx context.Context, in InvocationInput, 
 			s.audit.RecordInvocation(auditCtx, InvocationAuditInput{TraceID: in.TraceID, TenantUUID: in.TenantUUID,
 				PluginID: record.PluginID, CapabilityID: in.CapabilityID, PreferredProtocol: in.PreferredProtocol,
 				ProtocolUsed: protocolUsed, Status: status, IdempotencyKey: in.IdempotencyKey,
-				RequestPayload: map[string]interface{}{"stream": true}, ResponsePayload: map[string]interface{}{"stream": true},
+				RequestPayload: map[string]interface{}{"stream": true}, ResponsePayload: responseSummary,
 				ErrorSummary: summary, Latency: s.now().Sub(started)})
 		}
 	}
@@ -131,7 +132,11 @@ func (s *InvocationService) OpenStream(ctx context.Context, in InvocationInput, 
 			return nil, pluginServiceError(503, "CAPABILITY_CORE_STREAM_UNAVAILABLE")
 		}
 		protocolUsed = "core_internal"
-		return &InvocationStream{TraceID: in.TraceID, Body: &auditedStreamBody{ReadCloser: streamBody, finish: audit}}, nil
+		bodyAudit := &auditedStreamBody{ReadCloser: streamBody, finish: streamFinish(audit)}
+		if outcome, ok := streamBody.(realtimeOutcome); ok && in.CapabilityID == realtimeStreamID {
+			bodyAudit.finish = realtimeFinish(ctx, outcome, responseSummary, audit)
+		}
+		return &InvocationStream{TraceID: in.TraceID, Body: bodyAudit}, nil
 	}
 	binding, err := coreStreamBinding(record, route)
 	if err != nil {
@@ -176,7 +181,7 @@ func (s *InvocationService) OpenStream(ctx context.Context, in InvocationInput, 
 		response.Body.Close()
 		return nil, pluginServiceError(502, "CAPABILITY_SERVICE_STREAM_RESPONSE_INVALID")
 	}
-	return &InvocationStream{TraceID: in.TraceID, Body: &auditedStreamBody{ReadCloser: response.Body, finish: audit}}, nil
+	return &InvocationStream{TraceID: in.TraceID, Body: &auditedStreamBody{ReadCloser: response.Body, finish: streamFinish(audit)}}, nil
 }
 
 func coreStreamBinding(record *models.CapabilityRecord, route router.InvokeResult) (models.ProtocolBinding, error) {
@@ -245,27 +250,76 @@ func streamBusinessPayload(in InvocationInput, binding models.ProtocolBinding) (
 	return raw, query, err
 }
 
+const realtimeStreamID = "com.corex.runtime.realtime.stream"
+
+// Only the Core stream producer can attest to the last delivered frame.
+// JSON from the caller cannot construct this private type.
+type subscriptionEnd string
+type realtimeOutcome interface{ RealtimeAuditOutcome() string }
+
+// A nil read error here means Close was called before a terminal Read.
+func streamFinish(audit func(string, string)) func(error) {
+	return func(err error) {
+		switch err {
+		case io.EOF:
+			audit("completed", "")
+		case nil:
+			audit("failed", "stream closed before completion")
+		default:
+			audit("failed", "stream interrupted")
+		}
+	}
+}
+
+func realtimeFinish(ctx context.Context, outcome realtimeOutcome, response map[string]any, audit func(string, string)) func(error) {
+	return func(err error) {
+		end := outcome.RealtimeAuditOutcome()
+		switch end {
+		case "REALTIME_ENTRY_INVALID", "REALTIME_CURSOR_EXPIRED", "REALTIME_UNAVAILABLE", "REALTIME_GRANT_REQUIRED":
+			audit("failed", end)
+			return
+		}
+		if ctx.Err() == context.DeadlineExceeded || err == context.DeadlineExceeded {
+			audit("failed", "stream deadline exceeded")
+			return
+		}
+		switch end {
+		case "reconnect":
+			if err == io.EOF {
+				response["stream_end"] = subscriptionEnd("reconnect")
+				audit("completed", "")
+				return
+			}
+		case "ready":
+			if ctx.Err() == context.Canceled && (err == io.EOF || err == context.Canceled) {
+				response["stream_end"] = subscriptionEnd("caller_canceled")
+				audit("completed", "")
+				return
+			}
+		}
+		if err == io.EOF {
+			audit("failed", "stream ended without reconnect")
+		} else {
+			streamFinish(audit)(err)
+		}
+	}
+}
+
 type auditedStreamBody struct {
 	io.ReadCloser
 	once   sync.Once
-	finish func(string, string)
+	finish func(error)
 }
 
 func (b *auditedStreamBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	if err != nil {
-		b.once.Do(func() {
-			if err == io.EOF {
-				b.finish("completed", "")
-			} else {
-				b.finish("failed", "stream interrupted")
-			}
-		})
+		b.once.Do(func() { b.finish(err) })
 	}
 	return n, err
 }
 func (b *auditedStreamBody) Close() error {
 	err := b.ReadCloser.Close()
-	b.once.Do(func() { b.finish("failed", "stream closed before completion") })
+	b.once.Do(func() { b.finish(nil) })
 	return err
 }

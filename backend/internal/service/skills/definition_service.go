@@ -145,6 +145,10 @@ func (s *DefinitionService) CreateDraft(ctx context.Context, in CreateDefinition
 		if err != nil {
 			return nil, nil, err
 		}
+		in.Definition, err = attachCoverage(source.StandardManifestJSON, in.Definition)
+		if err != nil {
+			return nil, nil, err
+		}
 		if source.SourceKind != strings.TrimSpace(strings.ToLower(in.SourceKind)) {
 			return nil, nil, errors.New("skill.definition_package_source_kind_mismatch")
 		}
@@ -243,6 +247,9 @@ func (s *DefinitionService) PublishCurrentRevision(ctx context.Context, in Publi
 	if err := utils.DecodeStrictJSON(revision.DefinitionJSON, &definition); err != nil {
 		return nil, nil, fmt.Errorf("skill.definition_decode_failed: %w", err)
 	}
+	if err := s.checkCoverageSource(ctx, in.TenantUUID, in.DraftUUID, definition); err != nil {
+		return nil, nil, err
+	}
 	check := DependencyCheckInput{TenantUUID: in.TenantUUID, Stage: DependencyPublish, Definition: definition}
 	if target, _ := nestedManifestMap(definition, "executor")["capability_id"].(string); spu.IsTarget(target) {
 		draft, err := s.repo.GetDraft(ctx, in.TenantUUID, in.DraftUUID)
@@ -322,6 +329,9 @@ func validatePowerXDefinition(definition map[string]any) error {
 	}
 	if strings.TrimSpace(toString(definition["schema"])) != SkillDefinitionSchemaV2 {
 		return errors.New("skill.definition_schema_invalid")
+	}
+	if err := checkRevisionCoverage(definition, false); err != nil {
+		return err
 	}
 	executor, ok := definition["executor"].(map[string]any)
 	if !ok {

@@ -137,16 +137,9 @@ func (s *Service) settingsCatalog(ctx context.Context, capabilityID, operation s
 		}
 	}
 	models, err := s.settings.ModelsForTenant(ctx, env, &tenant, "llm", provider, app, baseURL)
+	items, err := s.settingsTextCandidates(ctx, tenant, env, provider, app, models, err)
 	if err != nil {
 		return nil, err
-	}
-	items := make([]SettingsCatalogModel, 0, len(models))
-	for _, model := range models {
-		key := provider + "/" + model
-		if app != "" {
-			key = provider + "/" + app + ":" + model
-		}
-		items = append(items, SettingsCatalogModel{ModelKey: key, Provider: provider, Model: model, Label: model})
 	}
 	return map[string]any{"result": SettingsModelCatalog{ContractVersion: 1, CatalogKind: "ai_settings", Env: env, Modality: "llm", Provider: provider, App: app, Items: items}}, nil
 }

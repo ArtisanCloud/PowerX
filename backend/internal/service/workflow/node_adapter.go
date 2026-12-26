@@ -57,6 +57,7 @@ type NodeExecutionContext struct {
 
 // NodeResult is the normalized result emitted by every adapter.
 type NodeResult struct {
+	Skipped          bool
 	Status           string
 	Output           map[string]any
 	Decision         string

@@ -140,7 +140,7 @@ func BootstrapApp(ctx context.Context, cfg *config.Config) (*shared.Deps, error)
 	logger.InfoF(ctx, "[catalog] loaded providers: %d", n)
 
 	// 初始化智能体工具（Agent Tools）
-	err = bootstrap.InitAgentTools(ctx, cfg, db)
+	skillRuntime, err := bootstrap.InitAgentToolsWithRuntime(ctx, cfg, db)
 	if err != nil {
 		logger.ErrorF(ctx, "初始化工具失败: %s", err.Error())
 		return nil, err
@@ -228,6 +228,7 @@ func BootstrapApp(ctx context.Context, cfg *config.Config) (*shared.Deps, error)
 		auditFile.MaxBackups = 0
 	}
 	opts := &shared.DepsOptions{
+		SkillRuntime:             skillRuntime,
 		RuntimeHostRedis:         runtimeHostRedisClient(cacheStore),
 		EnvironmentID:            environmentID,
 		DisableBackgroundWorkers: config.BackgroundWorkersDisabled(cfg),
@@ -254,6 +255,7 @@ func BootstrapApp(ctx context.Context, cfg *config.Config) (*shared.Deps, error)
 			BatchSize: 200, BatchWait: 150 * time.Millisecond, MaxPayloadSize: 16 * 1024,
 		},
 		AuditPersistToDB:         cfg.Audit.PersistToDB,
+		FullInvocationAudit:      cfg.LogConfig.InvocationAudit == "full",
 		AuditEnableGORMCallbacks: cfg.Audit.EnableGORMCallbacks,
 		AuditFileSink: auditsvc.FileSinkOptions{
 			RetentionManaged: cfg.StorageGovernance.LifecycleEnabled && cfg.StorageGovernance.ManageNativeRetention,

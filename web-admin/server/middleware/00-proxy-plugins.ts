@@ -164,7 +164,7 @@ export default defineEventHandler(async (event) => {
     let html = await resp.text();
     if (!html.includes("/powerx-bridge-client.js")) {
       const marker = "</head>";
-      const script = '<script src="/powerx-bridge-client.js?v=2"></script>';
+      const script = '<script src="/powerx-bridge-client.js?v=2.1"></script>';
       if (html.includes(marker)) {
         html = html.replace(marker, `${script}${marker}`);
       } else {

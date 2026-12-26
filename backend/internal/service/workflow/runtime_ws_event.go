@@ -66,7 +66,7 @@ func workflowRuntimeInstancePayload(instance *modelworkflow.WorkflowInstance, st
 		"completed_at":        instance.CompletedAt,
 		"last_transition_at":  instance.LastTransitionAt,
 		"input_context":       runtimeJSONToInterface(instance.InputContext),
-		"runtime_context":     runtimeJSONToInterface(instance.RuntimeContext),
+		"runtime_context":     PublicRuntimeContext(instance.RuntimeContext),
 		"output_context":      runtimeJSONToInterface(instance.OutputContext),
 		"tags":                runtimeJSONToStringMap(instance.Tags),
 		"agent_uuid":          instance.AgentUUID,
@@ -107,6 +107,17 @@ func workflowRuntimeInstancePayload(instance *modelworkflow.WorkflowInstance, st
 	}
 	out["steps"] = stepItems
 	return out
+}
+
+// PublicRuntimeContext keeps internal execution references out of API and WS projections.
+func PublicRuntimeContext(data datatypes.JSON) any {
+	value := runtimeJSONToInterface(data)
+	if fields, ok := value.(map[string]any); ok {
+		delete(fields, "skill_member")
+		delete(fields, "skill_env")
+		delete(fields, "skill_inputs")
+	}
+	return value
 }
 
 func runtimeJSONToInterface(data datatypes.JSON) any {

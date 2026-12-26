@@ -40,9 +40,18 @@ import (
 	"time"
 )
 
+// InitAgentTools preserves the standalone Agent entry point.
 func InitAgentTools(ctx context.Context, appConfig *appcfg.Config, db *gorm.DB) error {
+	_, err := InitAgentToolsWithRuntime(ctx, appConfig, db)
+	return err
+}
+
+// InitAgentToolsWithRuntime returns the very same published-revision runtime
+// installed on the Agent manager. Workflow must not assemble a second executor.
+func InitAgentToolsWithRuntime(ctx context.Context, appConfig *appcfg.Config, db *gorm.DB) (*skillsvc.DefinitionInvokeService, error) {
+	var definitionRun *skillsvc.DefinitionInvokeService
 	if appConfig == nil {
-		return errors.New("app config is required")
+		return nil, errors.New("app config is required")
 	}
 	cfg := &appConfig.Agent
 	logCfg := &appConfig.LogConfig
@@ -54,7 +63,7 @@ func InitAgentTools(ctx context.Context, appConfig *appcfg.Config, db *gorm.DB) 
 	// 新建一个Agent实例
 	a, err := factory.NewAgentClient(ctx, cfg)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// AgentMeta信息
 	m := &schemas.AgentMeta{}
@@ -62,12 +71,12 @@ func InitAgentTools(ctx context.Context, appConfig *appcfg.Config, db *gorm.DB) 
 	// 注册System Agent
 	err = gAgentManager.Register(config.AgentSysKey, a, m)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	// 注册的CRM Agent，兜底走 base_flow（你已有）
 	if err = gAgentManager.SetDefaultAgent(config.AgentSysKey, config.BaseFlowKey); err != nil {
-		return fmt.Errorf("SetDefaultAgent failed: %w", err)
+		return nil, fmt.Errorf("SetDefaultAgent failed: %w", err)
 	}
 	gAgentManager.SetDebugTraceConfig(resolveAgentDebugTraceConfig(cfg, logCfg))
 	gAgentManager.SetContextOptimizerConfig(resolveContextOptimizerConfig(cfg))
@@ -75,14 +84,14 @@ func InitAgentTools(ctx context.Context, appConfig *appcfg.Config, db *gorm.DB) 
 
 	// 2) ✨ 先注册内置 handlers（core.debug.* / core.response.format）
 	if err := RegisterBuiltinHandlers(); err != nil {
-		return fmt.Errorf("RegisterBuiltinHandlers failed: %w", err)
+		return nil, fmt.Errorf("RegisterBuiltinHandlers failed: %w", err)
 	}
 
 	// 注册一个意图识别的Agent，加载blueprint的意图识别配置
 	// * 注意，一定要先注册agent，然后在注册agent的意图识别
 	err = RegisterIntentsForAgent(config.AgentSysKey, cfg.FlowSpec.BusinessDir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	// 从数据库加载已发布 skill/tooling 候选，并在内存中缓存用于 LLM tool-calling。
@@ -145,7 +154,7 @@ func InitAgentTools(ctx context.Context, appConfig *appcfg.Config, db *gorm.DB) 
 		})
 		authzSvc := agentauthz.NewService(db)
 		runtimeEnv := firstNonEmptyString(strings.TrimSpace(os.Getenv("POWERX_ENV")), "dev")
-		definitionRun := skillsvc.NewDefinitionInvokeService(
+		definitionRun = skillsvc.NewDefinitionInvokeService(
 			definitionRepo,
 			newDefinitionManifestExecutor(db, runtimeEnv, capInvoker, authzSvc),
 			nil,
@@ -215,7 +224,7 @@ func InitAgentTools(ctx context.Context, appConfig *appcfg.Config, db *gorm.DB) 
 	// 向量器（OpenAI/Ollama 任选其一）
 	vec, err := intent2.NewVectorizerFromConfig(cfg.IntentRecognizer.Embedding)
 	if err != nil {
-		return fmt.Errorf("init vectorizer: %w", err)
+		return nil, fmt.Errorf("init vectorizer: %w", err)
 	}
 	//diagEmbedding(ctx, vec)
 
@@ -260,7 +269,7 @@ func InitAgentTools(ctx context.Context, appConfig *appcfg.Config, db *gorm.DB) 
 	// 接线 DB RunLogger → Manager
 	WireAgentRunLogger(db)
 
-	return err
+	return definitionRun, err
 }
 
 func enrichSkillContext(ctxMap map[string]any, in agent.SkillInvokeInput) map[string]any {

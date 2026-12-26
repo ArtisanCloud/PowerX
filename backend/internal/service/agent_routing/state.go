@@ -8,6 +8,7 @@ import (
 	"time"
 
 	spu "github.com/ArtisanCloud/PowerX/internal/contract/spustatus"
+	q "github.com/ArtisanCloud/PowerX/pkg/corex/agent/requirements"
 	r "github.com/ArtisanCloud/PowerX/pkg/corex/agent/routing"
 	m "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/agent"
 	"github.com/google/uuid"
@@ -33,6 +34,7 @@ type Event struct {
 }
 
 type storedReceipt struct {
+	Checked *q.CheckedStep `json:",omitempty"`
 	Receipt Receipt
 	Public  string
 }

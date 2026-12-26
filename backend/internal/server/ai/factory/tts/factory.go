@@ -4,11 +4,14 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/ArtisanCloud/PowerX/internal/server/ai/drivers/openai"
 	"github.com/ArtisanCloud/PowerX/internal/server/ai/drivers/qwen"
 )
 
 func NewClient(provider string) (Client, error) {
 	switch normalize(provider) {
+	case "openai", "openai_compatible":
+		return openai.NewTTSClient(), nil
 	case "qwen", "dashscope", "tongyi":
 		return qwen.NewTTSClient(), nil
 	default:

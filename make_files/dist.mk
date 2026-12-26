@@ -156,13 +156,15 @@ dist-systemd:
 	echo "[dist] build web-admin"; \
 	if [ "$(NPM_INSTALL)" = "1" ]; then (cd web-admin && npm ci); fi; \
 	rm -rf web-admin/.nuxt-build web-admin/.output; \
-	if [ -f web-admin/.env.prod ]; then \
-		echo "[dist] web-admin env: use web-admin/.env.prod"; \
-		(cd web-admin && set -a && . ./.env.prod && set +a && POWERX_VERSION="$(DIST_VERSION)" POWERX_SOURCE_SHA="$(DIST_SOURCE_COMMIT)" POWERX_BUILD_TIME="$(DIST_BUILD_TIME)" npm run build); \
-	else \
-		echo "[dist] web-admin env: use built-in prod defaults"; \
-		(cd web-admin && POWERX_VERSION="$(DIST_VERSION)" POWERX_SOURCE_SHA="$(DIST_SOURCE_COMMIT)" POWERX_BUILD_TIME="$(DIST_BUILD_TIME)" POWERX_ENV=prod POWERX_BUILD_TARGET=prod POWERX_BACKEND=http://127.0.0.1:8080 WS_UPSTREAM=ws://127.0.0.1:8080/api/ws npm run build); \
-	fi; \
+	(cd web-admin && \
+		if [ -f .env.prod ]; then \
+			echo "[dist] web-admin env: use web-admin/.env.prod"; \
+			set -a && . ./.env.prod && set +a; \
+		else \
+			echo "[dist] web-admin env: use built-in prod defaults"; \
+			export POWERX_BACKEND=http://127.0.0.1:8080; \
+		fi && \
+		POWERX_ENV=prod POWERX_VERSION="$(DIST_VERSION)" POWERX_SOURCE_SHA="$(DIST_SOURCE_COMMIT)" POWERX_BUILD_TIME="$(DIST_BUILD_TIME)" npm run build); \
 	cp -R web-admin/.output "$(DIST_OUT_DIR)/web-admin/"; \
 	echo "[dist] copy systemd units"; \
 	cp deploy/powerx/systemd/archives.example.yaml "$(DIST_OUT_DIR)/config/archives.example.yaml"; \

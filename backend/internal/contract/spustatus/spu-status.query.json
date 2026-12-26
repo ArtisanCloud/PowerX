@@ -1,0 +1,17 @@
+{
+  "schema": "powerx.query-policy/v1",
+  "skill": "com.powerx.plugins.ecommerce.spu-status-query",
+  "version": "0.4.16",
+  "target": "com.powerx.plugins.ecommerce.product.spu.status.read",
+  "scope": "authorized",
+  "mode": "exact",
+  "input": "spu_code",
+  "order": [],
+  "filters": [
+    "spu_code:eq"
+  ],
+  "output": [
+    "value"
+  ],
+  "maximum_length": 120
+}

@@ -97,6 +97,8 @@ type Approvals interface {
 }
 
 type Options struct {
+	Usage           UsageLookup
+	Coverage        CoverageProvider
 	Approvals       Approvals
 	Resolver        Resolver
 	ResolverTimeout time.Duration
@@ -161,20 +163,24 @@ type option struct {
 }
 
 type goal struct {
-	CountOnly   bool   `json:",omitempty"`
-	ResumeRoute string `json:",omitempty"`
-	SkillPin    string `json:",omitempty"`
-	Activation  string `json:",omitempty"`
-	ID          string
-	Decision    r.Decision
-	Action      string
-	Pin         pin
-	Object      Object
-	Inputs      map[string]any
-	Evidence    *r.Evidence
-	DependsOn   []int
-	When        string
-	Missing     []string
+	QueryPin        string        `json:",omitempty"`
+	QueryComparison string        `json:",omitempty"`
+	Intake          *intakeRecord `json:",omitempty"`
+	IntakeHash      string        `json:",omitempty"`
+	CountOnly       bool          `json:",omitempty"`
+	ResumeRoute     string        `json:",omitempty"`
+	SkillPin        string        `json:",omitempty"`
+	Activation      string        `json:",omitempty"`
+	ID              string
+	Decision        r.Decision
+	Action          string
+	Pin             pin
+	Object          Object
+	Inputs          map[string]any
+	Evidence        *r.Evidence
+	DependsOn       []int
+	When            string
+	Missing         []string
 }
 
 func stop(outcome, reason string) r.Decision {

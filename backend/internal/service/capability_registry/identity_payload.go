@@ -3,6 +3,7 @@ package capability_registry
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 )
 
 // Only persistence/audit copies are redacted; the typed execution payload
@@ -35,9 +36,15 @@ func redactIdentityTicketPayload(capabilityID string, payload map[string]interfa
 	redact = func(value any) any {
 		switch v := value.(type) {
 		case map[string]interface{}:
+			// 宿主进程的调用记录不保存请求租户的成员、角色或权限快照。
+			if v["schema"] == "powerx.iam.plugin-request-identity/v1" || v["schema"] == "powerx.iam.plugin-ws-identity/v1" {
+				return map[string]interface{}{"schema": v["schema"], "identity_payload_redacted": true}
+			}
 			out := map[string]interface{}{}
 			for k, x := range v {
-				if k == "context_ticket" || k == "ws_revalidation_handle" || k == "invocation_ticket" {
+				// 与 encoding/json 匹配结构体字段的规则一致。
+				if strings.EqualFold(k, "access_token") || strings.EqualFold(k, "context_ticket") ||
+					strings.EqualFold(k, "ws_revalidation_handle") || strings.EqualFold(k, "invocation_ticket") {
 					out[k] = "[REDACTED]"
 				} else {
 					out[k] = redact(x)

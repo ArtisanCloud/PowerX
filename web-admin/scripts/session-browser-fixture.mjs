@@ -13,6 +13,10 @@ if (!existsSync(entry)) throw new Error('Run npm run build before the session br
 
 const pluginId = 'com.powerx.plugins.ai-craft';
 const tenantUuid = 'session-browser-fixture';
+const productRoutes = {
+  collections: '/operations/ai-craft/products/collections',
+  config: '/operations/ai-craft/products/config',
+};
 const token = () => `header.${Buffer.from(JSON.stringify({ tid: tenantUuid, exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url')}.fixture`;
 const requests = [];
 let rejectDocuments = false;
@@ -26,13 +30,15 @@ const context = {
 };
 const pluginHtml = `<!doctype html><html><head><meta charset="utf-8"></head><body>
 <main data-testid="plugin-ready">Session fixture</main>
+<a data-powerx-host-navigation href="/_p/${pluginId}/admin${productRoutes.collections}">Business Catalog</a>
+<a data-powerx-host-navigation href="/_p/${pluginId}/admin${productRoutes.config}">Shopify Catalog</a>
 <script>
 addEventListener('DOMContentLoaded', function () {
   var client = window.PowerXBridgeClient;
   if (!client || client.protocolVersion !== 2) throw new Error('Missing injected v2 client');
   client.setNavigator(function (path, request) {
     if (request.signal.aborted) throw new Error('Cancelled navigation');
-    history.pushState(null, '', path);
+    history.replaceState(null, '', path);
   });
   client.onAuthToken(async function (payload) {
     if (payload.type === 'auth-cleared') { document.body.dataset.auth = 'cleared'; return; }
@@ -90,6 +96,10 @@ const backend = createServer(async (request, response) => {
   } else if (url.pathname.endsWith('/admin/menus')) {
     json(response, 200, { data: { categories: [{ id: 'fixture', title: 'Session fixture', order: 1, origin: 'plugin', children: [
       { id: `plugin:${pluginId}:tracks`, title: 'Tracks', path: '/operations/ai-craft/tracks', origin: 'plugin', visible: true },
+      ...Object.entries(productRoutes).map(([key, path]) => ({
+        id: `plugin:${pluginId}:${key}`, path: `/_p/${pluginId}/admin${path}`, origin: 'plugin', visible: true,
+        title: key === 'collections' ? 'Business Catalog' : 'Shopify Catalog',
+      })),
     ] }] } });
   } else {
     json(response, 200, { data: { items: [], total: 0 } });

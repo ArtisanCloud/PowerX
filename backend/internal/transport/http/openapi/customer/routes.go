@@ -62,8 +62,9 @@ type authRequest struct {
 	// AppID 是客户端应用（小程序）ID；channel 为小程序平台时必填，Core 据此在注册表中找到凭证并校验插件授权。
 	AppID      string `json:"app_id"`
 	Credential struct {
-		Type  string `json:"type" binding:"required"`
-		Value string `json:"value" binding:"required"`
+		Type       string `json:"type" binding:"required"`
+		Value      string `json:"value" binding:"required"`
+		Identifier string `json:"identifier,omitempty"`
 	} `json:"credential"`
 }
 
@@ -97,14 +98,30 @@ func (h *handler) issue(c *gin.Context, register bool) {
 		respondMembershipError(c, err)
 		return
 	}
-	if err = h.auth.AllowAttempt(c.Request.Context(), tenantUUID, claims.PluginID, req.Channel, req.Credential.Value, c.ClientIP()); err != nil {
-		h.auth.RecordAttempt(c.Request.Context(), tenantUUID, claims.PluginID, req.Channel, req.Credential.Value, c.ClientIP(), capability, "CUSTOMER_FORBIDDEN", false)
+	// Password attempts are rate limited and audited by login identifier.
+	auditIdentifier := req.Credential.Value
+	passwordLogin := req.Channel == customersvc.EmailPasswordChannel
+	if passwordLogin || req.Credential.Type == customersvc.EmailPasswordChannel || req.Credential.Identifier != "" {
+		if !passwordLogin || register || req.Credential.Type != customersvc.EmailPasswordChannel || req.AppID != "" {
+			respondError(c, http.StatusBadRequest, "CUSTOMER_INVALID_ARGUMENT", customersvc.ErrCustomerCredentialInvalid)
+			return
+		}
+		auditIdentifier = strings.ToLower(strings.TrimSpace(req.Credential.Identifier))
+		if auditIdentifier == "" {
+			respondError(c, http.StatusBadRequest, "CUSTOMER_INVALID_ARGUMENT", customersvc.ErrCustomerCredentialInvalid)
+			return
+		}
+	}
+	if err = h.auth.AllowAttempt(c.Request.Context(), tenantUUID, claims.PluginID, req.Channel, auditIdentifier, c.ClientIP()); err != nil {
+		h.auth.RecordAttempt(c.Request.Context(), tenantUUID, claims.PluginID, req.Channel, auditIdentifier, c.ClientIP(), capability, "CUSTOMER_FORBIDDEN", false)
 		respondMembershipError(c, err)
 		return
 	}
 	var pair customersvc.TokenPair
 	var membership customersvc.Membership
 	switch {
+	case passwordLogin:
+		pair, membership, err = h.auth.LoginEmailPassword(c.Request.Context(), tenantUUID, auditIdentifier, req.Credential.Value)
 	case req.Channel == customersvc.ShopifyStorefrontChannel && req.Credential.Type == "shopify_customer_access_token":
 		if register {
 			pair, membership, err = h.auth.RegisterShopify(c.Request.Context(), tenantUUID, req.Credential.Value)
@@ -126,11 +143,11 @@ func (h *handler) issue(c *gin.Context, register bool) {
 		return
 	}
 	if err != nil {
-		h.auth.RecordAttempt(c.Request.Context(), tenantUUID, claims.PluginID, req.Channel, req.Credential.Value, c.ClientIP(), capability, "CUSTOMER_CREDENTIAL_INVALID", false)
+		h.auth.RecordAttempt(c.Request.Context(), tenantUUID, claims.PluginID, req.Channel, auditIdentifier, c.ClientIP(), capability, "CUSTOMER_CREDENTIAL_INVALID", false)
 		respondAuthError(c, err)
 		return
 	}
-	h.auth.RecordAttempt(c.Request.Context(), tenantUUID, claims.PluginID, req.Channel, req.Credential.Value, c.ClientIP(), capability, "", true)
+	h.auth.RecordAttempt(c.Request.Context(), tenantUUID, claims.PluginID, req.Channel, auditIdentifier, c.ClientIP(), capability, "", true)
 	// phone_verified 供插件决定是否引导客户完成手机号认证。
 	phoneVerified, err := h.auth.PhoneVerified(c.Request.Context(), membership.CustomerUUID)
 	if err != nil {

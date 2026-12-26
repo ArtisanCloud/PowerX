@@ -1,7 +1,6 @@
 package ai
 
 import (
-	"sort"
 	"strings"
 
 	"github.com/ArtisanCloud/PowerX/internal/server/agent/catalog"
@@ -121,61 +120,4 @@ func matchingTextCapabilities(modalities map[string]catalog.ModalityManifest, id
 		}
 	}
 	return capabilities, registered
-}
-
-// textCatalogModels 包含有文本生成声明的模型；app 条目保留 app:model，避免跨应用混淆。
-func textCatalogModels(reg *catalog.Registry, provider string) []catalog.ModelManifest {
-	if reg == nil {
-		return nil
-	}
-	manifest, ok := reg.Manifest(provider)
-	if !ok {
-		return nil
-	}
-	var result []catalog.ModelManifest
-	appendModels := func(app string, modalities map[string]catalog.ModalityManifest) {
-		merged := map[string]catalog.ModelManifest{}
-		keys := make([]string, 0, len(modalities))
-		for key := range modalities {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		for _, modality := range keys {
-			entry := modalities[modality]
-			for _, model := range entry.Models {
-				capabilities := declaredModelCapabilities(modality, model)
-				if strings.TrimSpace(model.ID) == "" {
-					continue
-				}
-				model.ID = strings.TrimSpace(model.ID)
-				key := strings.ToLower(model.ID)
-				previous, found := merged[key]
-				if found {
-					capabilities = appendUniqueCapabilities(previous.Capabilities, capabilities...)
-				}
-				if !found || modality == string(contract.ModLLM) {
-					model.Capabilities = capabilities
-					merged[key] = model
-				} else {
-					previous.Capabilities = capabilities
-					merged[key] = previous
-				}
-			}
-		}
-		for _, model := range merged {
-			if !declaresTextGeneration(model.Capabilities) {
-				continue
-			}
-			if app != "" {
-				model.ID = app + ":" + model.ID
-			}
-			result = append(result, model)
-		}
-	}
-	appendModels("", manifest.Modalities)
-	for app, entry := range manifest.Apps {
-		appendModels(app, entry.Modalities)
-	}
-	sort.Slice(result, func(i, j int) bool { return strings.ToLower(result[i].ID) < strings.ToLower(result[j].ID) })
-	return result
 }

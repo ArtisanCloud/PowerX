@@ -1,0 +1,25 @@
+{
+  "case": "S1.followup",
+  "text": "找出超过 7 天未跟进的 VIP，战略客户按合同周期执行，按预计流失损失排序，通知负责人",
+  "revision": {
+    "schema": "powerx.requirements/v1", "task": "followup", "revision": 1, "source": "s1.followup",
+    "items": [
+      {"id":"vip","quote":"VIP","term":"customers.segment","unit":"enum","value":"vip","required":true},
+      {"id":"idle","quote":"超过 7 天未跟进","term":"customers.idle_gt","unit":"day","value":"7","required":true,"depends_on":["vip"]},
+      {"id":"policy","quote":"战略客户按合同周期","term":"customers.policy","unit":"enum","value":"contract_first","required":true,"depends_on":["vip"]},
+      {"id":"loss","quote":"按预计流失损失排序","term":"risk.loss_rank","unit":"enum","value":"desc","required":true,"depends_on":["idle","policy"]},
+      {"id":"notify","quote":"通知负责人","term":"sales.notify","unit":"enum","value":"owner","required":true,"depends_on":["idle","policy","loss"]}
+    ]
+  },
+  "snapshot": "customers",
+  "expected": {
+    "required_covered": false,
+    "items": {
+      "vip": ["ready","matched","L0"],
+      "idle": ["ready","matched","L0"],
+      "policy": ["blocked","missing_data",""],
+      "loss": ["needs_extension","missing_consumer","L5"],
+      "notify": ["blocked","dependency","L0"]
+    }
+  }
+}

@@ -628,3 +628,33 @@ func TestBusinessRuntimeTraceFollowsHistoryWithoutRawInput(t *testing.T) {
 	require.EqualValues(t, 1, f.reads.Load())
 	require.Zero(t, f.writes.Load())
 }
+
+func TestT007EngineSessionRevision(t *testing.T) {
+	f, ctx := routeRuntime(t)
+	var task uuid.UUID
+	for i, text := range []string{"列出最近更新的前 10 件商品", "只要已发布的", "改成按销量排序", "算了，取消销量排序"} {
+		if i > 0 {
+			f.run.ID, f.run.Message = uuid.New(), uuid.New()
+			ctx = f.context(context.Background())
+			f.run, _ = businessRun(ctx)
+		}
+		sink := &serviceSessionFinalSink{}
+		require.NoError(t, f.engine.Run(ctx, text, nil, "", sink))
+		reply, err := sink.result()
+		require.NoError(t, err)
+		var row m.RoutingPlan
+		require.NoError(t, f.db.Where("run_uuid=?", f.run.ID).Take(&row).Error)
+		record, err := f.router.Requirements(ctx, f.run, row.UUID)
+		require.NoError(t, err)
+		require.EqualValues(t, i+1, record.Revision)
+		if i == 0 {
+			task = record.Task
+		} else {
+			require.Equal(t, task, record.Task)
+			require.Contains(t, reply, "调整")
+			require.NotContains(t, reply, "routing.")
+		}
+	}
+	require.EqualValues(t, 1, f.selections.Load())
+	require.Zero(t, f.reads.Load()+f.writes.Load())
+}

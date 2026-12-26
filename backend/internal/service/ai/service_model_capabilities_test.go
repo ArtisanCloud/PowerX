@@ -81,18 +81,18 @@ func TestTextModelProfileUsesDeclaredModalityAndRejectsMisclassifiedMedia(t *tes
 }
 
 func TestTextCatalogPreservesApplicationsAndMergesDeclaredCapabilities(t *testing.T) {
-	items := textCatalogModels(modelCapabilityFixture(t), "fixture-alias")
-	models := map[string]catalog.ModelManifest{}
-	for _, item := range items {
-		require.NotContains(t, models, item.ID)
-		models[item.ID] = item
+	reg := modelCapabilityFixture(t)
+	for id, expected := range map[string][]string{
+		"studio:app-text":     {"text_generation"},
+		"studio:app-audio":    nil,
+		"media:shared-app-id": nil,
+		"shared-multimodal":   {"text_generation", "image_generation"},
+		"declared-vision":     {"text_generation", "image_understanding"},
+	} {
+		caps, text := textModelProfileCapabilities(reg, dbModelProfileView{Modality: "llm", Provider: "fixture-alias", Model: id})
+		require.Equal(t, len(expected) > 0, text, id)
+		require.ElementsMatch(t, expected, caps, id)
 	}
-	require.Contains(t, models, "studio:app-text")
-	require.NotContains(t, models, "app-text")
-	require.NotContains(t, models, "studio:app-audio")
-	require.NotContains(t, models, "media:shared-app-id")
-	require.ElementsMatch(t, []string{"text_generation", "image_generation"}, models["shared-multimodal"].Capabilities)
-	require.ElementsMatch(t, []string{"text_generation", "image_understanding"}, models["declared-vision"].Capabilities)
 }
 
 func TestExistingVisionCatalogKeepsTextGenerationDeclarations(t *testing.T) {
@@ -135,6 +135,7 @@ func TestListLLMModelsReturnsDeclaredMetadataAndScopedProfiles(t *testing.T) {
 	require.NoError(t, db.Create(&dbmodel.AIProviderCredential{Env: "dev", TenantUUID: &tenant, Name: "test", Provider: "fixture-alias", Data: datatypes.JSONMap{"api_key": "synthetic-only"}}).Error)
 	for _, profile := range []dbmodel.AIModelProfile{
 		{Env: "dev", Modality: "llm", Provider: "fixture", Model: "neutral-text", Label: "Global"},
+		{Env: "dev", Modality: "llm", Provider: "fixture", Model: "global-only"},
 		{Env: "dev", TenantUUID: &tenant, Modality: "llm", Provider: "fixture-alias", Model: "neutral-text", Label: "Tenant", Defaults: datatypes.JSONMap{"temperature": 0.2}},
 		{Env: "dev", TenantUUID: &tenant, Modality: "llm", Provider: "fixture", Model: "studio:app-audio"},
 		{Env: "dev", TenantUUID: &tenant, Modality: "llm", Provider: "fixture", Model: "declared-vision"},
@@ -160,10 +161,9 @@ func TestListLLMModelsReturnsDeclaredMetadataAndScopedProfiles(t *testing.T) {
 	require.Equal(t, "tenant_profile", byID["neutral-text"].Source)
 	require.Equal(t, json.Number("0.2"), byID["neutral-text"].Defaults["temperature"])
 	require.Equal(t, "tenant_profile", byID["custom-model"].Source)
-	require.Equal(t, "provider_catalog", byID["studio:app-text"].Source)
-	require.False(t, byID["studio:app-text"].ProfileConfigured)
+	require.NotContains(t, byID, "studio:app-text", "driver metadata is not a tenant model")
 	require.ElementsMatch(t, []string{"text_generation", "image_understanding"}, byID["declared-vision"].Capabilities)
-	for _, excluded := range []string{"studio:app-audio", "neutral-b", "neutral-c", "private-other-tenant", "private-other-env"} {
+	for _, excluded := range []string{"global-only", "studio:app-audio", "neutral-b", "neutral-c", "private-other-tenant", "private-other-env"} {
 		require.NotContains(t, byID, excluded)
 	}
 	encoded, err := json.Marshal(items)

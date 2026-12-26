@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,7 +16,6 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 type Plan struct {
@@ -36,6 +36,10 @@ type resolvingKey struct{}
 // Plan returns handled=false exclusively for a legacy, unbound agent with no
 // explicit business action. A broken/disabled binding must never fall through.
 func (o *Router) Plan(ctx context.Context, run Run, req Request, choose Selector) (*Plan, bool, error) {
+	return o.plan(ctx, run, req, choose, false)
+}
+
+func (o *Router) plan(ctx context.Context, run Run, req Request, choose Selector, session bool) (*Plan, bool, error) {
 	if ctx.Value(resolvingKey{}) != nil {
 		return nil, true, ErrDenied
 	}
@@ -56,18 +60,31 @@ func (o *Router) Plan(ctx context.Context, run Run, req Request, choose Selector
 		SnapshotUUID: run.Snapshot, Subject: run.Subject, AgentUUID: run.Agent, SessionUUID: run.Session,
 		MessageUUID: run.Message, Deadline: run.Deadline.UTC(), RequestHash: hash, Status: "planning"}
 	row.UUID = uuid.New()
-	claimed := o.registry.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(row)
-	if claimed.Error != nil {
-		return nil, true, claimed.Error
-	}
-	if claimed.RowsAffected != 1 {
+	var record *intakeRecord
+	err = o.registry.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var claimErr error
+		record, claimErr = claimIntake(ctx, tx, run, req, row, session)
+		return claimErr
+	})
+	if errors.Is(err, ErrConflict) {
 		existing, goals, err := loadPlan(o.registry.db.WithContext(ctx), run)
-		if err != nil || existing.RequestHash != hash {
+		if err != nil || existing.RequestHash != hash || (goals[0].Intake != nil && goals[0].Intake.ActorHash != actorHash(ctx, run)) {
 			return nil, true, ErrConflict
 		}
 		return describe(existing.UUID, goals), true, nil
 	}
-	goals := o.decide(ctx, run, req, choose, packages, row.ID)
+	if err != nil {
+		return nil, true, err
+	}
+	goals := o.decide(ctx, run, req, choose, packages, row.ID, record)
+	hash, err = digest(record)
+	if err != nil || len(goals) == 0 {
+		return nil, true, ErrDependency
+	}
+	goals[0].Intake = record
+	for n := range goals {
+		goals[n].IntakeHash = hash
+	}
 	raw, err := json.Marshal(goals)
 	if err != nil {
 		return nil, true, ErrDependency
@@ -111,15 +128,20 @@ func loadPlan(db *gorm.DB, run Run) (*m.RoutingPlan, []goal, error) {
 	var row m.RoutingPlan
 	var goals []goal
 	if err := planQuery(db, run).Where("status = ?", "ready").Take(&row).Error; err != nil ||
-		json.Unmarshal(row.Goals, &goals) != nil || len(goals) == 0 {
+		json.Unmarshal(row.Goals, &goals) != nil || len(goals) == 0 || !validIntake(&row, goals) {
 		return nil, nil, ErrDenied
 	}
 	return &row, goals, nil
 }
 
-func (o *Router) decide(ctx context.Context, run Run, req Request, choose Selector, packages []boundPackage, planID uint64) []goal {
+func (o *Router) decide(ctx context.Context, run Run, req Request, choose Selector, packages []boundPackage, planID uint64, record *intakeRecord) []goal {
 	only := func(outcome, reason string) []goal {
+		record.Coverage = unmatchedCoverage(run, record, outcome)
 		return []goal{{ID: "goal_01", Decision: stop(outcome, reason)}}
+	}
+	// Only an explicit revision of a verified prior request may be rebound.
+	if (record.Kind == "edit" && record.priorRank == nil) || record.Kind == "unresolved" {
+		return only("clarify", "requirement_revision")
 	}
 	if len(packages) == 0 {
 		return only("blocked", "unavailable")
@@ -132,13 +154,31 @@ func (o *Router) decide(ctx context.Context, run Run, req Request, choose Select
 		}
 	}
 	options, denied := o.candidates(ctx, run, packages, action)
+	recheck := record.Kind == "recheck"
+	if recheck {
+		// 核对问句只向选择器开放直接只读路由，不能调用写入或动态决策。
+		options = slices.DeleteFunc(options, func(opt option) bool { return !resumableRead(opt) })
+		if len(options) == 0 {
+			return only("clarify", "requirement_revision")
+		}
+	}
 	if len(options) == 0 {
 		if denied || req.Action != nil {
 			return only("blocked", "unavailable")
 		}
 		return only("no_match", "no_candidate")
 	}
-	proposals, err := o.continueRead(ctx, run, req, options, planID)
+	proposals, ranking := productRanking(record, req.Text, options)
+	if !ranking && record.Kind == "new" && visibleSales.MatchString(strings.TrimSpace(req.Text)) && hasListPackage(packages) {
+		return only("blocked", "unavailable")
+	}
+	if !ranking && (record.Kind == "edit" || record.priorRank != nil && bareConsent.MatchString(strings.TrimSpace(req.Text))) {
+		return only("clarify", "requirement_revision")
+	}
+	var err error
+	if record.Kind == "answer" {
+		proposals, err = o.continueRead(ctx, run, req, options, planID)
+	}
 	continued := len(proposals) != 0
 	if !continued && err == nil {
 		proposals, err = o.proposals(ctx, req, options, choose)
@@ -165,6 +205,11 @@ func (o *Router) decide(ctx context.Context, run Run, req Request, choose Select
 			counts[available[p.Routes[0]].group]++
 		}
 	}
+	coverage, err := o.bindCoverage(ctx, run, req, record, proposals, available, ranking)
+	if err != nil {
+		return only("blocked", "unavailable")
+	}
+	record.Coverage = coverage
 	budget := o.options.MaxResolvers
 	goals := make([]goal, len(proposals))
 	for i, p := range proposals {
@@ -186,6 +231,25 @@ func (o *Router) decide(ctx context.Context, run Run, req Request, choose Select
 			continue
 		}
 		g.Pin, g.Inputs, g.Activation = opt.binding.pin, p.Inputs, opt.activation
+		if coverage != nil {
+			if !coverage.Steps[i].Allowed {
+				reason := coverageReason(coverage, i)
+				if ranking && record.Kind == "new" {
+					reason = "spu_list_unsupported"
+				}
+				g.Decision = stop("blocked", reason)
+				continue
+			}
+			for _, dep := range g.DependsOn {
+				if goals[dep].Decision.Outcome != "selected" {
+					g.Decision = stop("blocked", "unavailable")
+					break
+				}
+			}
+			if g.Decision.Outcome != "" {
+				continue
+			}
+		}
 		text := req.Text
 		if continued && opt.def.Target.ID == spu.Read {
 			// Check the literal in the user's reply. The optional field prefix
@@ -193,7 +257,7 @@ func (o *Router) decide(ctx context.Context, run Run, req Request, choose Select
 			text, _ = clarificationLiteral(strings.TrimSpace(text), "spu_code")
 		}
 		g.Decision = o.selectGoal(ctx, run, opt, g, &budget, text)
-		if continued && g.Decision.Outcome == "selected" && !simpleRead(g.Decision.Policy) {
+		if (continued || recheck) && g.Decision.Outcome == "selected" && !simpleRead(g.Decision.Policy) {
 			g.Decision = stop("blocked", "policy_invalid")
 		}
 		if action == "" && len(goals) == 1 && g.Decision.Outcome == "clarify" && len(g.Missing) == 1 && resumableRead(opt) {
@@ -204,18 +268,13 @@ func (o *Router) decide(ctx context.Context, run Run, req Request, choose Select
 }
 
 func (o *Router) selectGoal(ctx context.Context, run Run, opt option, g *goal, budget *int, text string) r.Decision {
-	if opt.def.Target.ID == spu.ListRead {
-		if reason := listInputs(g, text); reason != "" {
+	if spu.IsTarget(opt.def.Target.ID) {
+		switch reason := checkQuery(opt, g, text); reason {
+		case "":
+		case "spu_code_required":
+			return stop("clarify", reason)
+		default:
 			return stop("blocked", reason)
-		}
-	}
-	if opt.def.Target.ID == spu.Read {
-		code, provided := g.Inputs["spu_code"]
-		input, ok := code.(string)
-		if !provided || (ok && (!spu.ValidCode(input) || (g.Action == "" && !spu.Mentioned(text, input)))) {
-			g.Inputs = map[string]any{}
-			g.Missing = []string{"spu_code"}
-			return stop("clarify", "spu_code_required")
 		}
 	}
 	missing, err := validateInputs(opt.Fields, g.Inputs)

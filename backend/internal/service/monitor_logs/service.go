@@ -4,10 +4,13 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/ArtisanCloud/PowerX/config"
+	capmetrics "github.com/ArtisanCloud/PowerX/internal/observability/metrics"
+	"github.com/ArtisanCloud/PowerX/pkg/utils/logger"
 	"gorm.io/gorm"
 )
 
@@ -27,6 +30,8 @@ func NewService(db *gorm.DB) *Service {
 	providers[DriverLoki] = NewLokiProvider(cfg)
 	providers[DriverFile] = NewFileProvider(cfg)
 	providers[DriverStdio] = NewStdioProvider(cfg)
+	providers[DriverJournald] = JournalProvider{}
+	providers[DriverOTLP] = &StdioProvider{otlp: true}
 
 	return &Service{
 		driver:    driver,
@@ -42,9 +47,13 @@ func (s *Service) GetConfig() (ConfigView, error) {
 		return ConfigView{}, err
 	}
 	cfg := p.Config()
+	cfg.Invocations = capmetrics.ProcessInvocations.Snapshot()
+	cfg.OTLPDelivery = logger.OTLPDeliveryStatus()
 	cfg.OutputChannels = outputChannelsFromConfig(s.cfg)
 	return cfg, nil
 }
+
+func (s *Service) DefaultDriver() Driver { return s.driver }
 
 func (s *Service) Query(req QueryRequest) (QueryResult, error) {
 	p, err := s.currentProvider()
@@ -130,6 +139,10 @@ func (s *Service) providerByDriver(driver Driver) (Provider, error) {
 	if s == nil {
 		return nil, fmt.Errorf("monitor logs service is nil")
 	}
+	explicit := s.cfg != nil && len(s.cfg.LogConfig.Drivers) > 0
+	if (explicit || driver == DriverJournald || driver == DriverOTLP) && !slices.Contains(outputChannelsFromConfig(s.cfg), driver) {
+		return nil, fmt.Errorf("log driver %s is disabled", driver)
+	}
 	p := s.providers[driver]
 	if p == nil {
 		return nil, fmt.Errorf("monitor logs provider unavailable for driver=%s", driver)
@@ -138,6 +151,9 @@ func (s *Service) providerByDriver(driver Driver) (Provider, error) {
 }
 
 func detectDriver(cfg *config.Config) Driver {
+	if cfg != nil && len(cfg.LogConfig.Drivers) > 0 {
+		return outputChannelsFromConfig(cfg)[0]
+	}
 	if cfg != nil && cfg.LogConfig.Loki.Enable {
 		return DriverLoki
 	}
@@ -160,6 +176,15 @@ var getEnv = func(k string) string {
 func outputChannelsFromConfig(cfg *config.Config) []Driver {
 	channels := make([]Driver, 0, 3)
 	if cfg == nil {
+		return channels
+	}
+	if len(cfg.LogConfig.Drivers) > 0 {
+		for _, name := range cfg.LogConfig.Drivers {
+			if name == "stdout" {
+				name = string(DriverStdio)
+			}
+			channels = append(channels, Driver(name))
+		}
 		return channels
 	}
 	if cfg.LogConfig.Console {

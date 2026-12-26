@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/google/uuid"
 	"io"
 	"sort"
 
 	"github.com/ArtisanCloud/PowerX/internal/server/agent/catalog"
 	cap "github.com/ArtisanCloud/PowerX/internal/service/capability_registry"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
+	"github.com/google/uuid"
 )
 
 const MediaCatalogEndpoint = "core://ai/model-catalog"
@@ -114,7 +114,23 @@ func (i *MediaInvoker) InvokeCoreCapability(ctx context.Context, in cap.CoreCapa
 			}
 			seen := map[string]bool{}
 			providers := []map[string]any{}
-			for _, model := range s.ai.mediaRegistry().MediaModels("", "", op.Capability) {
+			models := s.ai.mediaRegistry().MediaModels("", "", op.Capability)
+			// A gateway may have no built-in models. Include only bindings visible in this tenant/environment.
+			if op.Capability != "" && mediaModality(op.Capability) == "" {
+				return nil, MediaError(400, "AI_CAPABILITY_INVALID")
+			}
+			env, configured, err := s.ai.ResolveTenantEnv(ctx, tenant)
+			if err != nil {
+				return nil, err
+			}
+			if configured && env != "" {
+				bound, err := s.ai.settings.BindingModels(ctx, tenant, env, "", "", mediaModality(op.Capability))
+				if err != nil {
+					return nil, err
+				}
+				models = append(models, bound...)
+			}
+			for _, model := range models {
 				if !seen[model.Provider] {
 					seen[model.Provider] = true
 					manifest, _ := s.ai.mediaRegistry().Manifest(model.Provider)

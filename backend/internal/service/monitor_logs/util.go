@@ -249,6 +249,9 @@ func paginate(items []Entry, page, pageSize int) ([]Entry, int) {
 		pageSize = 50
 	}
 	total := len(items)
+	if page-1 > total/pageSize {
+		return []Entry{}, total
+	}
 	start := (page - 1) * pageSize
 	if start >= total {
 		return []Entry{}, total

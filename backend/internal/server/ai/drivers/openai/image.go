@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/ArtisanCloud/PowerX/internal/server/agent/contract"
 	"github.com/ArtisanCloud/PowerX/internal/server/ai/drivers/config"
 	"github.com/ArtisanCloud/PowerX/internal/server/ai/drivers/core"
+	"github.com/ArtisanCloud/PowerX/internal/server/ai/protocol"
 	"github.com/ArtisanCloud/PowerX/pkg/utils/logger"
 )
 
@@ -36,23 +38,6 @@ func (c *imageClient) Health(ctx context.Context) error {
 	return nil
 }
 
-type openAIImageReq struct {
-	Model             string                 `json:"model"`
-	Prompt            string                 `json:"prompt"`
-	Size              string                 `json:"size,omitempty"`
-	Quality           string                 `json:"quality,omitempty"`
-	OutputFormat      string                 `json:"output_format,omitempty"`
-	ResponseFormat    string                 `json:"response_format,omitempty"`
-	N                 int                    `json:"n,omitempty"`
-	Background        string                 `json:"background,omitempty"`
-	OutputCompression *int                   `json:"output_compression,omitempty"`
-	Images            []openAIImageReference `json:"images,omitempty"`
-}
-
-type openAIImageReference struct {
-	URL string `json:"image_url"`
-}
-
 type openAIImageResp struct {
 	Data []struct {
 		B64JSON string `json:"b64_json"`
@@ -67,71 +52,67 @@ type openAIImageResp struct {
 	} `json:"error,omitempty"`
 }
 
-func (c *imageClient) Generate(ctx context.Context, in contract.ImageRequest) (*contract.ImageResponse, error) {
+func (c *imageClient) buildRequest(ctx context.Context, in contract.ImageRequest) (*http.Request, *config.ModelConfig, error) {
 	mc, err := modelConfigFromRuntime(in.Runtime)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if mc == nil {
-		return nil, errors.New("openai image: missing model config")
+		return nil, nil, errors.New("openai image: missing model config")
 	}
 	if strings.TrimSpace(mc.AzureDeployment) != "" {
-		return nil, errors.New("openai image: azure deployment not supported yet")
+		return nil, nil, errors.New("openai image: azure deployment not supported yet")
 	}
 	prompt := strings.TrimSpace(in.Prompt)
 	if prompt == "" {
-		return nil, errors.New("openai image: prompt required")
+		return nil, nil, errors.New("openai image: prompt required")
 	}
 	references, err := prepareImageReferences(in, mc)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	req := openAIImageReq{
-		Model:        strings.TrimSpace(mc.Model),
-		Prompt:       prompt,
-		Size:         strings.TrimSpace(in.Size),
-		Quality:      normalizeImageQuality(strings.TrimSpace(in.Quality), mc.Model),
-		OutputFormat: normalizeImageFormat(strings.TrimSpace(in.Format)),
+	templateID := protocol.Generate
+	if mc.Execution != nil {
+		templateID = mc.Execution.Policy.Select(len(references) > 0)
 	}
-	req.Images = references
-
-	if in.Runtime != nil {
-		if v, ok := in.Runtime["response_format"]; ok {
-			if s, ok2 := v.(string); ok2 {
-				req.ResponseFormat = strings.TrimSpace(s)
-			}
-		}
-		if v, ok := in.Runtime["n"]; ok {
-			if n := intFromRuntime(v); n > 0 {
-				req.N = n
-			}
-		}
-		if v, ok := in.Runtime["background"]; ok {
-			if s, ok2 := v.(string); ok2 {
-				req.Background = strings.TrimSpace(s)
-			}
-		}
-		if v, ok := in.Runtime["output_compression"]; ok {
-			if n := intFromRuntime(v); n >= 0 {
-				req.OutputCompression = &n
-			}
+	tpl, ok := protocol.Lookup(templateID)
+	if !ok || (len(references) == 0 && tpl.Operation != "text_to_image") || (len(references) > 0 && tpl.Operation != "image_edit") {
+		return nil, nil, imageInputError("AI_MODEL_CONFIGURATION_INVALID", "image_protocol")
+	}
+	f := tpl.Fields
+	fields := map[string]any{f.Model: strings.TrimSpace(mc.Model), f.Prompt: prompt}
+	optional := func(key, value string) {
+		if value = strings.TrimSpace(value); value != "" {
+			fields[key] = value
 		}
 	}
-
-	body, err := json.Marshal(req)
-	if err != nil {
-		return nil, err
+	optional(f.Size, in.Size)
+	optional(f.Quality, normalizeImageQuality(in.Quality, mc))
+	optional(f.Format, normalizeImageFormat(in.Format))
+	if n := intFromRuntime(in.Runtime["n"]); n > 0 {
+		fields[f.Count] = n
+	}
+	if v, ok := in.Runtime["background"].(string); ok {
+		optional(f.Background, v)
+	}
+	// Legacy direct callers may set these options. Bound Media v2 requests
+	// must pass their operation's strict parameter schema before reaching us.
+	if v, ok := in.Runtime["response_format"].(string); ok {
+		optional("response_format", v)
+	}
+	if v, ok := in.Runtime["output_compression"]; ok && intFromRuntime(v) >= 0 {
+		fields["output_compression"] = intFromRuntime(v)
 	}
 
 	endpoint, headers, err := buildImageEndpointAndHeaders(mc)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if len(req.Images) > 0 {
+	if len(references) > 0 {
 		path, pathErr := imageEditPath(mc)
 		if pathErr != nil {
-			return nil, pathErr
+			return nil, nil, pathErr
 		}
 		base := strings.TrimRight(mc.Endpoint, "/")
 		if base == "" {
@@ -140,13 +121,51 @@ func (c *imageClient) Generate(ctx context.Context, in contract.ImageRequest) (*
 		endpoint = joinEndpoint(base, path)
 	}
 
-	httpClient := imageHTTPClient(mc)
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	var body io.Reader
+	if tpl.ID == protocol.EditMultipart {
+		var contentType string
+		body, contentType, err = multipartImageEdit(tpl.ImageField, fields, references)
+		if err != nil {
+			return nil, nil, err
+		}
+		headers.Set("Content-Type", contentType)
+	} else {
+		headers.Set("Content-Type", tpl.ContentType)
+		if len(references) > 0 {
+			images := make([]map[string]string, 0, len(references))
+			for _, ref := range references {
+				images = append(images, map[string]string{tpl.ItemField: "data:" + ref.mime + ";base64," + base64.StdEncoding.EncodeToString(ref.data)})
+			}
+			fields[tpl.ImageField] = images
+		}
+		payload, err := json.Marshal(fields)
+		if err != nil {
+			return nil, nil, err
+		}
+		body = bytes.NewReader(payload)
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, tpl.Method, endpoint, body)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	httpReq.Header = headers
 
+	limit := int64(protocol.MaxRequestBytes)
+	if mc.Execution != nil && mc.Execution.MaxRequestBytes > 0 {
+		limit = min(limit, mc.Execution.MaxRequestBytes)
+	}
+	if httpReq.ContentLength > limit {
+		return nil, nil, imageInputError("AI_INPUT_LIMIT_EXCEEDED", "provider_request_bytes_exceeded")
+	}
+	return httpReq, mc, nil
+}
+
+func (c *imageClient) Generate(ctx context.Context, in contract.ImageRequest) (*contract.ImageResponse, error) {
+	httpReq, mc, err := c.buildRequest(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	httpClient := templateHTTPClient(mc)
 	start := time.Now()
 	resp, err := httpClient.Do(httpReq)
 	if err != nil {
@@ -165,21 +184,21 @@ func (c *imageClient) Generate(ctx context.Context, in contract.ImageRequest) (*
 		return nil, core.MediaHTTPError(resp.StatusCode, resp.Header, raw)
 	}
 	if readErr != nil {
-		return nil, imageResponseError("AI_PROVIDER_RESPONSE_INVALID", resp, "read_failed")
+		return nil, templateResponseError("AI_PROVIDER_RESPONSE_INVALID", resp, "read_failed")
 	}
 	if int64(len(raw)) > limit {
-		return nil, imageResponseError("AI_OUTPUT_LIMIT_EXCEEDED", resp, "response_too_large")
+		return nil, templateResponseError("AI_OUTPUT_LIMIT_EXCEEDED", resp, "response_too_large")
 	}
 
 	var out openAIImageResp
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, imageResponseError("AI_PROVIDER_RESPONSE_INVALID", resp, "invalid_json")
+		return nil, templateResponseError("AI_PROVIDER_RESPONSE_INVALID", resp, "invalid_json")
 	}
 	if out.Error != nil {
 		return nil, core.MediaHTTPError(resp.StatusCode, resp.Header, raw)
 	}
 	if len(out.Data) == 0 {
-		return nil, imageResponseError("AI_OUTPUT_INVALID", resp, "empty_images")
+		return nil, templateResponseError("AI_OUTPUT_INVALID", resp, "empty_images")
 	}
 	// GPT Image 的 usage 还包含 input_tokens_details 等嵌套对象；仅转换公共计数。
 	usage := map[string]int{}
@@ -196,7 +215,7 @@ func (c *imageClient) Generate(ctx context.Context, in contract.ImageRequest) (*
 		if strings.TrimSpace(item.B64JSON) != "" {
 			decoded, err := base64.StdEncoding.DecodeString(item.B64JSON)
 			if err != nil {
-				return nil, imageResponseError("AI_OUTPUT_INVALID", resp, "invalid_image_base64")
+				return nil, templateResponseError("AI_OUTPUT_INVALID", resp, "invalid_image_base64")
 			}
 			imgs = append(imgs, decoded)
 		} else if strings.TrimSpace(item.URL) != "" {
@@ -204,13 +223,14 @@ func (c *imageClient) Generate(ctx context.Context, in contract.ImageRequest) (*
 		}
 	}
 	return &contract.ImageResponse{
-		Images:    imgs,
-		ImageURLs: urls,
-		Provider:  strings.TrimSpace(c.rawProvider),
-		Model:     strings.TrimSpace(mc.Model),
-		Usage:     usage,
-		LatencyMS: int(time.Since(start).Milliseconds()),
-		TraceID:   strings.TrimSpace(resp.Header.Get("X-Request-Id")),
+		HTTPStatus: resp.StatusCode,
+		Images:     imgs,
+		ImageURLs:  urls,
+		Provider:   strings.TrimSpace(c.rawProvider),
+		Model:      strings.TrimSpace(mc.Model),
+		Usage:      usage,
+		LatencyMS:  int(time.Since(start).Milliseconds()),
+		TraceID:    strings.TrimSpace(resp.Header.Get("X-Request-Id")),
 	}, nil
 }
 
@@ -264,12 +284,13 @@ func buildImageEndpointAndHeaders(mc *config.ModelConfig) (string, http.Header, 
 	if base == "" {
 		base = "https://api.openai.com"
 	}
-	if strings.TrimSpace(mc.APIKey) == "" {
+	if strings.TrimSpace(mc.APIKey) == "" && (mc.Execution == nil || mc.Execution.Provider != "openai_compatible") {
 		return "", nil, errors.New("openai image: missing api_key")
 	}
 	h := http.Header{}
-	h.Set("Authorization", "Bearer "+strings.TrimSpace(mc.APIKey))
-	h.Set("Content-Type", "application/json")
+	if key := strings.TrimSpace(mc.APIKey); key != "" {
+		h.Set("Authorization", "Bearer "+key)
+	}
 	if strings.TrimSpace(mc.Organization) != "" {
 		h.Set("OpenAI-Organization", strings.TrimSpace(mc.Organization))
 	}
@@ -278,7 +299,7 @@ func buildImageEndpointAndHeaders(mc *config.ModelConfig) (string, http.Header, 
 }
 
 func resolveImageAPIPath(mc *config.ModelConfig) string {
-	if mc != nil && mc.Extra != nil {
+	if mc != nil && (mc.Execution == nil || mc.Execution.BindingUUID == "") && mc.Extra != nil {
 		if raw, ok := mc.Extra["api_path"]; ok {
 			if s, ok2 := raw.(string); ok2 {
 				s = strings.TrimSpace(s)
@@ -291,48 +312,31 @@ func resolveImageAPIPath(mc *config.ModelConfig) string {
 			}
 		}
 	}
-	return defaultOpenAIImagePath
+	template, _ := protocol.Lookup(protocol.Generate)
+	return "/v1" + template.Path
 }
 
-func imageHTTPClient(mc *config.ModelConfig) *http.Client {
+func templateHTTPClient(mc *config.ModelConfig) *http.Client {
 	to := mc.Timeout
 	if to <= 0 {
 		to = 5 * time.Minute
 	}
-	return &http.Client{Timeout: to}
+	return &http.Client{Timeout: to, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
-func normalizeImageQuality(q, model string) string {
-	if q == "" {
-		return ""
+func normalizeImageQuality(q string, mc *config.ModelConfig) string {
+	value := strings.ToLower(strings.TrimSpace(q))
+	// 旧直调调用者的别名只根据目标参数集合转换。正式请求已通过严格 Schema 校验。
+	if mc.Execution != nil && (len(mc.Execution.Policy.Qualities) == 0 || slices.Contains(mc.Execution.Policy.Qualities, value)) {
+		return value
 	}
-	lower := strings.ToLower(strings.TrimSpace(q))
-	modelLower := strings.ToLower(strings.TrimSpace(model))
-	if strings.HasPrefix(modelLower, "gpt-image") || modelLower == "chatgpt-image-latest" {
-		switch lower {
-		case "standard":
-			return "medium"
-		case "hd":
-			return "high"
-		case "auto", "low", "medium", "high":
-			return lower
-		}
-		return lower
+	if value == "standard" {
+		return "medium"
 	}
-	if strings.Contains(modelLower, "dall-e-3") {
-		switch lower {
-		case "hd", "standard":
-			return lower
-		case "high":
-			return "hd"
-		default:
-			return "standard"
-		}
+	if value == "hd" {
+		return "high"
 	}
-	if strings.Contains(modelLower, "dall-e-2") {
-		return "standard"
-	}
-	return lower
+	return value
 }
 
 func normalizeImageFormat(format string) string {

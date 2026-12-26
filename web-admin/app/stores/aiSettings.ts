@@ -56,6 +56,7 @@ export interface AISettingsState {
   providersError: boolean;
   modelsLoading: boolean;
   modelsError: boolean;
+  providerNotConfigured: boolean;
   modelsLoaded: boolean;
   modelsRequestID: number;
   modelsContext: string;
@@ -82,6 +83,7 @@ export const useAISettingsStore = defineStore("aiSettings", {
     providersError: false,
     modelsLoading: false,
     modelsError: false,
+    providerNotConfigured: false,
     modelsLoaded: false,
     modelsRequestID: 0,
     modelsContext: "",
@@ -265,6 +267,7 @@ export const useAISettingsStore = defineStore("aiSettings", {
       this.modelsContext = context;
       this.modelsLoading = true;
       this.modelsError = false;
+      this.providerNotConfigured = false;
       this.modelsLoaded = false;
       try {
         const res = await AISettingService.getModelCatalog(
@@ -293,7 +296,9 @@ export const useAISettingsStore = defineStore("aiSettings", {
         // console.info("store.models set to", this.models);
       } catch (error) {
         if (requestID !== this.modelsRequestID) return false;
-        console.error("获取模型列表失败:", error);
+        const failure = error as { errorCode?: string; data?: { error_code?: string }; message?: string };
+        this.providerNotConfigured = [failure?.errorCode, failure?.data?.error_code, failure?.message]
+          .includes("AI_SETTINGS_PROVIDER_NOT_CONFIGURED");
         // 发生错误时才清空 models
         this.models = [];
         this.modelsError = true;

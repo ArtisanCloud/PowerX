@@ -54,12 +54,13 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from "vue-i18n";
 import { computed, ref, onMounted, onUnmounted } from 'vue';
 import { AISettingService, type OnlineModelCatalog } from '~/composables/api/services/aiSettingService';
 import { visionDocumentationURL, visionUsageKey } from '~/utils/ai-vision-model-choice';
 import ModelParameterInfo from './ModelParameterInfo.vue';
 
-const props = defineProps<{ provider: string; providerName: string; env: string; app: string; modality: string; connection: { base_url: string; api_key?: string; auth_mode?: string; organization?: string; anthropic_version?: string; azure_deployment?: string } }>();
+const props = defineProps<{ provider: string; providerName: string; env: string; app: string; modality: string; connection?: { base_url: string; api_key?: string; auth_mode?: string; organization?: string; anthropic_version?: string; azure_deployment?: string } }>();
 const emit = defineEmits<{ (e: 'close'): void; (e: 'saved', catalog: OnlineModelCatalog): void }>();
 const { t } = useI18n();
 const catalog = ref<OnlineModelCatalog | null>(null);

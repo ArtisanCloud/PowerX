@@ -1,6 +1,6 @@
 import { effectScope, watch } from 'vue';
 import { useI18n, useColorMode } from '#imports';
-import { PluginBridgeHost, type FrameStatus } from '~/utils/plugin-bridge-host';
+import { PluginBridgeHost, type FrameRegistration } from '~/utils/plugin-bridge-host';
 import { captureAuthSession } from '~/utils/auth-session';
 import { recoverPluginFrameSession } from '~/utils/plugin-frame-session';
 
@@ -25,8 +25,8 @@ export function usePluginBridge() {
       const stamp = captureAuthSession();
       if (stamp) await auth.recoverSession(stamp);
     }),
-    register: (frame: HTMLIFrameElement, meta: { pluginId: string; instanceId: string; onStatus: (status: FrameStatus) => void }) =>
-      host?.register(frame, meta.pluginId, meta.instanceId, meta.onStatus),
+    register: (frame: HTMLIFrameElement, meta: FrameRegistration) =>
+      host?.register(frame, meta.pluginId, meta.instanceId, meta.onStatus, meta.onNavigationRequest),
     unregister: (frame?: HTMLIFrameElement | null) => { if (frame) host?.unregister(frame); },
     navigateFrame: (frame: HTMLIFrameElement, path: string) => host?.navigate(frame, path),
   };

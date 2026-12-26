@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	am "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/model"
 	setting "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/setting"
@@ -27,7 +28,7 @@ func TestOnlineCatalogRepairsLegacyImageAndUnknownAssignmentsInReadAndRefresh(t 
 	savedOnlineCredential(t, s, tenant, "dev", "openai", srv.URL+"/v1")
 	conn, err := s.savedCatalogConnection(ctx, "dev", tenant, "openai")
 	require.NoError(t, err)
-	legacy := storedOnlineCatalog{OnlineModelCatalog: OnlineModelCatalog{Provider: "openai", Env: "dev", Revision: "old-revision", Models: []OnlineCatalogModel{}}, Fingerprint: connectionFingerprint(conn)}
+	legacy := storedOnlineCatalog{OnlineModelCatalog: OnlineModelCatalog{Provider: "openai", Env: "dev", Revision: "old-revision", UpdatedAt: time.Now().UTC().Format(time.RFC3339), Models: []OnlineCatalogModel{}}, Fingerprint: connectionFingerprint(conn)}
 	for _, id := range []string{"gpt-image-2", "chatgpt-image-latest", "unknown-model", "future-image"} {
 		legacy.Models = append(legacy.Models, OnlineCatalogModel{ID: id, Match: "manual", ManualModalities: []string{"llm"}})
 	}
@@ -35,10 +36,10 @@ func TestOnlineCatalogRepairsLegacyImageAndUnknownAssignmentsInReadAndRefresh(t 
 	require.NoError(t, err)
 	require.NoError(t, s.settingRepo.Upsert(ctx, &setting.TenantSetting{TenantUUID: tenant, Key: onlineCatalogKey("dev", "openai", ""), ValueJSON: datatypes.JSON(raw)}))
 	// 型号清单不再因本地旧分类被截断；分类元数据仍在刷新时修复。
-	llm, _, err := s.onlineModels(ctx, "dev", &tenant, "llm", "openai", "")
+	llm, err := s.ModelsForTenant(ctx, "dev", &tenant, "llm", "openai", "", "")
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{"gpt-image-2", "chatgpt-image-latest", "unknown-model", "future-image"}, llm)
-	images, _, err := s.onlineModels(ctx, "dev", &tenant, "image", "openai", "")
+	images, err := s.ModelsForTenant(ctx, "dev", &tenant, "image", "openai", "", "")
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{"gpt-image-2", "chatgpt-image-latest", "unknown-model", "future-image"}, images)
 	require.Zero(t, calls)
@@ -102,7 +103,7 @@ func TestOnlineCatalogRejectsBulkAndConflictingAssignmentsAndSupportsExplicitRem
 	removed, err := s.SyncOnlineModels(ctx, tenant, request)
 	require.NoError(t, err)
 	require.Equal(t, "unmatched", removed.Models[0].Match)
-	models, _, err := s.onlineModels(ctx, "dev", &tenant, "llm", "openai", "")
+	models, err := s.ModelsForTenant(ctx, "dev", &tenant, "llm", "openai", "", "")
 	require.NoError(t, err)
 	require.Contains(t, models, "unknown-a", "legacy assignment removal does not remove a provider online ID")
 }
@@ -134,5 +135,6 @@ func TestOnlineIDsAllowExplicitUsageWithoutClaimingProviderSupport(t *testing.T)
 	require.NoError(t, err, "review does not interrupt a previously saved unknown text profile")
 	_, err = s.BuildModelConfig(ctx, "dev", &tenant, "llm", "openai", "gpt-image-2", "", "", "", "", "", "")
 	require.NoError(t, err, "an online ID may be tried with the selected driver; successful inference is a separate fact")
-	require.False(t, s.legacyConfiguredCandidate(ctx, "prod", &tenant, "llm", "openai", "old-configured-text"))
+	_, err = s.BuildModelConfig(ctx, "prod", &tenant, "llm", "openai", "old-configured-text", "", "", "", "", "", "")
+	require.Error(t, err, "a saved dev profile cannot authorize a prod model")
 }

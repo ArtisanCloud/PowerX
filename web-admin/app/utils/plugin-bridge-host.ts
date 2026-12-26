@@ -5,9 +5,14 @@ import type { HostBridgeBody } from '../types/pluginBridge';
 
 export const PLUGIN_BRIDGE_VERSION = 2;
 export type FrameStatus = { state: 'loading' | 'ready' | 'error'; code?: string };
-type FrameBinding = {
-  frame: HTMLIFrameElement; pluginId: string; instanceId: string; origin: string;
-  onStatus: (status: FrameStatus) => void; ready: boolean; navigationReady: boolean; sequence: number;
+export type FrameRegistration = {
+  pluginId: string; instanceId: string;
+  onStatus: (status: FrameStatus) => void;
+  onNavigationRequest?: (path: string) => Promise<void>;
+};
+type FrameBinding = FrameRegistration & {
+  frame: HTMLIFrameElement; origin: string;
+  ready: boolean; navigationReady: boolean; sequence: number;
   fingerprint: string; sessionId?: string; authSequence: number; authApplied: boolean; desiredPath?: string; navigationId?: string; navigationPath?: string; completedPath?: string;
   recoveryKey?: string; recoveryCheckedAt?: number; recoveryPending?: boolean; recoveryAbort?: AbortController;
   timer?: ReturnType<typeof setTimeout>; onLoad: () => void;
@@ -23,7 +28,7 @@ export class PluginBridgeHost {
   }
   private storageChanged = (event: StorageEvent) => { if (event.key === AUTH_SESSION_KEY) this.sessionChanged(); };
   private sessionChanged = () => { this.frames.forEach(binding => this.sendAuth(binding, true)); };
-  register(frame: HTMLIFrameElement, pluginId: string, instanceId: string, onStatus: FrameBinding['onStatus']) {
+  register(frame: HTMLIFrameElement, pluginId: string, instanceId: string, onStatus: FrameBinding['onStatus'], onNavigationRequest?: FrameBinding['onNavigationRequest']) {
     this.unregister(frame);
     let url: URL;
     try { url = new URL(frame.getAttribute('src') || '', window.location.href); }
@@ -31,7 +36,7 @@ export class PluginBridgeHost {
     if (!['http:', 'https:'].includes(url.protocol) || frame.hasAttribute('sandbox') && !String(frame.getAttribute('sandbox')).split(/\s+/).includes('allow-same-origin')) {
       onStatus({ state: 'error', code: 'PLUGIN_BRIDGE_ORIGIN_UNSUPPORTED' }); return;
     }
-    const binding: FrameBinding = { frame, pluginId, instanceId, origin: url.origin, onStatus,
+    const binding: FrameBinding = { frame, pluginId, instanceId, origin: url.origin, onStatus, onNavigationRequest,
       ready: false, navigationReady: false, sequence: 0, fingerprint: '', authSequence: 0, authApplied: false, onLoad: () => {} };
     binding.onLoad = () => {
       binding.recoveryAbort?.abort(); binding.recoveryKey = undefined; binding.recoveryPending = false;
@@ -162,6 +167,10 @@ export class PluginBridgeHost {
     if (data.type === 'auth:required') { void this.verifyReauthentication(binding, data); return; }
     if (data.type === 'auth-token:request') { void this.refreshAndSend(binding); return; }
     if (data.type === 'request-sync') { this.sync(binding); this.sendAuth(binding, true); return; }
+    if (data.type === 'navigation:request') {
+      void this.requestHostNavigation(binding, data.path);
+      return;
+    }
     if (data.type === 'navigation:result' && data.requestId === binding.navigationId) {
       const navigationPath = binding.navigationPath;
       binding.navigationId = undefined;
@@ -176,6 +185,32 @@ export class PluginBridgeHost {
       }
     }
   };
+  private async requestHostNavigation(binding: FrameBinding, path: unknown) {
+    if (!binding.onNavigationRequest || !binding.ready || !binding.authApplied || binding.origin !== window.location.origin) return;
+    if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || path.includes('\\')) return;
+    const session = readAuthSession();
+    if (session?.status !== 'active' || session.expiresAt <= Date.now() ||
+      binding.fingerprint !== `${session.sessionId}:${session.revision}:active`) return;
+
+    let target: URL;
+    try { target = new URL(path, window.location.origin); }
+    catch { return; }
+    const mount = `/_p/${binding.pluginId}/admin`;
+    if (target.origin !== binding.origin || /%(?:2f|5c)/i.test(target.pathname) ||
+      !(target.pathname === mount || target.pathname.startsWith(mount + '/'))) return;
+    for (const key of ['__px_iframe', '__px_retry']) {
+      if (target.searchParams.has(key)) target.searchParams.delete(key);
+    }
+
+    const previousPath = binding.desiredPath;
+    try {
+      await binding.onNavigationRequest(target.pathname + target.search + target.hash);
+    } catch {
+      if (this.frames.get(binding.frame) === binding && binding.desiredPath === previousPath && binding.authApplied) {
+        binding.onStatus({ state: 'error', code: 'PLUGIN_NAVIGATION_FAILED' });
+      }
+    }
+  }
   private settle(binding: FrameBinding) {
     if (binding.authApplied && (!binding.desiredPath || binding.completedPath === binding.desiredPath)) {
       clearTimeout(binding.timer); binding.onStatus({ state: 'ready' });

@@ -99,16 +99,47 @@ components:
               data: {$ref: '#/components/schemas/IdentityResult'}
   schemas:
     TypedIdentityOperation:
+      description: A fixed operation at core://iam/identity-context. Exchange and scoped resolution require the same issued runtime STS, identical request and no caller-supplied context.
       oneOf:
+        - {$ref: '#/components/schemas/ExchangeRequestCredential'}
+        - {$ref: '#/components/schemas/ExchangeWSCredential'}
         - {$ref: '#/components/schemas/ResolveIdentityOperation'}
         - {$ref: '#/components/schemas/WSIdentityOperation'}
         - {$ref: '../../../docs/contracts/plugin-service-authorization.openapi.yaml#/components/schemas/ServiceInvocationOperation'}
+    IdentityAccessToken:
+      type: string
+      pattern: '^pxic_v1_[A-Za-z0-9_-]{43}$'
+      description: Private grant bound to the proof, plugin and STS issuance. Valid only inside this typed operation.
+    IdentityCredential:
+      type: object
+      additionalProperties: false
+      required: [schema, access_token, expires_at]
+      description: Returned in data.result.result by either exchange. Expires within 30 seconds, bounded by the proof and STS expirations.
+      properties:
+        schema: {type: string, enum: ['powerx.iam.plugin-identity-credential/v1']}
+        access_token: {$ref: '#/components/schemas/IdentityAccessToken'}
+        expires_at: {type: string, format: date-time}
+    ExchangeRequestCredential:
+      type: object
+      additionalProperties: false
+      required: [operation, request]
+      properties:
+        operation: {type: string, enum: [exchange_request_credential]}
+        request: {$ref: '#/components/schemas/IdentityQuery'}
+    ExchangeWSCredential:
+      type: object
+      additionalProperties: false
+      required: [operation, request]
+      properties:
+        operation: {type: string, enum: [exchange_ws_credential]}
+        request: {$ref: '#/components/schemas/WSIdentityQuery'}
     ResolveIdentityOperation:
       type: object
       additionalProperties: false
       required: [operation, request]
       properties:
         operation: {type: string, enum: [resolve_request_identity]}
+        access_token: {$ref: '#/components/schemas/IdentityAccessToken'}
         request: {$ref: '#/components/schemas/IdentityQuery'}
     WSIdentityOperation:
       type: object
@@ -116,6 +147,7 @@ components:
       required: [operation, request]
       properties:
         operation: {type: string, enum: [revalidate_ws_identity]}
+        access_token: {$ref: '#/components/schemas/IdentityAccessToken'}
         request: {$ref: '#/components/schemas/WSIdentityQuery'}
     WSIdentityQuery:
       type: object

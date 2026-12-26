@@ -12,6 +12,8 @@
 
 沿用 [Runtime 闭环](agent_runtime_loop_design.md) 的 Prepare、Observe、Plan、Act、Verify。路由发生在观察之后、生成可执行计划之前。每个子目标独立决策，计划修订也遵守同一约束。
 
+[033 需求覆盖设计](agent_requirement_coverage.md)在这条链路上增加两次核对。规划时把原始要求逐项对照已选目标，保留无候选或缺少读取方的条件。执行后再将每一项关联到实际步骤、回执与交付结果。这是后续扩展，当前 v1 的路由决定只证明目标选择，不能证明所有条件都已满足。
+
 ```mermaid
 flowchart TD
   A[会话消息或已注册动作] --> B[验证身份并读取授权资源快照]

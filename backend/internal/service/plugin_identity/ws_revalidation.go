@@ -36,16 +36,43 @@ func (s *Service) issueWSHandle(ctx context.Context, ticket string, p proof) (st
 
 // RevalidateWS 供 Framework 在授权业务消息前调用；不使用定时轮询。
 func (s *Service) RevalidateWS(ctx context.Context, in WSQuery) (Result, error) {
-	return s.revalidateWS(ctx, in, false)
+	return s.revalidateWS(ctx, in, false, nil)
 }
 
 // RevalidateWSAdmin 仅允许管理员用户检查自己同登录会话、同租户的 handle。
 // 管理端检查不能签发 handle 或代替插件的 service grant。
 func (s *Service) RevalidateWSAdmin(ctx context.Context, in WSQuery) (Result, error) {
-	return s.revalidateWS(ctx, in, true)
+	return s.revalidateWS(ctx, in, true, nil)
 }
 
-func (s *Service) revalidateWS(ctx context.Context, in WSQuery, admin bool) (out Result, err error) {
+func (s *Service) loadWSProof(ctx context.Context, in WSQuery) (proof, error) {
+	var p proof
+	if in.Schema != WSQuerySchema {
+		return p, rejected(400, "IAM_CONTEXT_INVALID_ARGUMENT", "query_schema_invalid")
+	}
+	if in.Handle == "" {
+		return p, rejected(401, "IAM_CONTEXT_WS_HANDLE_REQUIRED", "ws_handle_required")
+	}
+	if !wsHandlePattern.MatchString(in.Handle) {
+		return p, rejected(401, "IAM_CONTEXT_WS_HANDLE_INVALID", "ws_handle_format_invalid")
+	}
+	raw, err := s.store.Get(ctx, s.wsKey(in.Handle))
+	if err != nil {
+		return p, rejected(503, "IAM_CONTEXT_UNAVAILABLE", "ws_handle_store_read_failed")
+	}
+	if len(raw) == 0 {
+		return p, rejected(401, "IAM_CONTEXT_WS_HANDLE_EXPIRED", "ws_handle_not_found")
+	}
+	if json.Unmarshal(raw, &p) != nil || p.Version != 1 || (p.Transport != "ws_grant" && p.Transport != "ws_upgrade") || !p.ExpiresAt.Equal(p.UserExpiresAt) {
+		return p, rejected(503, "IAM_CONTEXT_UNAVAILABLE", "ws_handle_decode_failed")
+	}
+	if !s.clock().Before(p.ExpiresAt) {
+		return p, rejected(401, "IAM_CONTEXT_WS_HANDLE_EXPIRED", "ws_handle_expired")
+	}
+	return p, nil
+}
+
+func (s *Service) revalidateWS(ctx context.Context, in WSQuery, admin bool, grant *identityGrant) (out Result, err error) {
 	var p proof
 	defer func() { s.logRejected(ctx, "ws_revalidate", p, err) }()
 	if !s.ready() {
@@ -54,7 +81,7 @@ func (s *Service) revalidateWS(ctx context.Context, in WSQuery, admin bool) (out
 	tenant := canonical(reqctx.GetTenantUUID(ctx))
 	if !admin {
 		var err error
-		tenant, err = s.serviceActor(ctx)
+		tenant, err = s.identityActor(ctx, grant)
 		if err != nil {
 			return Result{}, explainRejection(err, "caller_credential_rejected")
 		}
@@ -64,27 +91,9 @@ func (s *Service) revalidateWS(ctx context.Context, in WSQuery, admin bool) (out
 			return Result{}, rejected(401, "IAM_CONTEXT_USER_SESSION_INVALID", "admin_credential_invalid")
 		}
 	}
-	if in.Schema != WSQuerySchema {
-		return Result{}, rejected(400, "IAM_CONTEXT_INVALID_ARGUMENT", "query_schema_invalid")
-	}
-	if in.Handle == "" {
-		return Result{}, rejected(401, "IAM_CONTEXT_WS_HANDLE_REQUIRED", "ws_handle_required")
-	}
-	if !wsHandlePattern.MatchString(in.Handle) {
-		return Result{}, rejected(401, "IAM_CONTEXT_WS_HANDLE_INVALID", "ws_handle_format_invalid")
-	}
-	raw, err := s.store.Get(ctx, s.wsKey(in.Handle))
+	p, err = s.loadWSProof(ctx, in)
 	if err != nil {
-		return Result{}, rejected(503, "IAM_CONTEXT_UNAVAILABLE", "ws_handle_store_read_failed")
-	}
-	if len(raw) == 0 {
-		return Result{}, rejected(401, "IAM_CONTEXT_WS_HANDLE_EXPIRED", "ws_handle_not_found")
-	}
-	if json.Unmarshal(raw, &p) != nil || p.Version != 1 || (p.Transport != "ws_grant" && p.Transport != "ws_upgrade") || !p.ExpiresAt.Equal(p.UserExpiresAt) {
-		return Result{}, rejected(503, "IAM_CONTEXT_UNAVAILABLE", "ws_handle_decode_failed")
-	}
-	if !s.clock().Before(p.ExpiresAt) {
-		return Result{}, rejected(401, "IAM_CONTEXT_WS_HANDLE_EXPIRED", "ws_handle_expired")
+		return Result{}, err
 	}
 	if p.TenantUUID != tenant {
 		return Result{}, rejected(403, "IAM_CONTEXT_TENANT_FORBIDDEN", "proof_tenant_mismatch")
@@ -99,7 +108,7 @@ func (s *Service) revalidateWS(ctx context.Context, in WSQuery, admin bool) (out
 			return Result{}, rejected(403, "IAM_CONTEXT_USER_FORBIDDEN", "admin_session_mismatch")
 		}
 	}
-	out, err = s.resolveProof(ctx, p, admin)
+	out, err = s.resolveProof(ctx, p, admin, grant)
 	if err != nil {
 		return Result{}, err
 	}

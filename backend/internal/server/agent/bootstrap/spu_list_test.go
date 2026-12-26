@@ -247,6 +247,116 @@ func dualSPUResponse(t *testing.T, id uuid.UUID, list func() (uuid.UUID, string,
 	}
 }
 
+func TestT009CompareBeforeSingleDispatch(t *testing.T) {
+	var scope uuid.UUID
+	var version string
+	id := uuid.New()
+	request := dualSPUResponse(t, id, func() (uuid.UUID, string, int) { return scope, version, 1 })
+	db, ctx, run, router, runtime := statusFixture(t, tenantA, uuid.NewString(), "sha256:"+strings.Repeat("a", 64), request)
+	original := run.Agent
+	upgradeSPU(t, db, runtime)
+	require.Equal(t, original, runtime.principal.Agent)
+	scope, version = approveList(t, runtime.principal, []string{id.String()})
+	assertComparison := func(plan uuid.UUID, expected string) {
+		var row m.RoutingPlan
+		require.NoError(t, db.Where("uuid=?", plan).Take(&row).Error)
+		var saved []struct{ QueryPin, QueryComparison string }
+		require.NoError(t, json.Unmarshal(row.Goals, &saved))
+		require.Len(t, saved, 1)
+		require.Len(t, saved[0].QueryPin, 64)
+		require.Equal(t, expected, saved[0].QueryComparison)
+	}
+	status, _ := queryStatus(t, ctx, router, run, runtime, "PX-DEMO-001", "草稿", true)
+	assertComparison(status, "equal")
+	for question, mode := range map[string]string{"按评分排序的商品": "narrowed", "列出最近 30 天更新的商品": "different_rejection"} {
+		_, plan, result := listTurn(t, ctx, router, run, runtime, question, "{}")
+		require.Equal(t, "routing.spu_list_unsupported", result.Reason)
+		require.Empty(t, runtime.calls)
+		assertComparison(plan, mode)
+	}
+	// A follow-up must not silently discard the previous unsupported filter.
+	const countRequest = "只要总数，不用列出前十件商品"
+	_, _, follow := listTurn(t, ctx, router, run, runtime, countRequest, "{}")
+	require.Equal(t, "clarify", follow.Status)
+	require.Empty(t, runtime.calls)
+	run.Session = uuid.New()
+	next, plan, result := listTurn(t, ctx, router, run, runtime, countRequest, "{}")
+	assertComparison(plan, "equal")
+	require.NotNil(t, result.Products)
+	require.True(t, result.Products.CountOnly)
+	require.Empty(t, result.Products.Items)
+	_, err := router.Execute(ctx, next, plan, result.Goal)
+	require.NoError(t, err)
+	require.Equal(t, []string{"prepare", "inspect", "prepare", "inspect", "read"}, runtime.calls)
+	public, err := json.Marshal(result)
+	require.NoError(t, err)
+	require.NotContains(t, string(public), "QueryPin")
+	require.NotContains(t, string(public), "PX-DEMO-001")
+}
+
+func TestT008RankingRebind(t *testing.T) {
+	var scope uuid.UUID
+	var version string
+	id := uuid.New()
+	request := dualSPUResponse(t, id, func() (uuid.UUID, string, int) { return scope, version, 1 })
+	checked := func(in plugin_mgr.PinnedHTTPRequest) ([]byte, error) {
+		if filepath.Base(in.Path) == "read" {
+			var body struct{ Inputs map[string]int }
+			require.NoError(t, json.Unmarshal(in.Body, &body))
+			require.Equal(t, map[string]int{"limit": 1}, body.Inputs)
+		}
+		return request(in)
+	}
+	db, ctx, run, router, runtime := statusFixture(t, tenantA, uuid.NewString(), "sha256:"+strings.Repeat("a", 64), checked)
+	upgradeSPU(t, db, runtime)
+	scope, version = approveList(t, runtime.principal, []string{id.String()})
+	const sales = "按近 30 天销量列出我能查看的前 10 件商品"
+	const edit = "可以，改按最近更新时间，先给我看一件"
+	for _, answer := range []string{"可以", "改按最近更新时间", "改按最近更新时间，先给我看一件，包含全店", edit} {
+		run.Session = uuid.New()
+		first, plan, blocked := listTurn(t, ctx, router, run, runtime, sales, "{}")
+		require.Equal(t, "routing.spu_list_unsupported", blocked.Reason)
+		require.Empty(t, runtime.calls)
+		var row m.RoutingPlan
+		require.NoError(t, db.Where("uuid=?", plan).Take(&row).Error)
+		var saved []struct {
+			Intake struct {
+				Coverage struct{ Counts map[string]int }
+			}
+		}
+		require.NoError(t, json.Unmarshal(row.Goals, &saved))
+		require.Equal(t, map[string]int{"ready": 1, "needs_extension": 2, "blocked": 1}, saved[0].Intake.Coverage.Counts)
+		old, err := router.Requirements(ctx, first, plan)
+		require.NoError(t, err)
+		next, p, result := listTurn(t, ctx, router, run, runtime, answer, `{"limit":10}`)
+		if answer != edit {
+			require.Empty(t, runtime.calls)
+			require.Nil(t, result.Products)
+			require.Equal(t, "clarify", result.Status)
+			continue
+		}
+		require.NotNil(t, result.Products, "%+v", result)
+		require.Equal(t, []string{"prepare", "inspect", "prepare", "inspect", "read"}, runtime.calls)
+		var updated m.RoutingPlan
+		require.NoError(t, db.Where("uuid=?", p).Take(&updated).Error)
+		saved = nil
+		require.NoError(t, json.Unmarshal(updated.Goals, &saved))
+		require.Equal(t, map[string]int{"ready": 3}, saved[0].Intake.Coverage.Counts)
+		current, err := router.Requirements(ctx, next, p)
+		require.NoError(t, err)
+		require.Equal(t, old.Task, current.Task)
+		require.Equal(t, plan, *current.Previous)
+		require.Len(t, current.Active, 3)
+		again, err := router.Execute(ctx, next, p, result.Goal)
+		require.NoError(t, err)
+		require.Equal(t, result, again)
+		require.Len(t, runtime.calls, 5)
+		original, err := router.Requirements(ctx, first, plan)
+		require.NoError(t, err)
+		require.Equal(t, old, original)
+	}
+}
+
 func TestSPUListUpgradeKeepsStatusAndBindsScope(t *testing.T) {
 	var scope uuid.UUID
 	var version string

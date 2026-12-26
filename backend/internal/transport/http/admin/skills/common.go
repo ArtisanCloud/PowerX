@@ -136,6 +136,8 @@ func respondSkillError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, skillrepo.ErrSkillNotFound), errors.Is(err, gorm.ErrRecordNotFound):
 		dto.ResponseError(c, http.StatusNotFound, "skill not found", err)
+	case errors.Is(err, skillrepo.ErrCoverageVersionConflict):
+		dto.ResponseError(c, http.StatusConflict, "skill coverage changed, use a new skill version", err)
 	case errors.Is(err, gorm.ErrInvalidData):
 		dto.ResponseError(c, http.StatusBadRequest, "invalid request", err)
 	default:

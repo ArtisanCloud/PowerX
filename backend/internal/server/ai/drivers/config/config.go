@@ -1,12 +1,15 @@
 package config
 
 import (
-	"github.com/ArtisanCloud/PowerX/internal/server/ai/modelparams"
 	"time"
+
+	"github.com/ArtisanCloud/PowerX/internal/server/ai/modelparams"
+	"github.com/ArtisanCloud/PowerX/internal/server/ai/protocol"
 )
 
 // 统一配置（融合运行时请求 + agent 默认配置）
 type ModelConfig struct {
+	Execution        *protocol.Execution  `yaml:"-" json:"-"`
 	ParameterProfile *modelparams.Profile `yaml:"-" json:"-"`
 	Provider         string               `yaml:"provider" json:"provider"`
 	Endpoint         string               `yaml:"endpoint" json:"endpoint"`

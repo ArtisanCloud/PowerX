@@ -15,6 +15,7 @@ import (
 	ttsfactory "github.com/ArtisanCloud/PowerX/internal/server/ai/factory/tts"
 	videofactory "github.com/ArtisanCloud/PowerX/internal/server/ai/factory/video"
 	vlmfactory "github.com/ArtisanCloud/PowerX/internal/server/ai/factory/vlm"
+	agentsettings "github.com/ArtisanCloud/PowerX/internal/service/agent"
 	cap "github.com/ArtisanCloud/PowerX/internal/service/capability_registry"
 	iamrepo "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/repository/iam"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
@@ -96,6 +97,7 @@ func (s *Service) AuthorizeMedia(ctx context.Context, tenant, capability string)
 }
 
 type MediaModelItem struct {
+	Discovered        bool                           `json:"discovered"`
 	ModelKey          string                         `json:"model_key"`
 	Provider          string                         `json:"provider"`
 	Model             string                         `json:"model"`
@@ -111,6 +113,10 @@ type MediaModelItem struct {
 	Vision            *catalog.VisionUsage           `json:"vision,omitempty"`
 }
 type MediaModelOperation struct {
+	// For image generation false is meaningful. Other modalities omit this field.
+	ReferenceRequired *bool `json:"requires_image,omitempty"`
+	// An empty map means the binding has no recorded trials. nil means not tracked.
+	Verified map[string]bool `json:"verified,omitzero"`
 	catalog.MediaOperation
 	Available       bool           `json:"available"`
 	ReasonCode      string         `json:"reason_code,omitempty"`
@@ -124,31 +130,100 @@ func (s *Service) mediaRegistry() *catalog.Registry {
 	}
 	return catalog.GetGlobalAIRegister()
 }
+func mediaModality(capability string) string {
+	switch catalog.MediaCapability(capability) {
+	case catalog.ImageGeneration:
+		return "image"
+	case catalog.SpeechSynthesis:
+		return "audio_tts"
+	case catalog.VisionUnderstanding:
+		return "vlm"
+	case catalog.VideoGeneration:
+		return "video"
+	default:
+		return ""
+	}
+}
+
+func (s *Service) mediaModels(ctx context.Context, env, tenant, provider, app, capability string) ([]catalog.MediaModel, error) {
+	if provider != "" {
+		provider = s.mediaRegistry().CanonicalProvider(provider)
+		if provider == "" {
+			return nil, MediaError(422, "AI_SETTINGS_PROVIDER_INVALID")
+		}
+	}
+	mod := mediaModality(capability)
+	bindings, err := s.settings.BindingModels(ctx, tenant, env, provider, app, mod)
+	if err != nil {
+		return nil, err
+	}
+	base, err := s.settings.MediaModelsForTenant(ctx, env, &tenant, provider, app, capability)
+	if err != nil && (len(bindings) == 0 || !catalogConnectionFailure(err)) {
+		return nil, err
+	}
+	return agentsettings.MergeBindingModels(tenant, env, base, bindings), nil
+}
+
 func (s *Service) mediaModel(ctx context.Context, env, tenant, key, capability string) (*catalog.MediaModel, error) {
-	provider, model := splitModelKey(key)
+	provider, id := splitModelKey(key)
+	provider = s.mediaRegistry().CanonicalProvider(provider)
+	if provider == "" || id == "" {
+		return nil, MediaError(422, "AI_MODEL_CAPABILITY_UNSUPPORTED")
+	}
+	mod := mediaModality(capability)
+	if mod == "" {
+		return nil, MediaError(422, "AI_MODEL_CAPABILITY_UNSUPPORTED")
+	}
+	bound, native, err := s.settings.ExplicitModel(ctx, tenant, env, provider, mod, id)
+	if err != nil {
+		return nil, err
+	}
+	if bound != nil {
+		return bound, nil
+	}
 	models, err := s.settings.MediaModelsForTenant(ctx, env, &tenant, provider, "", capability)
 	if err != nil {
 		return nil, err
 	}
 	for _, item := range models {
-		id := item.Model.ID
-		if item.App != "" {
-			id = item.App + ":" + id
+		if item.ModelKey() != provider+"/"+native || strings.HasPrefix(item.Model.ID, agentsettings.ConnectionMarker) {
+			continue
 		}
-		if id == model {
-			if catalog.MediaCapability(capability) == catalog.VisionUnderstanding && item.Vision != nil && item.Vision.Status == "unsupported" {
-				return nil, MediaError(422, item.Vision.Reason)
-			}
-			return &item, nil
+		if catalog.MediaCapability(capability) == catalog.VisionUnderstanding && item.Vision != nil && item.Vision.Status == "unsupported" {
+			return nil, MediaError(422, item.Vision.Reason)
 		}
+		item.QualifiedKey = provider + "/" + id
+		return &item, nil
 	}
 	return nil, MediaError(422, "AI_MODEL_CAPABILITY_UNSUPPORTED")
 }
+
 func mediaDefaults(model *catalog.MediaModel, capability string, profile map[string]any) map[string]any {
 	return catalog.MediaDefaults(&model.Model, capability, profile)
 }
 func (s *Service) mediaConfig(ctx context.Context, env, tenant string, model *catalog.MediaModel, capability string) (*aiconfig.ModelConfig, map[string]any, error) {
-	key := strings.TrimPrefix(model.ModelKey(), model.Provider+"/")
+	if model.BindingError != "" {
+		return nil, nil, MediaError(409, model.BindingError)
+	}
+	if model.Binding != nil {
+		mc, err := s.settings.ConfigForExecution(ctx, tenant, env, model.Binding)
+		return mc, mediaDefaults(model, capability, nil), err
+	}
+	if model.Model.Operations[capability].Driver == "openai" {
+		switch capability {
+		case catalog.SpeechSynthesis:
+			// No pre-binding OpenAI speech driver existed. A discovered ID cannot opt in.
+			return nil, nil, MediaError(409, "AI_MODEL_NOT_CONFIGURED")
+		case catalog.VisionUnderstanding:
+			if err := s.settings.CheckLegacyChat(ctx, tenant, env, model.Provider); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+	key := model.Model.ID
+	if model.App != "" {
+		key = model.App + ":" + key
+	}
 	profile, err := s.profiles.FindByEquivalentScopeModalityProviderModel(ctx, env, &tenant, model.Modality, model.Provider, key)
 	// 历史视觉画像曾存于 image；仅对已明确登记的视觉操作保留读取兼容。
 	if (err != nil || profile == nil) && capability == catalog.VisionUnderstanding && model.Modality == "vlm" {
@@ -222,7 +297,13 @@ func (s *Service) mediaConfig(ctx context.Context, env, tenant string, model *ca
 		if baseURL != "" && mc.Extra != nil {
 			delete(mc.Extra, "base_url")
 		}
-		return mc, mediaDefaults(model, capability, defaults), nil
+		effective := mediaDefaults(model, capability, defaults)
+		if op := model.Model.Operations[capability]; capability == catalog.ImageGeneration && op.Driver == "openai" {
+			if e = s.settings.ImagePresetExecution(tenant, &credential, mc, op, effective); e != nil {
+				return nil, nil, e
+			}
+		}
+		return mc, effective, nil
 	}
 	return nil, nil, MediaError(409, "AI_MODEL_NOT_CONFIGURED")
 }
@@ -235,7 +316,28 @@ func (s *Service) ListMediaModels(ctx context.Context, env, tenant, provider, ap
 		return nil, MediaError(400, "AI_CAPABILITY_INVALID")
 	}
 	items := []MediaModelItem{}
-	models, err := s.settings.MediaModelsForTenant(ctx, env, &tenant, provider, app, capability)
+	models, err := s.mediaModels(ctx, env, tenant, provider, app, capability)
+	if err != nil {
+		return nil, err
+	}
+	versions := map[string]string{}
+	for _, model := range models {
+		if model.Binding != nil {
+			versions[model.Binding.BindingUUID] = model.Binding.ConfigDigest
+		}
+	}
+	verified, err := s.verifications(ctx, tenant, env, versions, "")
+	if err != nil {
+		return nil, err
+	}
+	checkProfiles := false
+	for _, model := range models {
+		if model.Binding != nil && model.Binding.QuotaProfileID != "" {
+			checkProfiles = true
+			break
+		}
+	}
+	gate, err := s.settings.LoadQuotaGate(ctx, tenant, env, checkProfiles)
 	if err != nil {
 		return nil, err
 	}
@@ -244,6 +346,12 @@ func (s *Service) ListMediaModels(ctx context.Context, env, tenant, provider, ap
 	for _, m := range models {
 		item := MediaModelItem{ModelKey: m.ModelKey(), Provider: m.Provider, Model: m.Model.ID, App: m.App, Label: m.Model.Label, Capabilities: []string{}, Operations: map[string]MediaModelOperation{}}
 		item.UsageSource = "local_adaptation"
+		item.Discovered = m.Discovered
+		if m.Binding != nil {
+			// A persisted binding remains configured when disabled or when a gateway goes offline.
+			item.Configured = true
+			item.UsageSource = "administrator"
+		}
 		item.Vision = m.Vision
 		for _, tag := range m.Model.Tags {
 			if tag == "protocol-template" {
@@ -265,6 +373,7 @@ func (s *Service) ListMediaModels(ctx context.Context, env, tenant, provider, ap
 			}
 			var defaults map[string]any
 			var configErr error
+			var mc *aiconfig.ModelConfig
 			if isProtocolTemplate(m.Model) {
 				known, loaded := profileCache[m.Modality]
 				if !loaded {
@@ -280,12 +389,20 @@ func (s *Service) ListMediaModels(ctx context.Context, env, tenant, provider, ap
 					}
 					profileCache[m.Modality] = known
 				}
-				if !known[m.ModelKey()] {
+				if !known[agentsettings.ConnectionKey(m.Provider, "", m.App, m.Model.ID)] {
 					configErr = MediaError(409, "AI_MODEL_NOT_CONFIGURED")
 				}
 			}
-			if configErr == nil {
-				var mc *aiconfig.ModelConfig
+			if m.Binding != nil {
+				// BindingModels checked the saved credential, the online snapshot
+				// and the effective limits once per connection. Only execution needs
+				// the secret again. Never unseal it once per model in this list.
+				if m.BindingError != "" {
+					configErr = MediaError(409, m.BindingError)
+				}
+				mc = &aiconfig.ModelConfig{Execution: m.Binding}
+				defaults = mediaDefaults(&m, ability, nil)
+			} else if configErr == nil {
 				mc, defaults, configErr = s.mediaConfig(ctx, env, tenant, &m, ability)
 				if configErr == nil && ability == catalog.ImageGeneration {
 					operation, configErr = imageOperationForConfig(operation, mc)
@@ -298,11 +415,23 @@ func (s *Service) ListMediaModels(ctx context.Context, env, tenant, provider, ap
 			if configErr != nil {
 				reason = "AI_MODEL_NOT_CONFIGURED"
 				var configuration *dto.AppError
-				if errors.As(configErr, &configuration) && configuration.Code == "AI_MODEL_CONFIGURATION_INVALID" {
+				if errors.As(configErr, &configuration) && (configuration.Code == "AI_MODEL_CONFIGURATION_INVALID" || configuration.Code == "AI_PROTOCOL_NOT_ALLOWED" || configuration.Code == "AI_CONNECTION_DISABLED" || strings.HasPrefix(configuration.Code, "AI_QUOTA_") || m.Binding != nil) {
 					reason = configuration.Code
 				}
 			} else {
 				item.Configured = true
+			}
+			if reason == "" && mc != nil {
+				if mc.Execution != nil && mc.Execution.QuotaProfileID != "" && !checkProfiles {
+					gate, err = s.settings.LoadQuotaGate(ctx, tenant, env, true)
+					if err != nil {
+						return nil, err
+					}
+					checkProfiles = true
+				}
+				if quotaErr := gate.Check(mc.Execution); quotaErr != nil {
+					reason = dto.CodeOf(quotaErr)
+				}
 			}
 			permissionErr, checked := permissionCache[ability]
 			if !checked {
@@ -315,7 +444,7 @@ func (s *Service) ListMediaModels(ctx context.Context, env, tenant, provider, ap
 			if _, why := catalog.ValidateMediaParameters(operation, defaults); reason == "" && why != "" {
 				reason = "AI_MODEL_DEFAULTS_INVALID"
 			}
-			if reason == "" && m.Provider == "openai" && ability == catalog.VisionUnderstanding {
+			if reason == "" && m.Binding == nil && m.Provider == "openai" && ability == catalog.VisionUnderstanding {
 				if err := openaidriver.ValidateVLMParameters(m.Model.ID, defaults); err != nil {
 					reason = "AI_MODEL_DEFAULTS_INVALID"
 				}
@@ -327,7 +456,17 @@ func (s *Service) ListMediaModels(ctx context.Context, env, tenant, provider, ap
 				defaults = mediaDefaults(&m, ability, nil)
 			}
 			item.Capabilities = append(item.Capabilities, ability)
-			item.Operations[ability] = MediaModelOperation{operation, reason == "", reason, map[string]any{"type": "object", "additionalProperties": false, "properties": operation.Parameters}, defaults}
+			entry := MediaModelOperation{MediaOperation: operation, Available: reason == "", ReasonCode: reason, ParameterSchema: map[string]any{"type": "object", "additionalProperties": false, "properties": operation.Parameters}, Defaults: defaults}
+			if ability == catalog.ImageGeneration {
+				entry.ReferenceRequired = &operation.RequiresImage
+			}
+			if m.Binding != nil && ability == catalog.ImageGeneration {
+				entry.Verified = map[string]bool{}
+				for _, record := range verified[m.Binding.BindingUUID] {
+					entry.Verified[record.Kind] = record.Verified
+				}
+			}
+			item.Operations[ability] = entry
 			item.Available = item.Available || reason == ""
 			if item.ReasonCode == "" {
 				item.ReasonCode = reason
@@ -381,6 +520,9 @@ func (s *Service) prepareMedia(ctx context.Context, env, tenant, key, capability
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if err = s.settings.CheckModelQuota(ctx, tenant, env, mc.Execution); err != nil {
+		return nil, nil, nil, err
+	}
 	if capability == catalog.ImageGeneration {
 		op, err = imageOperationForConfig(op, mc)
 		if err != nil {
@@ -411,6 +553,9 @@ func (s *Service) prepareMedia(ctx context.Context, env, tenant, key, capability
 			videos++
 		}
 	}
+	if images == 0 && op.RequiresImage {
+		return nil, nil, nil, MediaError(422, "AI_REFERENCE_REQUIRED")
+	}
 	if images > op.MaxImages || videos > op.MaxVideos {
 		return nil, nil, nil, MediaError(422, "AI_INPUT_LIMIT_EXCEEDED")
 	}
@@ -436,6 +581,17 @@ func (s *Service) prepareMedia(ctx context.Context, env, tenant, key, capability
 			}
 		}
 	}
+	if capability == catalog.SpeechSynthesis {
+		client, e := ttsfactory.NewClient(op.Driver)
+		if e != nil {
+			return nil, nil, nil, e
+		}
+		if validator, ok := client.(contract.TTSRequestValidator); ok {
+			if e = validator.Validate(contract.TTSRequest{Text: BuildPrompt(inputs), Voice: stringFromAny(defaults["voice"]), Speed: floatFromAny(defaults["speed"]), Format: stringFromAny(defaults["format"]), Runtime: map[string]any{"config": mc}}); e != nil {
+				return nil, nil, nil, e
+			}
+		}
+	}
 	if capability == catalog.VideoGeneration {
 		client, e := videofactory.NewClient(op.Driver)
 		if e != nil {
@@ -447,6 +603,8 @@ func (s *Service) prepareMedia(ctx context.Context, env, tenant, key, capability
 			}
 		}
 	}
+	// 在请求私有副本中固定解析后的操作，不能修改全局 Manifest。
+	model.Model.Operations = map[string]catalog.MediaOperation{capability: op}
 	return model, mc, defaults, nil
 }
 
@@ -501,10 +659,19 @@ func imageOperationForConfig(operation catalog.MediaOperation, mc *aiconfig.Mode
 		}
 		limit = 0
 	}
+	if mc.Execution != nil && limit > 0 {
+		p := mc.Execution.Policy
+		operation.MaxImageBytes, operation.MaxTotalImageBytes, operation.MaxImagePixels = p.MaxImageBytes, p.MaxTotalImageBytes, p.MaxImagePixels
+		operation.InputFormats = p.InputFormats
+	}
 	if operation.MaxImages > limit {
 		operation.MaxImages = limit
 	}
 	if operation.MaxImages == 0 {
+		if operation.RequiresImage {
+			return operation, MediaError(409, "AI_MODEL_CONFIGURATION_INVALID")
+		}
+		operation.InputFormats = nil
 		operation.InputTypes = []string{"text"}
 		operation.MaxImageBytes, operation.MaxTotalImageBytes, operation.MaxImagePixels = 0, 0, 0
 	}

@@ -8,7 +8,17 @@
 
 ---
 
-## 0) 端口默认策略（开发/生产分离）
+## 0) 先选部署入口
+
+| 入口 | 设置位置 | 用途 |
+|---|---|---|
+| 独立镜像包 | `.env` 中的 `DEPLOYMENT_ENV` | 首装时写入实例身份，Compose 自动传递运行参数。见 [镜像包说明](../../../../deploy/powerx/container/README.md) |
+| 原生服务及手动配置 | `config.yaml` 中的 `deployment.env` | 固定的实例身份。进程的 `POWERX_ENV` 影响默认端口和开发配置加载，不能覆盖它 |
+| 隔离开发实例 | 显式追加 `compose.dev.yml` | 复用运行镜像，只读挂载编译产物。仅设置 `dev` 仍按原方式启动，见 [开发与发布规范](../../../ops/home-development-and-release.md) |
+
+容器由镜像标识，无需手填运行方式。以下手工配置清单不要求独立镜像包用户再配一套原生服务环境文件。
+
+### 端口默认策略
 
 默认值按 `POWERX_ENV` 生效：
 
@@ -90,7 +100,6 @@ umask 077 && head -c 32 /dev/urandom | base64
 
 至少确认：
 - `POWERX_ENV`
-- `POWERX_MODE`
 - `POWERX_LINKS_ROOT`（默认 `/opt/powerx`）
 - `POWERX_RELEASES_ROOT`（默认 `/opt/powerx/releases`）
 - `POWERX_RUNTIME_ROOT`（默认 `/etc/powerx`）
@@ -128,7 +137,7 @@ Docker 模式建议新增：
 
 最常用必改项：
 - `POWERX_BACKEND`（指向 backend 地址）
-- `WS_UPSTREAM`（指向 websocket 地址）
+- `NUXT_PUBLIC_WS_ORIGIN`（浏览器可达的 ws 或 wss 地址）和 `NUXT_PUBLIC_WS_PATH`（路径，默认 `/api/ws`）
 
 如果 web-admin 仍与 backend 共用 `/etc/powerx/powerx.env`，请确保 service 与实际变量来源一致。
 
@@ -142,6 +151,6 @@ Docker 模式建议新增：
 - [ ] PostgreSQL 可连通（`database.dsn` 正确）
 - [ ] Redis 可连通（`cache` 与 `queue.redis` 正确）
 - [ ] `/etc/powerx/powerx.env` 已从模板复制并改成真实值
-- [ ] web-admin 的 `POWERX_BACKEND/WS_UPSTREAM` 指向正确地址
+- [ ] web-admin 的后端地址和浏览器 WebSocket 地址、路径均正确
 - [ ] Docker 宿主机目录已准备：`/etc/powerx` 与 `/var/lib/powerx/{postgres,redis,uploads}`
 - [ ] 启用插件安装时，数据库管理员账号具备创建受限 Role/User 与 Schema/Database 的权限

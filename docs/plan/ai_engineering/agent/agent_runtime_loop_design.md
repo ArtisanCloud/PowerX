@@ -77,6 +77,8 @@ User Goal -> Runtime Controller -> Resource Observation Plane
 
 [业务任务分发](agent_business_task_routing.md)位于 Runtime Controller 内。控制面指令继续走原确定性处理器，业务动作按已注册标识匹配，自然语言由模型识别子目标。候选受资源快照约束，分发决定交给 Planner 展开。执行器不按分类名、插件 ID 或业务话术分支。
 
+[业务任务与需求覆盖](agent_requirement_coverage.md)规定 Observe 阶段保留输入来源及未匹配要求，Plan 阶段检查必要条件与依赖，Verify 阶段按实际证据核对结果。重规划沿用原始要求或记录用户确认的修订。能力缺口经脱敏进入演进流程，不能在当前 Run 内自动修改已发布能力。
+
 ## 4. 资源观察与能力发现
 
 ### 4.1 资源不是裸访问权

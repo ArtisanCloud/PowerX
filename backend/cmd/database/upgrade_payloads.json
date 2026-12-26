@@ -1,11 +1,11 @@
 [
   {
     "name": "core",
-    "checksum": "743ce27a429f3c822bf69313c0d5e112e5df9b8347897ad92e8cbac266b8185e"
+    "checksum": "c2aa0fe5a887d3772d4edb79a6c5fd91980ab5682a0df5eba7195c9879cae455"
   },
   {
     "name": "agent",
-    "checksum": "15c879bc4555b1e3faa96811db93065b534cec1c5260b1e94716dd0e42f9153f"
+    "checksum": "396492388e8ef4095a61692f82cd9420d3359fdeddc3b6a4f628cde4ee167721"
   },
   {
     "name": "knowledge",
@@ -13,6 +13,6 @@
   },
   {
     "name": "catalog",
-    "checksum": "a34412b84393bd0ed7351bec0fb3d8f340a6c31c49aa0ff79b6aee4fddec24ff"
+    "checksum": "6fffa32fe5e86a03d4d97639cee20404816cdaae605d95a94cedc209954e8ef8"
   }
 ]

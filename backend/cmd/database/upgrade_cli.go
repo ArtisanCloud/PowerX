@@ -170,10 +170,27 @@ func envUpgradeConfig() string {
 // checked by the release orchestrator before the CLI receives the source SHA.
 const supportedHomeUpgradeSource = "e93f6835c9499a958cb5a20b3af18acc81aebf16"
 
+// Home 的图片热修复只换过应用二进制。数据库来源以最后一次成功的迁移履历为准。
+const homeProtocolBaseline = "6b8bfb1a7546d1bfe65579fcf3a30c6765dbe985"
+
+func recordedProtocolBaseline(ctx context.Context, db *gorm.DB, source string) (bool, error) {
+	if source != homeProtocolBaseline || !db.Migrator().HasTable(&database.UpgradeRun{}) {
+		return false, nil
+	}
+	var runs []database.UpgradeRun
+	err := db.WithContext(ctx).Select("release_id").Where("status = ?", "succeeded").
+		Order("started_at DESC").Limit(1).Find(&runs).Error
+	return len(runs) == 1 && runs[0].ReleaseID == "sha-"+source, err
+}
+
 // 先验证真实 schema / 数据，再允许已声明来源；不补记任意旧迁移为成功。
 func installedUpgradePreflight(ctx context.Context, db *gorm.DB, source, configHash string) ([]database.UpgradeBlocker, string, error) {
 	blockers := []database.UpgradeBlocker{}
-	if source != supportedUpgradeSource && source != supportedHomeUpgradeSource && source != commit {
+	recorded, err := recordedProtocolBaseline(ctx, db, source)
+	if err != nil {
+		return nil, "", err
+	}
+	if !recorded && source != supportedUpgradeSource && source != supportedHomeUpgradeSource && source != commit {
 		blockers = append(blockers, database.UpgradeBlocker{Code: "UPGRADE_SOURCE_UNSUPPORTED", Message: "Source release is outside the fixed verified baseline"})
 	}
 	var serverVersion int
