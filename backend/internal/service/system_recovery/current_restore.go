@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/ArtisanCloud/PowerX/config"
+	"github.com/ArtisanCloud/PowerX/internal/infra/pgroles"
 	snapshots "github.com/ArtisanCloud/PowerX/internal/service/snapshot_ops"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -160,7 +161,7 @@ func (r *CurrentRuntime) restoreCurrent(ctx context.Context, j *snapshots.Manage
 	if err = checkCurrentRedis(ctx, current); err != nil {
 		return err
 	}
-	if err = checkDump(ctx, filepath.Join(staging, "database/database.dump")); err != nil {
+	if err = checkDump(ctx, source.DatabaseDSN, filepath.Join(staging, "database/database.dump")); err != nil {
 		return err
 	}
 	// 连接、端口、目录属于这一个安装；恢复业务配置和密钥，不创建或切换 DSN。
@@ -216,17 +217,17 @@ func (r *CurrentRuntime) restoreCurrent(ctx context.Context, j *snapshots.Manage
 	if err = r.phase(j, "rollback_point_saved"); err != nil {
 		return err
 	}
-	if err = r.beginStorageRestoreChecked(ctx, j, source.DatabaseDSN); err != nil {
-		return err
+	beforeDrop := func() error {
+		if err := r.beginStorageRestoreChecked(ctx, j, source.DatabaseDSN); err != nil {
+			return err
+		}
+		journal.DatabaseTouched = true
+		if err := snapshots.WriteCoordinatorJSON(r.journalFile(j.ID), journal); err != nil {
+			return err
+		}
+		return r.phase(j, "replacing_database")
 	}
-	journal.DatabaseTouched = true
-	if err = snapshots.WriteCoordinatorJSON(r.journalFile(j.ID), journal); err != nil {
-		return err
-	}
-	if err = r.phase(j, "replacing_database"); err != nil {
-		return err
-	}
-	if err = replaceCurrentDatabase(ctx, source.DatabaseDSN, filepath.Join(staging, "database/database.dump")); err != nil {
+	if err = replaceCurrentDatabase(ctx, source.DatabaseDSN, filepath.Join(staging, "database/database.dump"), beforeDrop); err != nil {
 		return err
 	}
 	if err = r.installCurrentFiles(ctx, &journal); err != nil {
@@ -256,7 +257,7 @@ func (r *CurrentRuntime) checkConnection(source snapshots.Config) error {
 	return nil
 }
 
-func checkDump(ctx context.Context, file string) error {
+func checkDump(ctx context.Context, dsn, file string) error {
 	tool, err := exec.LookPath("pg_restore")
 	if err != nil {
 		return errors.New("缺少 pg_restore，请安装与数据库匹配的 PostgreSQL 客户端")
@@ -265,7 +266,12 @@ func checkDump(ctx context.Context, file string) error {
 	if err = cmd.Run(); err != nil {
 		return errors.New("数据库归档无法读取，未覆盖当前数据库")
 	}
-	return nil
+	admin, _, err := currentAdmin(ctx, dsn)
+	if err != nil {
+		return err
+	}
+	defer admin.Close(ctx)
+	return pgroles.Preflight(ctx, admin, tool, file, pgroles.ExistingDatabase)
 }
 
 func currentAdmin(ctx context.Context, dsn string) (*pgx.Conn, *pgx.ConnConfig, error) {
@@ -303,7 +309,7 @@ func checkCurrentDatabase(ctx context.Context, dsn string) error {
 	}
 	return nil
 }
-func replaceCurrentDatabase(ctx context.Context, dsn, file string) error {
+func replaceCurrentDatabase(ctx context.Context, dsn, file string, beforeDrop func() error) error {
 	if err := checkCurrentDatabase(ctx, dsn); err != nil {
 		return err
 	}
@@ -320,6 +326,15 @@ func replaceCurrentDatabase(ctx context.Context, dsn, file string) error {
 		return errors.New("无法读取当前数据库所有者")
 	}
 	name := pgx.Identifier{cfg.Database}.Sanitize()
+	// A protection snapshot can take a long time. Recheck on the actual
+	// administrative connection before recording a destructive attempt.
+	// This gate also applies to the rollback archive during compensation.
+	if err = pgroles.Preflight(ctx, c, "pg_restore", file, pgroles.ExistingDatabase); err != nil {
+		return err
+	}
+	if err = beforeDrop(); err != nil {
+		return err
+	}
 	if _, err = c.Exec(ctx, "DROP DATABASE IF EXISTS "+name); err != nil {
 		return errors.New("无法进入数据库恢复，未强制终止任何外部连接")
 	}
@@ -365,10 +380,10 @@ func (r *CurrentRuntime) compensateCurrent(ctx context.Context, j *snapshots.Man
 			return err
 		}
 		if journal.DatabaseTouched {
-			if err = r.beginStorageRestoreChecked(ctx, j, source.DatabaseDSN); err != nil {
-				return err
+			beforeDrop := func() error {
+				return r.beginStorageRestoreChecked(ctx, j, source.DatabaseDSN)
 			}
-			if err = replaceCurrentDatabase(ctx, source.DatabaseDSN, filepath.Join(target, "database/database.dump")); err != nil {
+			if err = replaceCurrentDatabase(ctx, source.DatabaseDSN, filepath.Join(target, "database/database.dump"), beforeDrop); err != nil {
 				return err
 			}
 		}

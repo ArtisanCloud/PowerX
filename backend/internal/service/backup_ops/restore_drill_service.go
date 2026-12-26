@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ArtisanCloud/PowerX/internal/infra/pgroles"
 	inst "github.com/ArtisanCloud/PowerX/internal/service/backup_ops/instrumentation"
 	obsops "github.com/ArtisanCloud/PowerX/internal/service/observability_ops"
 	modelops "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/ops"
@@ -297,6 +298,9 @@ func (s *RestoreDrillService) runRestoreScript(ctx context.Context, sourceJobID 
 	env, e := postgresEnvironment(sourceDSN(s.db))
 	if e != nil {
 		return "", e
+	}
+	if err := pgroles.CheckTarget(ctx, sourceDSN(s.db), "pg_restore", artifactPath, pgroles.Remapped); err != nil {
+		return "", err
 	}
 	res, err := s.runner.Run(ctx, ScriptSpec{
 		Env:     env,
