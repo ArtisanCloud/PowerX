@@ -437,12 +437,15 @@ func (s *JobService) persistBackupArtifact(ctx context.Context, job *modelops.Ba
 		Checksum:    checksum,
 		ContentType: "application/postgresql-custom",
 	}
-	if err := writeArtifactSidecars(absPath, sourceDSN(s.db), job, row); err != nil {
-		return fmt.Errorf("write backup manifest: %w", err)
+	manifestErr := writeArtifactSidecars(ctx, absPath, sourceDSN(s.db), job, row)
+	if manifestErr != nil && !errors.Is(manifestErr, errRoleInventoryIncomplete) {
+		return fmt.Errorf("write backup manifest: %w", manifestErr)
 	}
 	row.Normalize()
-	_, err = s.artifactRepo.Create(ctx, row)
-	return err
+	if _, err = s.artifactRepo.Create(ctx, row); err != nil {
+		return err
+	}
+	return manifestErr
 }
 
 // RunDue 从任务持久化时间推导下一次执行；重启不会重新开始整个等待周期。

@@ -15,7 +15,8 @@ import (
 )
 
 func TestFixedVerificationGatewayServesWebAndCoreSocketRoutes(t *testing.T) {
-	root, err := os.MkdirTemp("/private/tmp", "px-gateway-")
+	// Use the runner's private TMPDIR on Linux. Keep the name short for Unix sockets.
+	root, err := os.MkdirTemp("", "px-gw-")
 	require.NoError(t, err)
 	defer os.RemoveAll(root)
 	serve := func(name, body string) {

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/ArtisanCloud/PowerX/config"
 	"github.com/ArtisanCloud/PowerX/internal/bootstrap"
+	"github.com/ArtisanCloud/PowerX/internal/infra/pgroles"
 	"io"
 	"os"
 	"os/exec"
@@ -17,10 +18,12 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 
 	snapshotops "github.com/ArtisanCloud/PowerX/internal/service/snapshot_ops"
 	recoveryops "github.com/ArtisanCloud/PowerX/internal/service/system_recovery"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
+	"github.com/jackc/pgx/v5"
 )
 
 var version = "unversioned"
@@ -34,7 +37,7 @@ func main() {
 	}
 }
 func run() error {
-	action := flag.String("action", "list", "local、list、export、import、initialize-instance、coordinator、recovery-access、run-active、run-instance、resume-candidate")
+	action := flag.String("action", "list", "check-restore-roles、local、list、export、import、initialize-instance、coordinator、recovery-access、run-active、run-instance、resume-candidate")
 	defaultDirectory, directorySource := snapshotops.DefaultStorage()
 	if override := os.Getenv("POWERX_SNAPSHOT_DIRECTORY"); override != "" {
 		defaultDirectory = override
@@ -42,7 +45,7 @@ func run() error {
 	}
 	directory := flag.String("directory", defaultDirectory, "独立快照保存根目录（绝对路径；优先于 POWERX_SNAPSHOT_DIRECTORY）")
 	id := flag.String("id", "", "要导出或初始化的快照 UUID")
-	file := flag.String("file", "", "导入包或新的导出文件路径")
+	file := flag.String("file", "", "导入包、新的导出文件或待检查数据库备份的绝对路径")
 	passwordFile := flag.String("password-file", "", "仅当前用户可读的口令文件，不在命令行传明文口令")
 	profileFile := flag.String("profile", "", "私有恢复协调器部署合同")
 	runFile := flag.String("run-file", "", "协调器生成的私有实例启动文件")
@@ -67,6 +70,30 @@ func run() error {
 	})
 	if *showVersion {
 		return json.NewEncoder(os.Stdout).Encode(map[string]string{"program": "snapshot-tool", "version": version, "commit": commit, "build_time": buildTime, "platform": runtime.GOOS + "/" + runtime.GOARCH})
+	}
+	if *action == "check-restore-roles" {
+		// Explicit target only. pgx reads credentials from the PostgreSQL environment.
+		if !filepath.IsAbs(*file) || os.Getenv("PGHOST") == "" || os.Getenv("PGDATABASE") == "" || os.Getenv("PGUSER") == "" {
+			return errors.New("请指定 -file 备份绝对路径并设置目标 PGHOST、PGDATABASE 和 PGUSER")
+		}
+		if info, err := os.Lstat(*file); err != nil || !info.Mode().IsRegular() {
+			return errors.New("数据库备份必须是普通文件")
+		}
+		roles, err := pgroles.Inventory(context.Background(), "pg_restore", *file, pgroles.CreateDatabase)
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		conn, err := pgx.Connect(ctx, "")
+		if err != nil {
+			return errors.New("无法连接目标 PostgreSQL 核对角色")
+		}
+		defer conn.Close(ctx)
+		if err = pgroles.Check(ctx, conn, roles); err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"required_roles": roles, "roles_present": true})
 	}
 	if *action != "recovery-access" && *action != "initialize-instance" && *action != "recovery-status" && *action != "rollback-environment" && *action != "cleanup-environment" && *action != "local-preflight" && *action != "local" && *action != "list" && *action != "export" && *action != "import" && *action != "coordinator" && *action != "run-instance" && *action != "run-active" && *action != "resume-candidate" {
 		return errors.New("未知操作；请使用 -help 查看支持的受控操作")

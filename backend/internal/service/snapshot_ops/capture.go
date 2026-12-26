@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ArtisanCloud/PowerX/internal/infra/pgroles"
 	budget "github.com/ArtisanCloud/PowerX/internal/infra/storage_budget"
 	"io"
 	"os"
@@ -158,6 +159,12 @@ func (s *Service) capture(ctx context.Context, j *Snapshot) error {
 		return e
 	}
 	m := Manifest{Contract: Contract, ID: j.ID, Instance: cfg.Instance, Version: cfg.Version, Platform: cfg.Platform, CapturedAt: capturedAt, DatabaseSnapshot: snapshot, Files: []Entry{}, Components: []Component{}}
+	if _, postgres := s.opts.Backend.(*PostgresBackend); postgres {
+		m.RequiredRoles, e = pgroles.Inventory(ctx, "pg_restore", filepath.Join(dest, "database/database.dump"), pgroles.CreateDatabase)
+		if e != nil {
+			return e
+		}
+	}
 	if e = filepath.WalkDir(dest, func(p string, d os.DirEntry, we error) error {
 		if we != nil {
 			return we
