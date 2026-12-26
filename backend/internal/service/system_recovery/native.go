@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/ArtisanCloud/PowerX/config"
+	"github.com/ArtisanCloud/PowerX/internal/infra/pgroles"
 	pluginmanager "github.com/ArtisanCloud/PowerX/internal/infra/plugin/manager"
 	snapshots "github.com/ArtisanCloud/PowerX/internal/service/snapshot_ops"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
@@ -579,6 +580,9 @@ func (n *Native) ResetCandidateVerification(ctx context.Context, d Deployment) e
 	return os.WriteFile(filepath.Join(d.Root, "redis", "dump.rdb"), raw, 0600)
 }
 func restoreDatabase(ctx context.Context, bin, dsn, file string) error {
+	if err := pgroles.CheckTarget(ctx, dsn, filepath.Join(bin, "pg_restore"), file, pgroles.Remapped); err != nil {
+		return err
+	}
 	cmd := exec.CommandContext(ctx, filepath.Join(bin, "pg_restore"), "--exit-on-error", "--no-owner", "--no-privileges", "--dbname", dsn, file)
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C"}
 	if out, e := cmd.CombinedOutput(); e != nil {
