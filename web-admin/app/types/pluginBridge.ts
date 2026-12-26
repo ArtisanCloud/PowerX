@@ -20,6 +20,7 @@ export type PluginBridgeMessage = PluginBridgeEnvelope & { source: 'plugin' | 'p
   | { type: 'auth:applied'; sequence: number; sessionId: string; revision: number }
   | { type: 'auth:rejected'; sequence: number; sessionId?: string; revision?: number; code?: string }
   | { type: 'auth:required'; sequence: number; sessionId: string; revision: number; code: 'IAM_CONTEXT_USER_SESSION_INVALID' }
+  | { type: 'navigation:request'; path: string }
   | { type: 'navigation:result'; requestId: string; ok: boolean }
 );
 

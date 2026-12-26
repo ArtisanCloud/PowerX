@@ -53,6 +53,37 @@ test(`${description} restores missing cookies before its first iframe request`, 
 });
 }
 
+test('catalog shortcuts, sidebar and browser history follow the host route without reloading the plugin', async ({ browser, baseURL }) => {
+  const context = await openContext(browser, baseURL!, session());
+  try {
+    const page = await context.newPage();
+    const productBase = `/_p/${pluginId}/admin/operations/ai-craft/products/`;
+    const frame = page.frameLocator('iframe');
+    const matches = async (key: string, title: string) => {
+      await expect(page).toHaveURL(baseURL + productBase + key);
+      await expect(page.getByRole('treeitem', { name: title, exact: true })).toHaveAttribute('aria-current', 'page');
+      await expect(page.getByRole('navigation', { name: 'Breadcrumb' })).toContainText(title);
+      await expect.poll(() => page.frames().find(item => item.parentFrame())?.url()).toContain(productBase + key);
+    };
+    await page.goto(productBase + 'collections');
+    await ready(page);
+    await matches('collections', 'Business Catalog');
+    await frame.getByRole('link', { name: 'Shopify Catalog' }).click();
+    await matches('config', 'Shopify Catalog');
+    await page.evaluate(() => history.back());
+    await matches('collections', 'Business Catalog');
+    await page.evaluate(() => history.forward());
+    await matches('config', 'Shopify Catalog');
+    await page.getByRole('treeitem', { name: 'Business Catalog', exact: true }).click();
+    await matches('collections', 'Business Catalog');
+    await expect.poll(async () => (await documents(page)).length).toBe(1);
+    await page.reload();
+    await ready(page);
+    await matches('collections', 'Business Catalog');
+    await expect.poll(async () => (await documents(page)).length).toBe(2);
+  } finally { await context.close(); }
+});
+
 test('refreshing the bookmark after removing session cookies restores credentials again', async ({ browser, baseURL }) => {
   const context = await openContext(browser, baseURL!, session());
   try {

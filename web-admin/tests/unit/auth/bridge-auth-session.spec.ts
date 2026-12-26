@@ -41,6 +41,33 @@ describe('injected consumer v2',()=>{
       expect(cb).toHaveBeenCalledTimes(1);expect(later).toHaveBeenCalledTimes(1);
     }finally{f.close();}
   });
+  it('routes marked same-plugin shortcuts via the host and preserves native modified clicks', () => {
+    const f = fixture();
+    try {
+      const doc = f.dom.window.document;
+      const anchor = doc.createElement('a');
+      const inner = doc.createElement('span');
+      anchor.href = `/_p/${pluginId}/admin/products/config?sku=20#variants`;
+      anchor.append(inner);
+      doc.body.append(anchor);
+      let seen = 0;
+      doc.addEventListener('click', event => { seen++; event.preventDefault(); });
+      f.message('sync');
+      const click = (options: MouseEventInit = {}) => inner.dispatchEvent(new f.dom.window.MouseEvent('click', {bubbles:true, cancelable:true, ...options}));
+      const requests = () => f.post.mock.calls.map(args => args[0]).filter(packet => packet.type === 'navigation:request');
+      click();
+      anchor.setAttribute('data-powerx-host-navigation', '');
+      click({ metaKey:true });
+      click({ ctrlKey:true });
+      expect(seen).toBe(3);
+      expect(requests()).toHaveLength(0);
+      click();
+      expect(seen).toBe(3);
+      expect(requests()).toHaveLength(1);
+      expect(requests()[0]).toMatchObject({pluginId, instanceId, path:`/_p/${pluginId}/admin/products/config?sku=20#variants`});
+      expect(f.dom.window.location.pathname).toBe(`/_p/${pluginId}/admin/current`);
+    } finally { f.close(); }
+  });
   it('acknowledges the current deep link without a Router adapter',()=>{
     const f=fixture();try{
       f.message('sync');f.message('navigate',{requestId:'same',path:'/current'});

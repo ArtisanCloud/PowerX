@@ -44,7 +44,7 @@ describe('host session proxy boundary',()=>{
       status:200,headers:{'content-type':'text/html'},
     })));
     const result=await (handler as any)({url:'/_p/plugin/admin/current?__px_iframe=1',method:'GET',node:{req:{headers:{}}}});
-    expect(result).toContain('<script src="/powerx-bridge-client.js?v=2"></script>');
+    expect(result).toContain('<script src="/powerx-bridge-client.js?v=2.1"></script>');
     expect(result).not.toContain('data-powerx-plugin-frame-error');
   });
   it('keeps the upstream-not-ready response available for bounded startup retries',async()=>{
