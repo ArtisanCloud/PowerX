@@ -156,6 +156,28 @@ describe("检测面板", () => {
     wrapper.unmount();
   });
 
+  it("文本试跑允许替换示例、恢复默认值，空白和进行中不可提交", async () => {
+    const onTestQuickCall = vi.fn();
+    const wrapper = render({ prompt: "Hello", quickCallValidates: false, onTestQuickCall });
+    const input = wrapper.get("textarea");
+    const run = wrapper.get('[data-testid="ai-run-test"]');
+    expect((input.element as HTMLTextAreaElement).value).toBe("Hello");
+    await input.setValue("后场起跳\n搭档封网");
+    expect(wrapper.emitted("update:prompt")?.[0]).toEqual(["后场起跳\n搭档封网"]);
+    await wrapper.setProps({ prompt: "  \n" });
+    expect(run.attributes("disabled")).toBeDefined();
+    await run.trigger("click");
+    expect(onTestQuickCall).not.toHaveBeenCalled();
+    await wrapper.get('[data-testid="ai-reset-prompt"]').trigger("click");
+    expect(wrapper.emitted("resetPrompt")).toHaveLength(1);
+    await wrapper.setProps({ prompt: "Hello", quickTesting: true });
+    expect(input.attributes("disabled")).toBeDefined();
+    expect(run.attributes("disabled")).toBeDefined();
+    await wrapper.setProps({ quickTesting: false, quickCallValidates: true });
+    expect(wrapper.find("textarea").exists()).toBe(false);
+    wrapper.unmount();
+  });
+
   it("媒体参数检查与文本付费调用使用准确按钮名称", async () => {
     const wrapper = render();
     expect(wrapper.findAll("button")[1].text()).toBe("检查参数");

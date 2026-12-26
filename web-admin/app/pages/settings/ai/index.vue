@@ -196,6 +196,9 @@
       <div class="space-y-6 lg:col-span-1">
         <TestPanel
           data-testid="ai-test-panel"
+          :prompt="modality === 'llm' ? testPrompt : undefined"
+          @update:prompt="testPrompt = $event"
+          @reset-prompt="testPrompt = defaultTestPrompt"
           :current-title="currentTitle"
           :current-state="currentState"
           :last-test-message="lastTestMessage"
@@ -1297,6 +1300,11 @@ const lastTestMessage = computed(() => aiSettingsStore.lastTestMessage || lastPr
 const lastTestDetail = computed(() => aiSettingsStore.lastTestDetail || "");
 // A test belongs to one form snapshot. Switching context, editing the form or
 // leaving the page invalidates both displayed and in-flight feedback.
+const defaultTestPrompt = "Hello, this is a test message.";
+const testPrompt = ref(defaultTestPrompt);
+watch([env, () => userStore.currentTenantUuid], () => {
+  testPrompt.value = defaultTestPrompt;
+}, { flush: "sync" });
 let testContextRevision = 0;
 function invalidateTestFeedback() {
   testContextRevision++;
@@ -1304,7 +1312,7 @@ function invalidateTestFeedback() {
   lastProbeMessage.value = "";
 }
 invalidateTestFeedback();
-watch([env, modality, () => currentState.value], invalidateTestFeedback, { deep: true, flush: "sync" });
+watch([env, modality, testPrompt, () => userStore.currentTenantUuid, () => currentState.value], invalidateTestFeedback, { deep: true, flush: "sync" });
 onUnmounted(invalidateTestFeedback);
 const skillsPolicyLoading = ref(false);
 const skillsPolicySaving = ref(false);
@@ -1589,14 +1597,16 @@ async function testConnection() {
 async function testQuickCall() {
   if (aiSettingsStore.testing) return;
   const validates = modality.value !== "llm";
+  const prompt = validates ? defaultTestPrompt : testPrompt.value.trim();
+  if (!prompt) return;
   const targetRevision = testContextRevision;
   try {
-    const payload = buildPayloadForCurrentModality("Hello, this is a test message.");
+    const payload = buildPayloadForCurrentModality(prompt);
     const result = await aiSettingsStore.testQuickCall(
       currentState.value.provider || "",
       currentState.value.model || "",
       payload,
-      "Hello, this is a test message."
+      prompt
     );
     if (targetRevision !== testContextRevision) return;
     const message = validates
@@ -1605,7 +1615,7 @@ async function testQuickCall() {
     aiSettingsStore.lastTestMessage = message;
     toast.add({
       title: t(validates ? "settings.ai.connectionTest.validateSuccess" : "settings.ai.connectionTest.quickSuccess"),
-      description: message,
+      description: validates ? message : undefined,
       color: "success",
     });
   } catch (error) {

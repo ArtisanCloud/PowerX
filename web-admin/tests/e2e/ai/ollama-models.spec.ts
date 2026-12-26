@@ -39,7 +39,9 @@ for (const narrow of [false, true]) {
       }
       else if (path.endsWith("/agents/test/call")) {
         runRequests.push(route.request().postDataJSON());
-        data = { ok: false };
+        data = runRequests.length === 1
+          ? { ok: false, message: "LLM_MOCK_FAILURE" }
+          : { ok: true, result: "已收到试跑内容" };
       }
       else if (path.endsWith("/agents/models")) {
         requests.push(Object.fromEntries(url.searchParams));
@@ -107,12 +109,37 @@ for (const narrow of [false, true]) {
     await model.click();
     await expect(page.getByRole("option", { name: "qwen3:32b", exact: true })).toBeVisible();
     await page.getByRole("option", { name: "qwen3:32b", exact: true }).click();
+    const prompt = page.getByTestId("ai-test-prompt");
+    const panel = page.getByTestId("ai-test-panel");
+    const custom = "后场起跳，搭档封网。\n请简短解说。";
+    await expect(prompt).toHaveValue("Hello, this is a test message.");
+    await expect(page.getByRole("option")).toHaveCount(0);
+    await prompt.click();
+    await expect(prompt).toBeFocused();
+    await prompt.fill("   ");
+    await expect(prompt).toHaveValue("   ");
+    await expect(quick).toBeDisabled();
+    await prompt.fill(custom);
     await page.getByRole("button", { name: "向量嵌入", exact: true }).click();
+    await expect(prompt).toHaveCount(0);
     await expect(model).toContainText("bge-m3:latest");
     await page.getByRole("button", { name: "LLM 文本", exact: true }).click();
     await expect(model).toContainText("qwen3:32b");
     await expect(base).toHaveValue("http://second.invalid:11434");
     await expect(refresh).toBeEnabled();
+    await expect(prompt).toHaveValue(custom);
+    await quick.click();
+    await expect(panel).toContainText("LLM_MOCK_FAILURE");
+    await expect(prompt).toHaveValue(custom);
+    await quick.click();
+    await expect(panel).toContainText("已收到试跑内容");
+    await expect(panel).not.toContainText("LLM_MOCK_FAILURE");
+    await page.getByTestId("ai-reset-prompt").click();
+    await expect(panel).not.toContainText("已收到试跑内容");
+    await quick.click();
+    await expect(panel).toContainText("已收到试跑内容");
+    expect(runRequests.map(body => body.prompt)).toEqual([custom, custom, "Hello, this is a test message."]);
+    expect(connectionRequests[0].prompt).toBeUndefined();
     const count = requests.length;
     await page.waitForTimeout(1200);
     expect(requests.length).toBe(count);
