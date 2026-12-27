@@ -2,6 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createApp, defineComponent, ref, type App } from 'vue'
 import { useDualChannelConnection, type DualChannelConnection } from '~/composables/agent/useDualChannelConnection'
 import { pendingDurableRuns, savePendingDurableRun } from '~/utils/agent/pendingDurableRun'
+import { plannedBusinessMeta } from '../../support/agentBusinessReply'
+import { businessReplyView } from '~/utils/agent/businessReply'
 import { AUTH_SESSION_KEY } from '~/utils/auth-session'
 
 vi.mock('~/stores/envStore', () => ({ useEnvStore: () => ({ currentEnv: 'dev' }) }))
@@ -27,6 +29,34 @@ const mount = () => {
   app = createApp(defineComponent({ setup() { chat = useDualChannelConnection(ref('marketing'), ref('42')); return () => null } }))
   app.mount(host)
 }
+
+it('restores a verified assessment over the final SSE event without submitting another prompt', async () => {
+  const pending = { runId, agentId: 'marketing', sessionId: '42', updatedAt: Date.now() }
+  savePendingDurableRun(localStorage, '1:tenant:dev', pending)
+  const meta = plannedBusinessMeta([['dataConflict', 'review']])
+  const coverage = [{ role: 'requirement', stage: 'conflict', result: 'unused', earlier: false, optional: false }]
+  const { business_reply, response_envelope, ...metadata } = meta
+  const payload = { success: true, metadata, data: {
+    content: '规则冲突', business_reply: { ...business_reply, coverage }, response_envelope,
+  } }
+  const calls: URL[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const parsed = new URL(url)
+    if (parsed.searchParams.has('probe')) return new Response(': connected\n\n')
+    calls.push(parsed)
+    return new Response('event: meta\ndata: ' + JSON.stringify({ durable_run: true, run_id: runId, session_id: '42', message_id: '9' }) +
+      '\n\nevent: final\ndata: ' + JSON.stringify(payload) + '\n\n')
+  }))
+  mount()
+  chat.messages.value = [{ id: 9, role: 'user', content: '历史输入', done: true }]
+  await chat.resumePendingRun()
+  await chat.resumePendingRun()
+  const answers = chat.messages.value.filter(message => message.role === 'assistant')
+  expect(answers).toHaveLength(1)
+  expect(businessReplyView(answers[0]?.meta ?? {}, key => key)?.coverage).toEqual(coverage)
+  expect(calls).toHaveLength(1)
+  expect(calls[0]?.searchParams.has('q')).toBe(false)
+})
 
 it('rebuilds from an accepted checkpoint, resumes without q, and renders exactly one result', async () => {
   savePendingDurableRun(localStorage, '1:tenant:dev', { runId, agentId: 'marketing', sessionId: '42', updatedAt: Date.now() })

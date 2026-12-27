@@ -2,7 +2,7 @@
 
 **Domain Ownership: CoreX (`corex.agent`)**
 
-**状态**　2026-12-26 实施中。T001～T003 已完成 [Core 离线预检 v1](contracts/preflight-v1.md)和[合成样本回归](preflight-acceptance.md)。T004 已完成[插件定义合同 v1](contracts/skill-coverage-v1.md)与[双仓隔离验收](skill-coverage-acceptance.md)。T005～T008 已完成 Core 工作流、跨轮修订和[需求与执行步骤隔离验收](requirement-binding-acceptance.md)。[T009](query-policy-acceptance.md) 已在电商、Framework 和 Core 分别通过查询声明隔离验收。[T010](requirement-verification-acceptance.md) 在 Core 通过使用证据核验与合成机场对照。[T011](reply-recovery-acceptance.md) 已在隔离环境验证 E2 查询回复、S2 冲突与通知对账和历史回读。真实插件安装与在线会话尚未联合验收。
+**状态**　2026-12-26 实施中。T001～T003 已完成 [Core 离线预检 v1](contracts/preflight-v1.md)和[合成样本回归](preflight-acceptance.md)。T004 已完成[插件定义合同 v1](contracts/skill-coverage-v1.md)与[双仓隔离验收](skill-coverage-acceptance.md)。T005～T008 已完成 Core 工作流、跨轮修订和[需求与执行步骤隔离验收](requirement-binding-acceptance.md)。[T009](query-policy-acceptance.md) 已在电商、Framework 和 Core 分别通过查询声明隔离验收。[T010](requirement-verification-acceptance.md) 在 Core 通过使用证据核验与合成机场对照。[T011](reply-recovery-acceptance.md) 已在隔离环境验证 E2 查询回复、S2 冲突与通知对账和历史回读。[T012](coverage-view-acceptance.md) 已验证用户详情、Root 脱敏视图、推送恢复和桌面与窄屏组件。真实插件安装与在线会话尚未联合验收。
 
 **设计来源**　[PowerX Agent 业务任务、需求覆盖与方案复用](../../docs/plan/ai_engineering/agent/agent_requirement_coverage.md)
 

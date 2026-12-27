@@ -1,6 +1,6 @@
 # 033 开发任务
 
-**当前进度**　2026-12-26 · T001～T003 通过 [Core 离线样本回归](preflight-acceptance.md)。T004 通过 [Core 和 Framework 定义往返隔离验收](skill-coverage-acceptance.md)。T005 通过 [W1 双入口隔离验收](workflow-skill-acceptance.md)。T006 通过 [W2 多步编排和恢复隔离验收](workflow-plan-acceptance.md)。P0 已完成源码和隔离验证。T007 通过[需求记录和跨轮修订隔离验收](requirement-intake-acceptance.md)。T008 通过[需求与执行步骤隔离验收](requirement-binding-acceptance.md)。T009 通过[电商双 Skill 声明和单次执行隔离验收](query-policy-acceptance.md)。T010 通过[使用证据与 A1 对照隔离验收](requirement-verification-acceptance.md)。T011 通过[自然回复、历史回读与通知对账隔离验收](reply-recovery-acceptance.md)。下一项 T012，交付业务用户摘要、逐项详情和维护者脱敏视图。编号属于 033，与 024 的 T210～T227 分开追踪。跨仓库项表示需要协同交付的工作。
+**当前进度**　2026-12-26 · T001～T003 通过 [Core 离线样本回归](preflight-acceptance.md)。T004 通过 [Core 和 Framework 定义往返隔离验收](skill-coverage-acceptance.md)。T005 通过 [W1 双入口隔离验收](workflow-skill-acceptance.md)。T006 通过 [W2 多步编排和恢复隔离验收](workflow-plan-acceptance.md)。P0 已完成源码和隔离验证。T007 通过[需求记录和跨轮修订隔离验收](requirement-intake-acceptance.md)。T008 通过[需求与执行步骤隔离验收](requirement-binding-acceptance.md)。T009 通过[电商双 Skill 声明和单次执行隔离验收](query-policy-acceptance.md)。T010 通过[使用证据与 A1 对照隔离验收](requirement-verification-acceptance.md)。T011 通过[自然回复、历史回读与通知对账隔离验收](reply-recovery-acceptance.md)。T012 通过[需求摘要、逐项详情和维护者视图隔离验收](coverage-view-acceptance.md)。下一项 T013，逐场景核对联合验收证据。编号属于 033，与 024 的 T210～T227 分开追踪。跨仓库项表示需要协同交付的工作。
 
 ## P0 · 定义与执行基础
 
@@ -24,7 +24,7 @@
 - [x] T009 · ECommerce、Framework 与 Core · FR-002、FR-006。声明可用排序、筛选、字段和输出，迁移 SPU 专属判断。先并行对比判定结果且只执行一次。新旧路径授权及版本防护等价后再切换，保留原 Agent 身份和双 Skill。
 - [x] T010 · Core 与插件维护者 · FR-007。关联步骤、操作、字段、算法与输出证据。验证 A1 的未接入、无法核验、已参与但数值不变，以及跨租户、过期、错版本和重复回执反例。
 - [x] T011 · Core · FR-008。复用 031 恢复、归档和对账，统一自然回复与历史回读。验证 E2、S2，成功空结果可自然说明，未核验的操作不重发。
-- [ ] T012 · Core 管理端 · FR-009。交付用户摘要、逐项详情与受权维护者的脱敏缺口视图。验证本地化、事件推送、权限隔离、桌面与窄屏恢复，普通用户不可见内部标识或未授权对象。
+- [x] T012 · Core 管理端 · FR-009。交付用户摘要、逐项详情与受权维护者的脱敏缺口视图。验证本地化、事件推送、权限隔离、桌面与窄屏恢复，普通用户不可见内部标识或未授权对象。
 - [ ] T013 · 联合验收 · SC-001～SC-005。逐项记录 E1/E2、S1/S2、A1 的前三步及对照样本、W1 的实际证据、失败与恢复。区分模型参与、替身、真实插件、实际部署与未验收项。
 
 **退出条件**　电商、SCRM、Airside 分别验证，试点范围逐项声明。未完成的真实入口不得标记通过。

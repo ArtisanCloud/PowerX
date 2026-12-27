@@ -272,7 +272,7 @@ func TestBusinessRuntimeActionAndUntrustedControl(t *testing.T) {
 
 // Exercise the production planner, stream delivery, guarded invoker, result
 // objects, event cursor and verified final read. Only Redis and the Host are fakes.
-func (f *routingFixture) worker(t *testing.T, afterPlan func(), expected []string, outcome string) {
+func (f *routingFixture) worker(t *testing.T, afterPlan func(), expected []string, outcome string, inspect ...func(*agent_run.RedisStore, businessReplyView)) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -361,6 +361,9 @@ func (f *routingFixture) worker(t *testing.T, afterPlan func(), expected []strin
 	require.Equal(t, outcome, reply.Outcome)
 	require.Equal(t, report["source_digest"], reply.SourceDigest)
 	require.Len(t, reply.Items, len(expected))
+	for _, read := range inspect {
+		read(store, reply)
+	}
 	require.NotEmpty(t, final.Content)
 	require.NotContains(t, final.Content, "已核验完成")
 	for _, private := range []string{"PRIVATE-123", f.obj.String(), f.run.Subject, "org.example.lab.submit", "approval_uuid"} {

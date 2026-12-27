@@ -236,6 +236,13 @@
         </div>
       </div>
 
+      <RequirementGaps
+        v-if="isDetailMode && report"
+        :key="report.run_id"
+        :gaps="report.requirement_gaps"
+        :authorized="isRoot && userStore.currentTenantUuid === report.tenant_uuid && query.run_id === report.run_id"
+      />
+
       <div v-if="isDetailMode" class="grid gap-3 md:grid-cols-4">
         <div v-for="card in metricCards" :key="card.label" class="rounded-lg border border-gray-200 bg-white p-4">
           <div class="text-xs text-gray-500">{{ card.label }}</div>
@@ -354,6 +361,7 @@
 </template>
 
 <script setup lang="ts">
+import RequirementGaps from "~/components/agent/trace/RequirementGaps.vue";
 import TraceNodeDetails from "~/components/agent/trace/TraceNodeDetails.vue";
 import TraceTimeline from "~/components/agent/trace/TraceTimeline.vue";
 import { useAgentTraceService } from "~/composables/api/services/agentTraceService";
@@ -504,14 +512,28 @@ const openDownload = (url?: string) => {
   window.open(url, "_blank", "noopener,noreferrer");
 };
 
+let traceGeneration = 0;
+watch(
+  () => [isRoot.value, userStore.user?.id, userStore.currentTenantUuid, userStore.currentMemberUuid,
+    query.tenant_uuid, query.session_id, query.message_id, query.run_id, query.trace_id],
+  () => {
+    traceGeneration++;
+    report.value = null;
+    loading.value = false;
+  },
+  { flush: "sync" },
+);
 const loadTrace = async () => {
-  if (!query.tenant_uuid || !query.session_id || !query.message_id) return;
+  if (!isRoot.value || !query.tenant_uuid || !query.session_id || !query.message_id) return;
+  const request = ++traceGeneration;
   loading.value = true;
   try {
-    report.value = await service.getReport({ ...query });
-    selectedNodeID.value = report.value.nodes?.[0]?.node_id || "";
+    const data = await service.getReport({ ...query });
+    if (request !== traceGeneration) return;
+    report.value = data;
+    selectedNodeID.value = data.nodes?.[0]?.node_id || "";
   } finally {
-    loading.value = false;
+    if (request === traceGeneration) loading.value = false;
   }
 };
 

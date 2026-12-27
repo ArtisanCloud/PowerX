@@ -5525,6 +5525,54 @@
       "update": "更新"
     },
     "chat": {
+      "coverage": {
+        "summary": "查看 {total} 项要求 · 已确认满足 {met} 项",
+        "pending": "，{unknown} 项待核实",
+        "earlier": "来自前文",
+        "optional": "可选",
+        "gaps": "查看 {count} 项待处理要求",
+        "item": "第 {number} 项",
+        "depends": "依赖第 {numbers} 项",
+        "affected": "影响后续 {count} 项",
+        "role": {
+          "scope": "可见范围",
+          "window": "时间范围",
+          "order": "排序方式",
+          "limit": "返回数量",
+          "requirement": "业务要求"
+        },
+        "stage": {
+          "ready": "已匹配",
+          "input": "需要补充信息",
+          "unsupported": "当前方式不支持",
+          "dependency": "前置条件未满足",
+          "conflict": "规则冲突",
+          "missing": "缺少业务数据",
+          "blocked": "暂时无法处理",
+          "excluded": "本次不适用"
+        },
+        "result": {
+          "met": "已采用并满足",
+          "unmet": "已采用，未满足",
+          "unknown": "尚未核实是否采用",
+          "unchecked": "已采用，结果待核实",
+          "unused": "未参与执行"
+        },
+        "category": {
+          "access": "访问受限",
+          "data": "数据缺失",
+          "conflict": "规则冲突",
+          "dependency": "依赖受阻",
+          "version": "版本变化",
+          "unsupported": "取值不支持",
+          "field": "缺少字段",
+          "rule": "缺少规则",
+          "object": "缺少业务对象",
+          "capability": "缺少执行能力",
+          "input": "等待补充",
+          "unavailable": "暂时无法判断"
+        }
+      },
       "businessReply": {
         "noAnswer": "我这次没能拿到可靠的结果，暂时还不能给你准确的答复。",
         "empty": "没有找到符合这些条件的记录。你可以换个条件再查。",

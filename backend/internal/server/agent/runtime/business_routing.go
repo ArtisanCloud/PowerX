@@ -206,7 +206,7 @@ func (b *businessExecution) invoke(ctx context.Context, taskID string) (*aschema
 				memory.CompleteTask(routeReplyID)
 			}
 		}
-		return businessReply(ctx, b.run, states)
+		return businessReplyWithCoverage(ctx, b.run, states, b.router.ReplyCoverage(ctx, b.run, b.plan.ID))
 	}
 	var p routing.Projection
 	var err error

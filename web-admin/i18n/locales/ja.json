@@ -2809,6 +2809,54 @@
       "delete": "削除"
     },
     "chat": {
+      "coverage": {
+        "summary": "要件を確認 · {total} 件中 {met} 件を満たしました",
+        "pending": "、{unknown} 件は確認待ち",
+        "earlier": "前のやり取りから継続",
+        "optional": "任意",
+        "gaps": "未解決の要件 {count} 件を確認",
+        "item": "項目 {number}",
+        "depends": "前提項目 {numbers}",
+        "affected": "後続 {count} 件に影響",
+        "role": {
+          "scope": "閲覧範囲",
+          "window": "対象期間",
+          "order": "並び順",
+          "limit": "取得件数",
+          "requirement": "業務要件"
+        },
+        "stage": {
+          "ready": "対応可能",
+          "input": "情報の追加が必要",
+          "unsupported": "現在の方法では未対応",
+          "dependency": "前提条件が未達",
+          "conflict": "ルールが競合",
+          "missing": "データ不足",
+          "blocked": "対応不可",
+          "excluded": "今回は対象外"
+        },
+        "result": {
+          "met": "適用済み・達成",
+          "unmet": "適用済み・未達",
+          "unknown": "適用は未確認",
+          "unchecked": "適用済み・結果未確認",
+          "unused": "未適用"
+        },
+        "category": {
+          "access": "アクセス制限",
+          "data": "データ不足",
+          "conflict": "ルールの競合",
+          "dependency": "依存先が未解決",
+          "version": "バージョン変更",
+          "unsupported": "未対応の値",
+          "field": "項目不足",
+          "rule": "ルール不足",
+          "object": "業務オブジェクト不足",
+          "capability": "実行機能不足",
+          "input": "入力待ち",
+          "unavailable": "判定保留"
+        }
+      },
       "businessReply": {
         "noAnswer": "今回は確かな結果が得られなかったため、正確なお答えができません。",
         "empty": "条件に一致する記録は見つかりませんでした。条件を変えてもう一度お試しください。",

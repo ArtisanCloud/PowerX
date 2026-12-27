@@ -25,6 +25,11 @@
             {{ String(report.summary?.status || '-') }}
           </UBadge>
         </div>
+        <RequirementGaps
+          :key="report.run_id"
+          :gaps="report.requirement_gaps"
+          :authorized="user.isRoot && user.currentTenantUuid === report.tenant_uuid && query?.run_id === report.run_id"
+        />
         <div class="grid max-h-[72dvh] gap-5 overflow-y-auto pr-1 xl:grid-cols-[minmax(0,1fr)_460px]">
           <TraceTimeline
             :events="timeline"
@@ -46,6 +51,8 @@ import { computed, ref, watch } from "vue";
 import { useAgentTraceService } from "~/composables/api/services/agentTraceService";
 import type { AgentTraceNode, AgentTraceQuery, AgentTraceReport } from "~/composables/api/types/agentTrace";
 import { filterTraceEventsForRun } from "~/utils/agent/traceTimeline";
+import { useUserStore } from "~/stores/user";
+import RequirementGaps from "./RequirementGaps.vue";
 import TraceNodeDetails from "./TraceNodeDetails.vue";
 import TraceTimeline from "./TraceTimeline.vue";
 
@@ -58,6 +65,7 @@ const emit = defineEmits<{
   "update:modelValue": [value: boolean];
 }>();
 
+const user = useUserStore();
 const { t } = useI18n();
 const service = useAgentTraceService();
 const loading = ref(false);
@@ -75,7 +83,8 @@ const selectedNode = computed<AgentTraceNode | null>(() =>
 );
 const isFailed = computed(() => String(report.value?.summary?.status || "").toLowerCase() === "failed");
 
-const load = async () => {
+let generation = 0;
+const load = async (request: number) => {
   if (!props.query?.tenant_uuid || !props.query.session_id || !props.query.message_id || !props.query.run_id) {
     loadError.value = t("agent.chat.traceReport.missingIdentity");
     report.value = null;
@@ -84,21 +93,30 @@ const load = async () => {
   loading.value = true;
   loadError.value = "";
   try {
-    report.value = await service.getReport(props.query);
+    const data = await service.getReport({ ...props.query });
+    if (request !== generation) return;
+    report.value = data;
     selectedNodeID.value = report.value.nodes?.[0]?.node_id || "";
   } catch (error) {
+    if (request !== generation) return;
     report.value = null;
     loadError.value = error instanceof Error ? error.message : t("agent.chat.traceReport.loadFailed");
   } finally {
-    loading.value = false;
+    if (request === generation) loading.value = false;
   }
 };
 
 watch(
-  () => [open.value, props.query?.tenant_uuid, props.query?.session_id, props.query?.message_id, props.query?.run_id],
+  () => [open.value, user.isRoot, user.user?.id, user.currentTenantUuid, user.currentMemberUuid,
+    props.query?.tenant_uuid, props.query?.session_id, props.query?.message_id, props.query?.run_id, props.query?.trace_id],
   ([isOpen]) => {
-    if (isOpen) void load();
+    generation++;
+    report.value = null;
+    loading.value = false;
+    loadError.value = "";
+    if (isOpen && user.isRoot) void load(generation);
+    else if (isOpen) open.value = false;
   },
-  { immediate: true },
+  { immediate: true, flush: "sync" },
 );
 </script>

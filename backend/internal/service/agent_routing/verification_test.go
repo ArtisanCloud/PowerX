@@ -81,6 +81,13 @@ func TestT010PrivateUsageAndReplay(t *testing.T) {
 			report, err := o.Verification(ctx, run, plan.ID)
 			require.NoError(t, err)
 			require.Equal(t, mode == "checked", report.RequiredSatisfied)
+			view := o.ReplyCoverage(ctx, run, plan.ID)
+			require.Len(t, view, 1)
+			if mode == "checked" {
+				require.Equal(t, "met", view[0].Result)
+			} else {
+				require.Equal(t, "unknown", view[0].Result)
+			}
 			if mode == "checked" {
 				require.Equal(t, "applied", report.Items[0].Usage)
 				require.Equal(t, []uuid.UUID{id}, report.Items[0].Evidence)
@@ -96,6 +103,7 @@ func TestT010PrivateUsageAndReplay(t *testing.T) {
 			require.EqualValues(t, 1, h.reads.Load())
 			require.Zero(t, h.writes.Load()+h.checks.Load())
 			d.denied = true
+			require.Nil(t, o.ReplyCoverage(ctx, run, plan.ID))
 			_, err = o.Verification(ctx, run, plan.ID)
 			require.ErrorIs(t, err, ErrDenied)
 		})

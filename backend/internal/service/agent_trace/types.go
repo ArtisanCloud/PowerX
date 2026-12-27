@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	q "github.com/ArtisanCloud/PowerX/pkg/corex/agent/requirements"
 )
 
 const (
@@ -238,21 +240,22 @@ type AgentReportQuery struct {
 }
 
 type AgentRunReport struct {
-	ReportScope  string                   `json:"report_scope"`
-	Format       string                   `json:"format"`
-	TenantUUID   string                   `json:"tenant_uuid"`
-	SessionID    string                   `json:"session_id"`
-	MessageID    string                   `json:"message_id,omitempty"`
-	RunID        string                   `json:"run_id"`
-	TraceID      string                   `json:"trace_id"`
-	GeneratedBy  string                   `json:"generated_by,omitempty"`
-	GeneratedAt  time.Time                `json:"generated_at"`
-	Summary      map[string]any           `json:"summary,omitempty"`
-	Timeline     []AgentTraceEvent        `json:"timeline,omitempty"`
-	Nodes        []AgentTraceNodeSnapshot `json:"nodes,omitempty"`
-	RunState     *AgentRunStateSnapshot   `json:"run_state,omitempty"`
-	Errors       []map[string]any         `json:"errors,omitempty"`
-	ArtifactRefs []string                 `json:"artifact_refs,omitempty"`
+	RequirementGaps []q.Gap                  `json:"requirement_gaps,omitempty"`
+	ReportScope     string                   `json:"report_scope"`
+	Format          string                   `json:"format"`
+	TenantUUID      string                   `json:"tenant_uuid"`
+	SessionID       string                   `json:"session_id"`
+	MessageID       string                   `json:"message_id,omitempty"`
+	RunID           string                   `json:"run_id"`
+	TraceID         string                   `json:"trace_id"`
+	GeneratedBy     string                   `json:"generated_by,omitempty"`
+	GeneratedAt     time.Time                `json:"generated_at"`
+	Summary         map[string]any           `json:"summary,omitempty"`
+	Timeline        []AgentTraceEvent        `json:"timeline,omitempty"`
+	Nodes           []AgentTraceNodeSnapshot `json:"nodes,omitempty"`
+	RunState        *AgentRunStateSnapshot   `json:"run_state,omitempty"`
+	Errors          []map[string]any         `json:"errors,omitempty"`
+	ArtifactRefs    []string                 `json:"artifact_refs,omitempty"`
 }
 
 type AgentRunStateSnapshot struct {

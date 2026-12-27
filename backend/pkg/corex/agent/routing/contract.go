@@ -174,10 +174,21 @@ const BusinessReplySchema = "powerx.business-reply/v1"
 // BusinessReply is a display-only companion. Arbitrary messages, object
 // identities, routing parameters and executable actions are not accepted.
 type BusinessReply struct {
+	Coverage     []RequirementResult `json:"coverage,omitempty"`
 	Schema       string              `json:"schema"`
 	SourceDigest string              `json:"source_digest"`
 	Outcome      string              `json:"outcome"`
 	Items        []BusinessReplyItem `json:"items"`
+}
+
+// RequirementResult contains only closed, localized categories in source order.
+// No references, customer text, resource names or internal diagnostics.
+type RequirementResult struct {
+	Role     string `json:"role"`
+	Stage    string `json:"stage"`
+	Result   string `json:"result"`
+	Earlier  bool   `json:"earlier"`
+	Optional bool   `json:"optional"`
 }
 
 // BusinessReplyItem contains a typed, bounded page only for verified product queries.
@@ -232,6 +243,12 @@ func DecodeBusinessReply(raw []byte) (BusinessReply, error) {
 	}
 	if _, err := decode(raw, replySchema, &view); err != nil {
 		return BusinessReply{}, err
+	}
+	for _, item := range view.Coverage {
+		if (item.Stage == "excluded") != (item.Result == "excluded") ||
+			(item.Stage != "ready" && item.Stage != "excluded" && item.Result != "unused") {
+			return BusinessReply{}, fmt.Errorf("routing.reply_coverage_invalid")
+		}
 	}
 	pages := 0
 	for i, item := range view.Items {

@@ -8,6 +8,7 @@ import { useThinkParser } from "~/composables/agent/useThinkParser";
 import { useMessageTypewriter } from "~/composables/agent/useTypewriter";
 import { useUserStore } from "~/stores/user";
 import ThinkBlock from "~/components/agent/ThinkBlock.vue";
+import RequirementDetails from "./RequirementDetails.vue";
 import AgentMarkdown from "~/components/agent/AgentMarkdown.vue";
 import AgentTraceReportModal from "~/components/agent/trace/AgentTraceReportModal.vue";
 import type { AgentTraceQuery } from "~/composables/api/types/agentTrace";
@@ -1395,6 +1396,11 @@ const downloadFile = (url: string, downloadUrl?: string) => {
               </div>
             </div>
           </template>
+          <RequirementDetails
+            v-if="businessView?.coverage"
+            :key="message.id"
+            :items="businessView.coverage"
+          />
         </div>
 
         <!-- 操作区 -->

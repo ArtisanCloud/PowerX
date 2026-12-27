@@ -27,6 +27,7 @@ import (
 // AdminRunService 管理用户聊天 Run 的受理、恢复索引和唯一结果消息。
 // 与插件服务会话使用独立所有权记录，复用同一调度协议。
 type AdminRunService struct {
+	routingDB         *gorm.DB
 	evidence          *evidencesvc.Service
 	repo              *repo.AdminRunRepository
 	Store             *agent_run.RedisStore
@@ -42,7 +43,7 @@ type AdminRunService struct {
 }
 
 func NewAdminRunService(db *gorm.DB, store *agent_run.RedisStore, queue agent_run.TaskEnqueuer, objects agent_run.ReportObjectStore, env string, deadline time.Duration) *AdminRunService {
-	return &AdminRunService{repo: repo.NewAdminRunRepository(db), evidence: evidencesvc.NewService(db), Store: store, Queue: queue, Objects: objects, Loader: newAdminInputLoader(db, objects), Output: &DurableFinalOutputReader{Runs: store, Objects: objects}, Env: env, Deadline: deadline}
+	return &AdminRunService{routingDB: db, repo: repo.NewAdminRunRepository(db), evidence: evidencesvc.NewService(db), Store: store, Queue: queue, Objects: objects, Loader: newAdminInputLoader(db, objects), Output: &DurableFinalOutputReader{Runs: store, Objects: objects}, Env: env, Deadline: deadline}
 }
 func adminIdentity(row *model.AdminRunAdmission) agent_run.Snapshot {
 	return agent_run.Snapshot{TenantUUID: row.TenantUUID.String(), Env: row.Env, RunID: row.UUID.String(), SessionID: row.SessionUUID.String(), MessageID: row.MessageUUID.String(), TraceID: row.TraceUUID.String(), Status: "accepted", DeadlineAt: row.DeadlineAt}

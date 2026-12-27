@@ -2,7 +2,7 @@ import { mount } from "@vue/test-utils";
 import { readonly, ref } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import MessageItem from "~/components/agent/MessageItem.vue";
-import { businessReplyKey, renderBusinessReply } from "~/utils/agent/businessReply";
+import { businessReplyKey, businessReplyView, renderBusinessReply } from "~/utils/agent/businessReply";
 import { normalizeHistoryMessageMeta } from "~/utils/agent/historyMessageMeta";
 import { businessMeta, plannedBusinessMeta, productMeta } from "../../support/agentBusinessReply";
 import zh from "../../../i18n/locales/zh.json";
@@ -24,6 +24,49 @@ vi.mock("~/components/agent/AgentMarkdown.vue", () => ({
   default: { props: ["source"], template: "<article>{{ source }}</article>" },
 }));
 afterEach(() => vi.unstubAllGlobals());
+
+describe("requirement coverage", () => {
+  const item = { role: "scope", stage: "ready", result: "unknown", optional: false, earlier: true };
+  const example = plannedBusinessMeta([["productListUnsupported", "checkInput"]]);
+  const meta = { ...example, business_reply: { ...example.business_reply, coverage: [
+    item, { ...item, role: "window", stage: "unsupported", result: "unused", earlier: false },
+    { ...item, role: "limit", stage: "dependency", result: "unused", optional: true },
+  ] } };
+
+  it("keeps the business answer first, and restores the same assessment without internal fields", async () => {
+    vi.stubGlobal("ref", ref);
+    vi.stubGlobal("readonly", readonly);
+    const message = { id: "7", role: "assistant" as const, content: "private", done: true, timestamp: new Date(), metadata: meta };
+    const view = mount(MessageItem, {
+      props: { message },
+      global: { stubs: { UButton: true, UIcon: true } },
+    });
+    expect(view.get("article").text()).toContain("最近更新");
+    const details = view.get("details[data-coverage]");
+    expect(details.get("summary").text()).toContain("3 项要求 · 已确认满足 0 项，1 项待核实");
+    expect(details.text()).toContain("前置条件未满足");
+    expect(details.text()).not.toMatch(/private|goal_|routing|sha256|window|scope|L5/);
+    (details.element as HTMLDetailsElement).open = true;
+    await view.setProps({ message: { ...message, metadata: normalizeHistoryMessageMeta(meta) as typeof meta } });
+    expect(view.get("details").attributes("open")).toBeDefined();
+    await view.setProps({ message: { ...message, id: "8" } });
+    expect(view.get("details").attributes("open")).toBeUndefined();
+    view.unmount();
+  });
+
+  it("omits unknown fields and contradictory claims, preserving the original safe answer", () => {
+    for (const coverage of [null, [], Array(65).fill(item), [{ ...item, role: "private" }],
+      [{ ...item, stage: "blocked", result: "met" }], [{ ...item, evidence: "raw" }]]) {
+      const value = businessReplyView({ ...meta, business_reply: { ...meta.business_reply, coverage } }, key => key);
+      expect(value?.coverage).toBeUndefined();
+      expect(value?.text).toContain("productListUnsupported");
+    }
+    expect(businessReplyView({ ...meta, failure_stage: "execution" }, key => key)).toBeUndefined();
+    const keys = (value: any): string[] => Object.entries(value).flatMap(([key, child]) =>
+      typeof child === "string" ? [key] : keys(child).map(sub => key + "." + sub));
+    for (const lang of [ja, ko, en]) expect(keys(lang.agent.chat.coverage)).toEqual(keys(zh.agent.chat.coverage));
+  });
+});
 
 describe("chat replies for a single business decision", () => {
   it.each([

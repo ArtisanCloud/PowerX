@@ -1,6 +1,6 @@
 # 033 实施计划
 
-**阶段**　P0 已完成[只读预检与样本回归](preflight-acceptance.md)。T004 已完成[定义往返隔离验收](skill-coverage-acceptance.md)。T005 已完成 [W1 双入口隔离验收](workflow-skill-acceptance.md)。T006 已完成 [W2 多步编排与恢复隔离验收](workflow-plan-acceptance.md)。P1 已完成 [T007 需求记录和跨轮修订隔离验收](requirement-intake-acceptance.md)和 [T008 需求与执行步骤隔离验收](requirement-binding-acceptance.md)。已完成 [T009 电商双 Skill 隔离对照](query-policy-acceptance.md)和 [T010 使用证据与 A1 隔离验收](requirement-verification-acceptance.md)。[T011 回复与恢复隔离验收](reply-recovery-acceptance.md)已通过，下一项为 T012。以[规格](spec.md)定义行为，以[合同草案](contracts/requirement-coverage.md)讨论整体语义，以[任务清单](tasks.md)跟踪实现。
+**阶段**　P0 已完成[只读预检与样本回归](preflight-acceptance.md)。T004 已完成[定义往返隔离验收](skill-coverage-acceptance.md)。T005 已完成 [W1 双入口隔离验收](workflow-skill-acceptance.md)。T006 已完成 [W2 多步编排与恢复隔离验收](workflow-plan-acceptance.md)。P1 已完成 [T007 需求记录和跨轮修订隔离验收](requirement-intake-acceptance.md)和 [T008 需求与执行步骤隔离验收](requirement-binding-acceptance.md)。已完成 [T009 电商双 Skill 隔离对照](query-policy-acceptance.md)和 [T010 使用证据与 A1 隔离验收](requirement-verification-acceptance.md)。[T011 回复与恢复隔离验收](reply-recovery-acceptance.md)已通过。[T012 两类视图](coverage-view-acceptance.md)已在 Home 隔离验证。下一项为 T013 联合验收。以[规格](spec.md)定义行为，以[合同草案](contracts/requirement-coverage.md)讨论整体语义，以[任务清单](tasks.md)跟踪实现。
 
 ## 1. 可复用基础与差距
 

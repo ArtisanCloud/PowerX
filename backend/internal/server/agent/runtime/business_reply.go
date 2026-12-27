@@ -158,6 +158,10 @@ func (p *ResponsePlanner) PlanBusiness(run routing.Run, states []routing.Project
 }
 
 func businessReply(ctx context.Context, run routing.Run, states []routing.Projection) (*aschema.ExecutionResult, error) {
+	return businessReplyWithCoverage(ctx, run, states, nil)
+}
+
+func businessReplyWithCoverage(ctx context.Context, run routing.Run, states []routing.Projection, coverage []contract.RequirementResult) (*aschema.ExecutionResult, error) {
 	if len(states) == 0 || len(states) > 32 {
 		return nil, routing.ErrDependency
 	}
@@ -167,7 +171,7 @@ func businessReply(ctx context.Context, run routing.Run, states []routing.Projec
 	payload := map[string]any{}
 	var sources []string
 	var lines []string
-	view := businessReplyView{Schema: contract.BusinessReplySchema, Outcome: outcome}
+	view := businessReplyView{Schema: contract.BusinessReplySchema, Outcome: outcome, Coverage: coverage}
 	for i, state := range states {
 		item := items[i]
 		if state.Goal != fmt.Sprintf("goal_%02d", i+1) || strings.TrimSpace(item.Text) == "" ||
@@ -203,6 +207,14 @@ func businessReply(ctx context.Context, run routing.Run, states []routing.Projec
 				return nil, err
 			}
 			fact += "\n" + string(data)
+		}
+		if i == 0 && len(coverage) > 0 {
+			// Freeze the public assessment into the original evidence digest.
+			encoded, err := json.Marshal(coverage)
+			if err != nil {
+				return nil, err
+			}
+			fact += "\ncoverage/v1\n" + string(encoded)
 		}
 		payload[key] = fact
 		sources = append(sources, "/"+key)
@@ -256,17 +268,20 @@ func restoreBusinessReply(ctx context.Context, snapshot agent_run.Snapshot, out 
 		return nil, "", routing.ErrDependency
 	}
 	run := routing.Run{Scope: routing.Scope{Tenant: tenant}, ID: id, Revision: businessRevision(id)}
-	verified, err := businessReply(evidence.WithLedger(ctx), run, states)
-	if err != nil || !reflect.DeepEqual(verified.Data["response_envelope"], report) ||
-		verified.Metadata["outcome"] != out.Metadata["outcome"] || verified.Data["content"] != out.Data["content"] {
-		return nil, "", routing.ErrDependency
-	}
 	raw, err = json.Marshal(out.Data["business_reply"])
 	if err != nil {
 		return nil, "", err
 	}
 	view, err := contract.DecodeBusinessReply(raw)
-	if err != nil || !reflect.DeepEqual(businessReplyView(view), verified.Data["business_reply"]) {
+	if err != nil {
+		return nil, "", routing.ErrDependency
+	}
+	verified, err := businessReplyWithCoverage(evidence.WithLedger(ctx), run, states, view.Coverage)
+	if err != nil || !reflect.DeepEqual(verified.Data["response_envelope"], report) ||
+		verified.Metadata["outcome"] != out.Metadata["outcome"] || verified.Data["content"] != out.Data["content"] {
+		return nil, "", routing.ErrDependency
+	}
+	if !reflect.DeepEqual(businessReplyView(view), verified.Data["business_reply"]) {
 		return nil, "", routing.ErrDependency
 	}
 	return raw, verified.Data["content"].(string), nil

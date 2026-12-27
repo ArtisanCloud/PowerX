@@ -73,6 +73,10 @@ func (o *Router) Verification(ctx context.Context, run Run, plan uuid.UUID) (*q.
 	if err != nil || len(goals) == 0 {
 		return nil, ErrDenied
 	}
+	return o.verifyGoals(ctx, run, plan, goals)
+}
+
+func (o *Router) verifyGoals(ctx context.Context, run Run, plan uuid.UUID, goals []goal) (*q.VerificationReport, error) {
 	rec := goals[0].Intake
 	if rec == nil || rec.Coverage == nil || rec.Plan != plan || rec.ActorHash != actorHash(ctx, run) || len(rec.Coverage.Steps) != len(goals) {
 		return nil, ErrDenied

@@ -8,6 +8,20 @@
   "properties": {
     "schema": { "const": "powerx.business-reply/v1" },
     "outcome": { "enum": ["completed", "partial", "blocked", "needs_input", "awaiting_approval", "unknown"] },
+    "coverage": {
+      "type": "array", "minItems": 1, "maxItems": 64,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["role", "stage", "result", "earlier", "optional"],
+        "properties": {
+          "role": { "enum": ["scope", "window", "order", "limit", "requirement"] },
+          "stage": { "enum": ["ready", "input", "unsupported", "dependency", "conflict", "missing", "blocked", "excluded"] },
+          "result": { "enum": ["met", "unmet", "unchecked", "unused", "unknown", "excluded"] },
+          "earlier": { "type": "boolean" },
+          "optional": { "type": "boolean" }
+        }
+      }
+    },
     "source_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
     "items": {
       "type": "array", "minItems": 1, "maxItems": 32,

@@ -44,6 +44,7 @@ export interface AgentTraceNode {
 }
 
 export interface AgentTraceReport {
+  requirement_gaps?: unknown;
   report_scope: string;
   format: string;
   tenant_uuid: string;

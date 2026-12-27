@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	routing "github.com/ArtisanCloud/PowerX/internal/service/agent_routing"
 	"github.com/ArtisanCloud/PowerX/internal/service/agent_run"
 	trace "github.com/ArtisanCloud/PowerX/internal/service/agent_trace"
 )
@@ -146,6 +147,13 @@ func (s *AdminRunService) BuildReport(ctx context.Context, query trace.AgentRepo
 		}
 		report.Summary = map[string]any{"status": run.Status, "agent_id": row.AgentID, "node_count": len(tasks), "event_count": run.EventSeq, "error_count": len(report.Errors), "started_at": run.CreatedAt, "updated_at": run.UpdatedAt, "duration_ms": run.UpdatedAt.Sub(run.CreatedAt).Milliseconds(), "state_backend": backend, "plan_revision": run.PlanRevision}
 		report.RunState.Summary = report.Summary
+		if routed {
+			report.RequirementGaps = routing.TraceGaps(ctx, s.routingDB, routing.Run{
+				Scope: routing.Scope{Tenant: row.TenantUUID, Env: row.Env, Agent: row.AgentUUID},
+				ID:    row.UUID, Revision: businessRevision(row.UUID), Snapshot: row.SnapshotUUID, Session: row.SessionUUID,
+				Message: row.MessageUUID, Subject: row.SubjectUUID.String(),
+			})
+		}
 		return report, nil
 	}
 	return nil, fmt.Errorf("run report changed during read; retry")

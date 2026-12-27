@@ -2537,6 +2537,54 @@
       "delete": "삭제"
     },
     "chat": {
+      "coverage": {
+        "summary": "요구 사항 보기 · 총 {total}개 중 {met}개 충족 확인",
+        "pending": ", {unknown}개 확인 대기",
+        "earlier": "이전 대화에서 이어짐",
+        "optional": "선택 사항",
+        "gaps": "미해결 요구 사항 {count}개 보기",
+        "item": "항목 {number}",
+        "depends": "선행 항목 {numbers}",
+        "affected": "후속 항목 {count}개에 영향",
+        "role": {
+          "scope": "조회 범위",
+          "window": "기간",
+          "order": "정렬 방식",
+          "limit": "조회 개수",
+          "requirement": "업무 요구 사항"
+        },
+        "stage": {
+          "ready": "지원됨",
+          "input": "추가 정보 필요",
+          "unsupported": "현재 방식에서 지원하지 않음",
+          "dependency": "선행 조건 미충족",
+          "conflict": "규칙 충돌",
+          "missing": "데이터 부족",
+          "blocked": "처리 불가",
+          "excluded": "해당 없음"
+        },
+        "result": {
+          "met": "적용 및 충족",
+          "unmet": "적용했으나 미충족",
+          "unknown": "적용 여부 미확인",
+          "unchecked": "적용 후 결과 미확인",
+          "unused": "미적용"
+        },
+        "category": {
+          "access": "접근 제한",
+          "data": "데이터 부족",
+          "conflict": "규칙 충돌",
+          "dependency": "선행 항목 차단",
+          "version": "버전 변경",
+          "unsupported": "지원하지 않는 값",
+          "field": "필드 부족",
+          "rule": "규칙 부족",
+          "object": "업무 객체 부족",
+          "capability": "실행 기능 부족",
+          "input": "입력 대기",
+          "unavailable": "판단 보류"
+        }
+      },
       "businessReply": {
         "noAnswer": "이번에는 신뢰할 수 있는 결과를 얻지 못해 정확히 답변하기 어려워요.",
         "empty": "조건에 맞는 기록을 찾지 못했어요. 조건을 바꿔서 다시 조회해 보세요.",

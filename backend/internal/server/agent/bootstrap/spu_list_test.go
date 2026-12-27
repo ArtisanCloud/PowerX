@@ -316,6 +316,14 @@ func TestT008RankingRebind(t *testing.T) {
 		run.Session = uuid.New()
 		first, plan, blocked := listTurn(t, ctx, router, run, runtime, sales, "{}")
 		require.Equal(t, "routing.spu_list_unsupported", blocked.Reason)
+		view := router.ReplyCoverage(ctx, first, plan)
+		require.Len(t, view, 4)
+		stages := map[string]string{}
+		for _, item := range view {
+			stages[item.Role] = item.Stage
+			require.Equal(t, "unused", item.Result)
+		}
+		require.Equal(t, map[string]string{"scope": "ready", "order": "unsupported", "window": "unsupported", "limit": "dependency"}, stages)
 		require.Empty(t, runtime.calls)
 		var row m.RoutingPlan
 		require.NoError(t, db.Where("uuid=?", plan).Take(&row).Error)
@@ -347,6 +355,13 @@ func TestT008RankingRebind(t *testing.T) {
 		require.Equal(t, old.Task, current.Task)
 		require.Equal(t, plan, *current.Previous)
 		require.Len(t, current.Active, 3)
+		revised := router.ReplyCoverage(ctx, next, p)
+		require.Len(t, revised, 3)
+		for _, item := range revised {
+			require.Equal(t, "ready", item.Stage)
+			require.Equal(t, "unknown", item.Result)
+			require.Equal(t, item.Role == "scope", item.Earlier)
+		}
 		again, err := router.Execute(ctx, next, p, result.Goal)
 		require.NoError(t, err)
 		require.Equal(t, result, again)

@@ -5260,6 +5260,54 @@
       "selectModel": "Select model"
     },
     "chat": {
+      "coverage": {
+        "summary": "Review requirements · {met} of {total} confirmed",
+        "pending": ", {unknown} pending verification",
+        "earlier": "From an earlier turn",
+        "optional": "Optional",
+        "gaps": "Review open requirements ({count})",
+        "item": "Item {number}",
+        "depends": "Requires item(s) {numbers}",
+        "affected": "Downstream items affected: {count}",
+        "role": {
+          "scope": "Visible scope",
+          "window": "Time range",
+          "order": "Sort order",
+          "limit": "Result limit",
+          "requirement": "Requirement"
+        },
+        "stage": {
+          "ready": "Matched",
+          "input": "More information needed",
+          "unsupported": "Unsupported by this method",
+          "dependency": "Prerequisite unmet",
+          "conflict": "Rules conflict",
+          "missing": "Missing data",
+          "blocked": "Unavailable",
+          "excluded": "Not applicable"
+        },
+        "result": {
+          "met": "Applied and met",
+          "unmet": "Applied but unmet",
+          "unknown": "Use unverified",
+          "unchecked": "Applied, result unverified",
+          "unused": "Not applied"
+        },
+        "category": {
+          "access": "Access restricted",
+          "data": "Missing data",
+          "conflict": "Conflicting rules",
+          "dependency": "Blocked dependency",
+          "version": "Version changed",
+          "unsupported": "Unsupported value",
+          "field": "Missing field",
+          "rule": "Missing rule",
+          "object": "Missing business object",
+          "capability": "Missing capability",
+          "input": "Input needed",
+          "unavailable": "Undetermined"
+        }
+      },
       "businessReply": {
         "noAnswer": "I couldn’t get a reliable result this time, so I can’t give you a definite answer yet.",
         "empty": "I couldn’t find any records matching those filters. Try changing the filters.",

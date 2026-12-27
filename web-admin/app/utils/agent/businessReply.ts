@@ -153,7 +153,25 @@ type ProductRow = {
   timeLabel: string;
 };
 type ProductList = { title: string; subtitle: string; rows: ProductRow[] };
-type BusinessView = { text: string; list?: ProductList };
+export type RequirementResult = {
+  role: string;
+  stage: string;
+  result: string;
+  optional: boolean;
+  earlier: boolean;
+};
+type BusinessView = { text: string; list?: ProductList; coverage?: RequirementResult[] };
+
+function validCoverage(value: unknown): value is RequirementResult[] {
+  return Array.isArray(value) && value.length > 0 && value.length <= 64 && value.every(item =>
+    exactFields(item, ["role", "stage", "result", "optional", "earlier"]) &&
+    ["scope", "window", "order", "limit", "requirement"].includes(item.role) &&
+    ["ready", "input", "unsupported", "dependency", "conflict", "missing", "blocked", "excluded"].includes(item.stage) &&
+    ["met", "unmet", "unknown", "unchecked", "unused", "excluded"].includes(item.result) &&
+    (item.stage === "excluded") === (item.result === "excluded") &&
+    (["ready", "excluded"].includes(item.stage) || item.result === "unused") &&
+    typeof item.optional === "boolean" && typeof item.earlier === "boolean");
+}
 
 function validProductText(value: unknown, limit: number): value is string {
   return typeof value === "string" && value.length <= limit * 2 && !!value.trim() &&
@@ -215,7 +233,7 @@ function businessLines(meta: Record<string, any>, reply: any, t: Translate): Bus
   const envelope = meta.responseEnvelope ?? meta.response_envelope;
   if (hasFailure(meta) || !isAgentResponseEnvelope(envelope) ||
       envelope.schema !== "powerx.agent.response/v4" || envelope.kind !== "analysis" ||
-      !exactFields(reply, ["schema", "source_digest", "outcome", "items"]) ||
+      !exactFields(reply, ["schema", "source_digest", "outcome", "items", ...(Object.hasOwn(reply ?? {}, "coverage") ? ["coverage"] : [])]) ||
       reply.schema !== "powerx.business-reply/v1" || reply.outcome !== meta.outcome ||
       !["completed", "partial", "needs_input", "unknown", "blocked", "awaiting_approval"].includes(reply.outcome) ||
       typeof reply.source_digest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(reply.source_digest) ||
@@ -276,7 +294,8 @@ function businessLines(meta: Record<string, any>, reply: any, t: Translate): Bus
   else if (has("confirm", "ambiguous", "missingInput", "spuCodeRequired")) expected = "needs_input";
   else if (has("approval")) expected = "awaiting_approval";
   if (reply.outcome !== expected) return;
-  return { text: lines.join("\n"), list };
+  // A damaged optional assessment must not expose the fallback debug report.
+  return { text: lines.join("\n"), list, coverage: validCoverage(reply.coverage) ? reply.coverage : undefined };
 }
 
 export function businessReplyView(meta: Record<string, any>, t: Translate): BusinessView | undefined {
