@@ -136,7 +136,7 @@ powerx-home test -count=1 -v -run 'TestInvocationIdempotencyDisconnectAndCancel|
 
 ### 7.4 在 Core 中验证注册、判断与执行
 
-1. 在 Mac 的 Core 仓库执行下列 Home 隔离测试。用例自行准备临时数据，并在进程退出时释放，无需先完成 7.1 和 7.2。
+1. 在 Home 的 Core 工作树中发起下列隔离测试。用例自行准备临时数据，并在进程退出时释放，无需先完成 7.1 和 7.2。
 
 ```sh
 powerx-home test -count=1 -race -v -run '^(TestBusinessRoutingPublishedCapabilityRead|TestResolverRevalidatesAfterSelection|TestConditionsConfirmationUnknownAndReplay|TestBusinessRuntimeSyncAndWorkerDenials)$' ./internal/server/agent/bootstrap ./internal/service/agent_routing ./internal/server/agent/runtime
@@ -193,7 +193,7 @@ Framework 代码在 Home 的 PowerXPlugin 仓库，分支 `025-framework-busines
 
 <a id="domain-checks"></a>
 
-**通用智能体验证**　2026-12-19 在 Home 以 Core 测试提交 `124f6eb6` 运行 18 个定向用例。使用内存 SQLite 和测试替身，当时尚未接入真实电商。2026-12-20 使用电商处理代码的记录见[隔离联调](../../../specs/024-ai-engineering-skills/ecommerce-spu-status-acceptance.md)。复查新增用例可在 Mac 的 Core 仓库用已登记的 Home 入口执行以下命令。
+**通用智能体验证**　2026-12-19 在 Home 以 Core 测试提交 `124f6eb6` 运行 18 个定向用例。使用内存 SQLite 和测试替身，当时尚未接入真实电商。2026-12-20 使用电商处理代码的记录见[隔离联调](../../../specs/024-ai-engineering-skills/ecommerce-spu-status-acceptance.md)。复查新增用例时，在 Home 的 Core 工作树中执行以下命令。
 
 ```sh
 powerx-home test --ref 124f6eb6fcb1b8ae3d3e9c96265cd960a01ff9af -- -race -vet=all -v -run '^TestPluginAgent(MultipleSkillsAndIndependentGrants|SkillDependencyLimits|MultipleRoutesFilterUnavailableTarget)$' ./internal/service/agent ./internal/service/agent_routing

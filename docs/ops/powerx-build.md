@@ -1,30 +1,52 @@
-# 在 Mac 和 Linux 上使用 powerx-build
+# 在 Home 开发和构建 PowerX Core
 
-在 PowerX Core 的 Git 工作区里执行 `powerx-build test` 即可提交一次后端单元测试。Core 选择源码目录、测试命令和产物格式，XDocker 负责传输快照、排队、分配资源和回收任务目录。无需再运行第二条构建命令，也不要在外层套用另一个调度器。
+Core 源码、Git 操作、测试、构建和打包都在 Home Ubuntu。主仓 `/data/workspace/X/PowerX/Core/PowerX` 检出 `develop`，功能开发使用已获准的 `/data/worktrees/PowerX/<任务>`。先核对实际分支和未提交改动。检查失败时停止，不在 Mac 恢复本地开发。
 
-| 命令 | 源码位置 | 每个发起任务的用户安装到 |
-|---|---|---|
-| `powerx-build` | Core 的 [scripts/powerx-build](../../scripts/powerx-build) | `~/.local/bin/powerx-build` |
-| `xdocker-build` | XDocker 仓库的 `scripts/xdocker-build` | `~/.local/bin/xdocker-build` |
+## 在 Mac 打开会话
 
-## 安装和核对
+在 [Mac 会话入口](../../scripts/dev/mac-entry/README.md) 运行以下命令。每次独立调用默认选主仓。把 `任务名` 替换为已登记的目录名，任务选择只对本次调用有效。
 
-1. 在发起端准备 Git、Bash 和 XDocker 客户端 1.1.0 或更新版本。按 XDocker 的「构建管理 → 接入客户端」配置用户私有的 `~/.config/xdocker/build.json`。Mac 选择 SSH，直接在已登记的 Linux 构建节点上操作时可选择本机模式。两端指向同一节点和服务用户即可共享队列。不要将主机名、凭据或用户配置提交到 Core。
-2. 在可信的 Core 仓库根目录执行以下命令。已有同名文件时先用 `cmp` 核对。若内容不同，先保存原件再安装。使用文件副本可以避免切换分支或移除工作树时改变已安装的命令。
+```sh
+./remote.sh status
+./remote.sh cmd git log -1 --oneline
+./remote.sh --tree 任务名 status
+./remote.sh --tree 任务名 shell
+```
+
+也可直接运行 `powerx-build --tree 任务名 --list test`。Mac 的 `powerx-build` 和 `powerx-home` 都运行同一个 SSH 入口。它先核对 Home 主机、仓库和工作树，再在该目录调用 Home 的构建工具。`cmd` 只传程序和参数。需要管道、重定向或远端变量时，使用 `cmd bash -c '…'` 或 `cmd bash -se` 配合标准输入。
+
+## 安装与回退
+
+安装前核实目标和文件摘要，保存已有文件及链接。以下安装示例仅用于空目标。更新时先核对差异，保留上版以便恢复。不要把私有 SSH 配置或构建凭据提交到仓库。
+
+**Home**　准备 Git、Bash 和 XDocker 客户端 1.1.0 或更新版本。按 XDocker 的「构建管理 → 接入客户端」在 Home 本机配置 `~/.config/xdocker/build.json`，核对本机节点、用户、空间及调度状态。在已核准的 Core 主仓执行以下命令。
 
 ```sh
 "$HOME/.local/bin/xdocker-build" --version
-mkdir -p "$HOME/.local/bin"
 install -m 0755 scripts/powerx-build "$HOME/.local/bin/powerx-build"
+ln -s powerx-build "$HOME/.local/bin/powerx-home"
 export PATH="$HOME/.local/bin:$PATH"
-command -v powerx-build
 cmp scripts/powerx-build "$HOME/.local/bin/powerx-build"
 powerx-build --version
 powerx-build node list
 powerx-build doctor
 ```
 
-3. 确认默认节点、执行用户、剩余空间和调度状态。如果新终端找不到命令，将上面的 PATH 设置加入自己的 shell 启动文件。命令行、IDE 和开发助手都需要能访问同一用户的配置。更新工具时重新安装，回退时从上一份已核对的版本恢复并再次运行 `doctor`。
+**Mac**　先核准 `home-pc-ubuntu` 的 SSH 指向、主机密钥和用户。把同一核准提交的 [入口目录](../../scripts/dev/mac-entry/) 中的 `AGENTS.md`、`AGENT.md`、`README.md` 和可执行的 `remote.sh` 安装到原会话目录。已有源码时先完整保全并验证已迁往 Home，排除服务和脚本依赖，禁止直接覆盖。在 Mac 入口目录执行以下命令。
+
+```sh
+./remote.sh status
+mkdir -p "$HOME/.local/bin"
+install -m 0755 remote.sh "$HOME/.local/bin/powerx-build"
+ln -s powerx-build "$HOME/.local/bin/powerx-home"
+export PATH="$HOME/.local/bin:$PATH"
+powerx-build doctor
+powerx-home dev status
+```
+
+回退时恢复同一版的入口文件、工具和链接，复核 `status`、`doctor` 和实际分支。回退客户端不改变 Home 源码或运行版本。使用旧版前须确认它仍只使用 Home 源码。
+
+以下命令在 **Home 已选定的工作树** 内运行。Core 选择源码范围、命令和产物格式。XDocker 负责快照、排队、资源分配和回收。不要再套用第二层调度。
 
 ## 提交一次测试
 
@@ -54,7 +76,7 @@ powerx-build jobs --limit 5
 
 构建节点需要 Linux、XDocker 工作站控制组和对应任务的工具链。系统分区可用空间低于 15 GiB 或构建分区低于 30 GiB 时停止。后端沿用 Core 专用 Go 缓存和文件锁。任务开始和退出时若取得独占锁且该缓存超过 12 GiB，启动脚本会清理该缓存。
 
-旧开发机上的 `powerx-home` 可以继续作为兼容链接。构建、测试和打包均可直接使用新命令。`powerx-build dev` 另需项目工作区提供 `scripts/dev/home.sh` 和已登记的开发实例，仅安装本工具不会提供实例切换能力。
+`powerx-home` 是 `powerx-build` 的兼容链接。构建、测试和打包均可直接使用新命令。`powerx-build dev` 另需项目工作区提供 `scripts/dev/home.sh` 和已登记的开发实例，仅安装本工具不会提供实例切换能力。
 
 ## 验证命令行参数
 
@@ -62,5 +84,5 @@ powerx-build jobs --limit 5
 
 ```sh
 xdocker-build run --project PowerX --kind test --dir scripts --ref HEAD --list
-xdocker-build run --project PowerX --kind test --dir scripts --ref HEAD -- python3 dev/test_powerx_build.py
+xdocker-build run --project PowerX --kind test --dir scripts --ref HEAD -- bash --noprofile --norc -ec 'cd dev && python3 -B -m unittest test_mac_entry test_powerx_build test_home_dev.LauncherTest'
 ```

@@ -32,7 +32,7 @@
 
 ## 复验
 
-从 Mac 的 Core 根目录发起，使用 Home 的工作站调度和隔离测试目录。
+从 Home 的 Core 工作树根目录发起，使用工作站调度和隔离测试目录。
 
 ```sh
 powerx-home test -- -count=1 -run '^TestT007' ./pkg/corex/agent/requirements ./internal/service/agent_routing ./internal/server/agent/runtime

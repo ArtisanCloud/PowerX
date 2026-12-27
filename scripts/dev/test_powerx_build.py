@@ -112,6 +112,13 @@ class PowerXBuildTests(unittest.TestCase):
         (self.backend / "go.mod").write_text("module unrelated\n")
         self.assertEqual(self.invoke("build", status=2), [])
 
+    def test_mac_checkout_never_submits_a_snapshot(self):
+        uname = self.runner.with_name("uname")
+        uname.write_text("#!/bin/sh\necho Darwin\n")
+        uname.chmod(0o755)
+        self.assertEqual(self.invoke("test", status=78), [])
+        self.assertEqual(self.invoke("dev", "update", "backend", status=78), [])
+
     def test_missing_client(self):
         self.runner.unlink()
         self.assertEqual(self.invoke("test", status=2), [])

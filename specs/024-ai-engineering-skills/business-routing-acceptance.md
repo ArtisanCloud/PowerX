@@ -77,12 +77,13 @@
 
 2026-12-18 在 `home-pc-ubuntu` 复验。Core 使用 `5a9f427e71ad3390deacfc933b5920149f1d948c`，后端快照与上表 `43d7ce7b` 相同。PowerXPlugin 的 `025-framework-business-regression` 分支使用 SDK 提交 `013bf70ffb257c6bb866802e61ab9b156b742585`，SDK 文件清单 SHA-256 为 `f35b266557b6a95bb4a16823c88a7f5e6158a0c14d9202edfe35bca45bb1c8b5`。该仓库的 `c5ef51c9a72bd9a75ff1a8b43ed2fb7e5722e9c4` 只补文档，`tests/acceptance/agent-routing/README.md` 逐组列出合成调用号、Trace 和回执引用。
 
-在 Mac 的 Core 仓库核对 `~/.local/bin/home-build doctor` 与 `~/.local/bin/home-build --list --ref 5a9f427e71ad3390deacfc933b5920149f1d948c backend`。确认后执行以下命令。脚本在 Home 独立目录读取固定 SDK 与夹具，通过 XDocker 工作站调度一次，不使用两个仓库的未提交改动。
+复验时在 Home 的 Core 工作树运行 `powerx-build doctor`，用下列 `--list` 命令核对快照再提交任务。脚本在 Home 独立目录读取固定 SDK 与夹具，通过 XDocker 工作站调度一次，不使用两个仓库的未提交改动。
 
 ```sh
 core_ref=5a9f427e71ad3390deacfc933b5920149f1d948c
 framework_ref=013bf70ffb257c6bb866802e61ab9b156b742585
-~/.local/bin/home-build --ref "$core_ref" backend -- bash -euc '
+xdocker-build run --project PowerX --kind build --dir backend --ref "$core_ref" --list
+xdocker-build run --project PowerX --kind build --dir backend --ref "$core_ref" -- bash --noprofile --norc -euc '
   set -o pipefail
   repo=/data/workspace/X/PowerX/Core/Plugins/PowerXPlugin
   git -C "$repo" show "$1:tests/acceptance/agent-routing/run-core-024.sh" > "$TMPDIR/run-core-024.sh"

@@ -39,7 +39,7 @@
 
 ## 4. 复现
 
-在 Mac 的 Core 仓库根目录预览工作区快照，确认包含本包、合同和 `testdata` 后，通过项目入口在 Home 运行。与 [033 场景验收](../quickstart.md)分开记录。
+在 Home 的 Core 工作树根目录预览源码快照，确认包含本包、合同和 `testdata` 后，通过项目入口在 Home 运行。与 [033 场景验收](../quickstart.md)分开记录。
 
 ```sh
 powerx-home --list test -- -vet=all -race -cover -v ./pkg/corex/agent/requirements

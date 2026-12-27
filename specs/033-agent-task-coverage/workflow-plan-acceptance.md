@@ -44,7 +44,7 @@ output_mapping:
 
 ## 复验
 
-从 Mac 的 Core 根目录发起，在 Home Ubuntu 工作站运行。
+从 Home 的 Core 工作树根目录发起，由工作站调度。
 
 ```sh
 powerx-home test -- -count=1 -run '^(TestT006.*|TestConditionsConfirmationUnknownAndReplay)$' ./internal/service/skills ./internal/service/agent_routing

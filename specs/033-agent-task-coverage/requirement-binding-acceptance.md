@@ -4,7 +4,7 @@
 
 ## 怎么复验
 
-在 Mac 的 Core 根目录发起，测试由 Home Ubuntu 执行。
+在 Home 的 Core 工作树根目录发起隔离测试。
 
 ```sh
 powerx-home test -- -count=1 -run '^TestT008' ./pkg/corex/agent/requirements ./internal/service/agent_routing ./internal/server/agent/bootstrap

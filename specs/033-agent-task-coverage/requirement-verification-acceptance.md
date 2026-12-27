@@ -24,7 +24,7 @@
 
 ## 隔离复验
 
-从 Mac 的 Core 根目录发起，检查源码快照后在 Home 执行。以下命令只复验本任务。
+从 Home 的 Core 工作树根目录发起，检查源码快照后执行。以下命令只复验本任务。
 
 ```sh
 powerx-home --list test -- -count=1 -run '^TestT010' ./pkg/corex/agent/requirements ./internal/service/agent_routing

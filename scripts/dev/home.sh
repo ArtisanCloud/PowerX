@@ -1,17 +1,13 @@
 #!/bin/bash
-# Run from the Core checkout on Mac or the registered Home host.
+# The Mac entry selects a checkout over SSH before running this script.
 set -euo pipefail
+if [[ $(uname -s) != Linux || $(hostname -s) != home-pc-ubuntu ]]; then
+    echo 'Run on the registered Home host. From Mac, use ./remote.sh build dev ...' >&2
+    exit 78
+fi
 cd "$(git rev-parse --show-toplevel)"
 root=/data/runtime/powerx-home
 tool=$root/home_dev.py
-remote=(ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 home-pc-ubuntu)
-on_home() {
-    if [[ $(uname -s) == Linux && $(hostname -s) == home-pc-ubuntu ]]; then
-        "$@"
-    else
-        "${remote[@]}" "$@"
-    fi
-}
 usage() {
     echo 'powerx-build dev status [--json] | update|rollback|sync backend|web-admin' >&2
     echo 'powerx-build dev restore backend|web-admin BASELINE_SHA256 UPDATE_ARCHIVE [UPDATE_ARCHIVE ...]' >&2
@@ -31,7 +27,7 @@ esac
 digest=$(shasum -a 256 scripts/dev/home_dev.py | cut -d' ' -f1)
 check_switcher() {
     local installed
-    installed=$(on_home sha256sum "$tool")
+    installed=$(sha256sum "$tool")
     [[ $installed == "$digest  $tool" ]] || {
         echo 'Home switcher differs from this checkout. Check the installed version first.' >&2
         exit 1
@@ -39,11 +35,11 @@ check_switcher() {
 }
 check_switcher
 if [[ $1 == status || $1 == sync ]]; then
-    on_home python3 -IB "$tool" "$@"
+    python3 -IB "$tool" "$@"
     exit
 fi
 
-before=$(on_home python3 -IB "$tool" status)
+before=$(python3 -IB "$tool" status)
 printf '%s\n' "$before"
 state=$(awk '$1 == "state_sha256" {print $2}' <<<"$before")
 [[ $state =~ ^[0-9a-f]{64}$ ]] || exit 1
@@ -79,10 +75,10 @@ fi
 
 # A queued build can outlive its original instance state. The switcher checks
 # the state digest again under its lock before consuming anything.
-on_home systemd-run --user --quiet --wait --collect --unit=powerx-dev-switch \
+systemd-run --user --quiet --wait --collect --unit=powerx-dev-switch \
     --property=RuntimeMaxSec=420 --property=OnFailure=powerx-dev-recover.service \
     /usr/bin/python3 -IB "$tool" "${args[@]}" || {
-    on_home journalctl --user -u powerx-dev-switch -n 12 --no-pager
+    journalctl --user -u powerx-dev-switch -n 12 --no-pager
     exit 1
 }
-on_home python3 -IB "$tool" status
+python3 -IB "$tool" status

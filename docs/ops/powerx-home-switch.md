@@ -1,6 +1,6 @@
 # Core 在 Home 上的更新与回退
 
-适用于已登记的 `home-pc-ubuntu` 开发实例和 [PowerX 管理端](https://powerx.home.test/users/login)。在 Mac 或 Home 的 Core 仓库根目录使用已安装的 `powerx-build` 和 `xdocker-build`。Mac 通过 SSH 访问同一台 Home。旧命令 `powerx-home` 可以作为 `powerx-build` 的兼容链接。无需另建工作树或重复排队。
+适用于已登记的 `home-pc-ubuntu` 开发实例和 [PowerX 管理端](https://powerx.home.test/users/login)。在 Home 的 Core 工作树根目录使用已安装的 `powerx-build` 和 `xdocker-build`。Mac 通过 [会话入口](powerx-build.md) 运行 `./remote.sh shell` 进入主仓，或用 `./remote.sh --tree 任务名 shell` 选择任务树。旧命令 `powerx-home` 可以作为 `powerx-build` 的兼容链接。无需另建工作树或重复排队。
 
 ## 查询版本
 

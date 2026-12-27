@@ -31,7 +31,7 @@
 
 ## 复验与任务记录
 
-在 Mac 的 Core 根目录发起，测试由 Home Ubuntu 工作站排队执行。复验关键场景可运行以下命令。
+在 Home 的 Core 工作树根目录发起，测试由工作站排队执行。复验关键场景可运行以下命令。
 
 ```sh
 powerx-home test -- -count=1 -v -run '^Test(W1|SPU|BusinessRouting|LoadWorkflowPacks|SeedWorkflowPacks)' ./internal/app/shared ./internal/service/workflow ./internal/service/skills ./internal/server/agent/bootstrap

@@ -6,7 +6,7 @@
 
 ## 业务任务分发 v1 离线校验
 
-先阅读[路由包与决策示例](contracts/business-routing-contract.md#example)及[兼容与授权矩阵](contracts/business-routing-contract.md#4-宿主和传输边界)。在 Mac 的 Core 仓库根目录发起下列 Home 隔离测试。校验器不需要运行中的 Core、插件或业务数据库。
+先阅读[路由包与决策示例](contracts/business-routing-contract.md#example)及[兼容与授权矩阵](contracts/business-routing-contract.md#4-宿主和传输边界)。在 Home 的 Core 工作树根目录发起下列隔离测试。Mac 用 [SSH 入口](../../docs/ops/powerx-build.md) 进入对应工作树。校验器不需要运行中的 Core、插件或业务数据库。
 
 ```sh
 powerx-home test -race -cover -vet=all ./pkg/corex/agent/routing
@@ -23,7 +23,7 @@ powerx-home test -v -race -run '^(TestBusinessRoutingApprovalAndRevocation|TestS
 
 ## 业务任务分发 v1 运行时隔离回归
 
-从 Mac 仓库根目录执行。先核对 `home-build doctor` 的结果，编译、运行和测试数据均位于 `home-pc-ubuntu` 的隔离任务目录。不要在开发服务目录执行，不使用 `pg-test`、现网凭据或真实插件。
+从 Home 工作树根目录执行。先核对 `powerx-build doctor` 的结果，编译、运行和测试数据均位于 `home-pc-ubuntu` 的隔离任务目录。不要在开发服务目录执行，不使用 `pg-test`、现网凭据或真实插件。
 
 ```sh
 powerx-home test -count=1 -race -vet=all -timeout 180s -cover ./internal/service/agent_routing ./internal/server/agent ./internal/server/agent/runtime ./internal/server/agent/bootstrap ./internal/service/agent_authz ./pkg/corex/agent/routing
@@ -37,10 +37,10 @@ powerx-home web-test tests/unit/agent/plugin-grants.spec.ts
 - 打样查询应分别走精确动作与受控自然语言选择，两次回执对应同一条测试记录。查看[能力配置与排障步骤](../../docs/guides/develop/agent-business-routing.md#core-routing)。
 - `TestBusinessRuntimeSyncAndWorkerDenials` 的五个场景各走同步和 031 Worker。加 `-v` 核对每个拒绝原因及业务读写计数。`TestConditionsConfirmationUnknownAndReplay` 在结果未知后重新规划，审批和确认均不能导致重复写入。
 - `TestBusinessRuntimeAdminSubscription` 验证受理、队列、SkillState、SSE、消息和 Trace。`TestRunStreamWaitDoesNotPollOrConsume` 检查 031 阻塞读。`TestInvocationSignalsNoPollingAndReplay` 检查旧会话等待期间的 SQL 次数与显式取消。
-- 浏览器验收在 Home 已具备 Playwright Chromium 时，从 Mac 运行以下命令。脚本加载实际页面和客户端，以固定响应模拟授权接口，不启动开发服务。
+- Home 已具备 Playwright Chromium 时，在对应的 Core 工作树中执行以下浏览器验收命令。脚本加载实际页面和客户端，以固定响应模拟授权接口，不启动开发服务。
 
 ```sh
-~/.local/bin/home-build web-admin -- bash -euc '
+xdocker-build run --project PowerX --kind build --dir web-admin -- bash --noprofile --norc -euc '
   test "$(hostname -s)" = home-pc-ubuntu
   export CI=1 NUXT_TELEMETRY_DISABLED=1
   npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
@@ -55,13 +55,13 @@ powerx-home web-test tests/unit/agent/plugin-grants.spec.ts
 
 ## T219 专用原生插件复验
 
-仅在获准运行两款测试插件的 Home 隔离目录执行。命令从 Mac 的 Core 仓库发起，使用[验收清单](business-routing-acceptance.md#routing-live)所列固定提交。宿主使用进程内 SQLite 和测试 STS，两款插件各自监听一个回环端口。无需启动标准 Core、准备业务租户或导入密钥。
+仅在获准运行两款测试插件的 Home 隔离目录执行。命令从 Home 的 Core 工作树发起，使用[验收清单](business-routing-acceptance.md#routing-live)所列固定提交。宿主使用进程内 SQLite 和测试 STS，两款插件各自监听一个回环端口。无需启动标准 Core、准备业务租户或导入密钥。
 
 ```sh
 ref=dd548bfdd803f7b0d850bf3bca288a1a2a1e26ca
-~/.local/bin/home-build doctor
-~/.local/bin/home-build --list --ref "$ref" backend
-~/.local/bin/home-build --ref "$ref" backend -- bash -euc '
+powerx-build doctor
+xdocker-build run --project PowerX --kind build --dir backend --ref "$ref" --list
+xdocker-build run --project PowerX --kind build --dir backend --ref "$ref" -- bash --noprofile --norc -euc '
   set -o pipefail
   [[ $(hostname -s) == home-pc-ubuntu && $(pwd -P) == /data/runtime/home-build-"$UID"/job.????????/src/backend ]]
   [[ "$TMPDIR" == "${PWD%/src/backend}/tmp" && -O "$TMPDIR" && ! -L "$TMPDIR" ]]
@@ -72,10 +72,7 @@ ref=dd548bfdd803f7b0d850bf3bca288a1a2a1e26ca
        GIN_MODE=release POWERX_ROUTING_ACCEPTANCE=1 NO_PROXY=127.0.0.1,localhost
        go test -tags=routing_acceptance -race -vet=all -count=1 -timeout=240s -v
        -run "^TestBusinessRoutingPluginLifecycle$" ./internal/infra/plugin/manager)
-  if [[ -z ${XDOCKER_JOB_ID:-} ]]; then
-    cmd=(python3 -IB /data/workspace/X/XDocker/scripts/workstation-run.py
-         --project PowerX --kind build --source ssh -- "${cmd[@]}")
-  fi
+  [[ -n ${XDOCKER_JOB_ID:-} ]]
   code=0
   "${cmd[@]}" > "$TMPDIR/acceptance.log" 2>&1 || code=$?
   grep -E "T219 (proof|process)|^\[XDocker\]|^--- (PASS|FAIL)|^FAIL|^ok" "$TMPDIR/acceptance.log" || exit 1
@@ -98,7 +95,7 @@ ref=dd548bfdd803f7b0d850bf3bca288a1a2a1e26ca
 
 [Home 共享库的实测结果](business-routing-home.md)已记录。下次仅在已授权的 dev/test PostgreSQL 变更中使用这一流程。正式安装升级继续使用原升级计划与载荷清单。
 
-1. 在 Mac 核对分支和固定提交。通过 Home 项目入口运行定向回归。在 Home 按受审提交构建 `./cmd/database`，检查 `database --version` 中的提交号、文件摘要和 `upgrade_registry.py --check`。不要直接使用旧镜像内的工具。
+1. 在 Home 工作树中核对分支和固定提交。通过项目入口运行定向回归。按受审提交构建 `./cmd/database`，检查 `database --version` 中的提交号、文件摘要和 `upgrade_registry.py --check`。不要直接使用旧镜像内的工具。
 2. 对照实际入口、组件归属、数据库映射和恢复版本。先检查七张 `agent_routing_*` 表、审批列及索引。仅缺少表、三个审批字段或两个对应索引时适用。已存在的路由表结构不兼容会导致回滚。若有旧路由表，先确认其数据及依赖。无变更需求时只读核对即可。
 3. 在 Home 为本次任务建立受限迁移归档，备份审批表、所属序列和相关恢复资料，验证可恢复。用 `SELECT count(*) FROM public.agent_capability_approvals` 读取总行数，含软删除行。将经过核对的工具、配置路径、实际库名及备份行数分别赋给下面的变量。不要将凭据或配置内容写入项目文档。
 4. 在已调度的 Home 任务内先执行演练。该命令实际申请锁并在同一事务执行两遍 DDL，结束后回滚。遇到库名、schema、行数不符或审批表被占用时停止，重新核查现场。

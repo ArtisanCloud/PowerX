@@ -189,7 +189,7 @@ flowchart LR
 {"plugin_version":"0.4.16","status":"published","channels":["core_internal"]}
 ```
 
-**复验已实现的 Core 功能**　从 Mac 的 Core 仓库根目录核对分支和本次快照后，调用项目入口在 Home 启动以下专项隔离用例。无需另开 Core、插件或数据库。核对每个用例的 `PASS`，不要把 `no tests to run` 当成通过。
+**复验已实现的 Core 功能**　在 Home 的 Core 工作树中核对分支和本次快照后，调用项目入口启动以下专项隔离用例。无需另开 Core、插件或数据库。核对每个用例的 `PASS`，不要把 `no tests to run` 当成通过。
 
 ```bash
 powerx-home test -- -count=1 -race -vet=all -v \

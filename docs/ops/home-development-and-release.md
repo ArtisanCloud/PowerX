@@ -16,7 +16,7 @@ Home 的标准 Core 日常开发和联调共用一套实例。正式版本验收
 
 ### 已登记的 Core 日常开发实例
 
-唯一入口为 [powerx.home.test](https://powerx.home.test)，沿用 Compose 项目 `powerx-home`。XDocker 负责入口、证书和监控。PowerX 的程序目录和版本记录在 Home 的 `/data/runtime/powerx-home`。下列命令在 Mac 的 Core 仓库根目录运行。`~/.local/bin/powerx-home` 将 `dev` 子命令交给 [启动脚本](../../scripts/dev/home.sh)，构建依赖该工具的 `dev-build` 和 `dev-web-build`，只在 Home 隔离目录执行。
+唯一入口为 [powerx.home.test](https://powerx.home.test)，沿用 Compose 项目 `powerx-home`。XDocker 负责入口、证书和监控。PowerX 的程序目录和版本记录在 Home 的 `/data/runtime/powerx-home`。下列命令在 Home 对应的 Core 工作树根目录运行。Mac 通过 [SSH 入口](powerx-build.md) 连接。先用 `./remote.sh status` 查看主仓，功能开发用 `./remote.sh --tree 任务名 shell` 进入已登记的任务树。`~/.local/bin/powerx-home` 将 `dev` 子命令交给 [启动脚本](../../scripts/dev/home.sh)，构建依赖该工具的 `dev-build` 和 `dev-web-build`，只在 Home 隔离目录执行。
 
 | 操作 | 命令 |
 |---|---|
@@ -28,7 +28,7 @@ Home 的标准 Core 日常开发和联调共用一套实例。正式版本验收
 
 网关继续转发到 Home 的 `127.0.0.1:18084`。数据库、Redis、插件、上传和恢复目录保持原路径。Core 后端重启会带动托管插件重新启动。仅改管理端只重启管理端。XDocker 的指标有采样上限，检查覆盖时按容器 ID 匹配。
 
-**只用于无数据变更的工作区预览。** 先用 `git status --short` 和 `~/.local/bin/home-build --list backend` 或 `--list web-admin` 确认范围。快照可能包含其他未提交修改，某些未跟踪文件和私有配置被过滤。后端只换程序和清单，配置模板、能力目录、迁移工具等仍来自镜像。检查启动代码、依赖和配置，涉及迁移、自动删除、模板或运行库变化时须单独评估。程序无法从任意 Go 或 JS 代码推断全部业务副作用。
+**只用于无数据变更的工作区预览。** 先用 `git status --short` 和 `powerx-build --list dev-build` 或 `powerx-build --list dev-web-build` 确认范围。快照可能包含其他未提交修改，某些未跟踪文件和私有配置被过滤。后端只换程序和清单，配置模板、能力目录、迁移工具等仍来自镜像。检查启动代码、依赖和配置，涉及迁移、自动删除、模板或运行库变化时须单独评估。程序无法从任意 Go 或 JS 代码推断全部业务副作用。
 
 [Home 切换器](../../scripts/dev/home_dev.py) 核对登记的容器 ID、全部挂载、开发身份、磁盘余量、产物和入口。插件版本变更时先验收并更新登记。后端就绪须同时满足 Core 健康、安装状态正常、构建指纹匹配、每个启用插件的 API 和管理端均可访问。启用存储治理时须单独评审。相同源码快照保留正在运行的版本。更新时原子切换相对链接并重启一个容器。正常更新仅保留当前和上一版。切换中断由用户级 systemd 的 `powerx-dev-recover.service` 读取 `pending.json` 和 `versions.json`，恢复上次确认的版本。排查用 `journalctl --user -u powerx-dev-switch -u powerx-dev-recover.service`。不要手动删除事务记录、改写版本或跳过校验。
 
@@ -119,7 +119,7 @@ Home 发生切换、迁移或恢复演练时，按项目规范把相关记录和
 
 1. 在 Home 用已核准的不可变版本构建。记录完整源码提交、依赖锁、平台、文件清单、大小及 SHA-256。工作区预览不得直接晋升。按项目发布规则完成相关工作树检查、全量回归和功能核对。
 2. 容器验收使用固定镜像摘要，在隔离验收实例确认没有开发代码挂载，保留必需的配置和数据挂载。插件走正式包安装与授权验证。独立 Compose 和 XDocker 可使用同一套 Core 镜像，见 [容器部署说明](../../deploy/powerx/container/README.md)。
-3. 200 的 Core 使用匹配的后端原生程序和管理端产物，由 systemd 管理。Mac 侧的 `powerx-home package` 只打后端包，管理端用 `powerx-home web-package`，均在 Home 执行。镜像验收不能代替原生包验收。200 只接收验证过的产物，禁止现场构建。
+3. 200 的 Core 使用匹配的后端原生程序和管理端产物，由 systemd 管理。Home 的 `powerx-home package` 只打后端包，管理端用 `powerx-home web-package`，均在 Home 执行。镜像验收不能代替原生包验收。200 只接收验证过的产物，禁止现场构建。
 4. 上传前检查整机磁盘和发布互斥，遵守已有发布锁。同一交付先在 dev 验收，再按授权将相同校验值的产物用于 prod。环境配置独立注入。核实实际运行版本、入口、登录、关键功能、插件授权和回退版本。更早版本按项目规则在盘外归档并校验后才可移除。
 
 ## 六、试点和通过标准

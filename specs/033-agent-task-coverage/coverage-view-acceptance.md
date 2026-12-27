@@ -43,7 +43,7 @@ Home 公共 Git 目录为 `/data/workspace/X/PowerX/Core/PowerX/.git`。本轮�
 | /data/workspace/X/PowerX/Core/PowerX | develop | 6619cd6e132f1be629a0cbba051c7e9d74092979 | 76 / 0 | 0 / 0 / 0 / 5 |
 | /data/worktrees/PowerX/024-ai-engineering-skills | 024-ai-engineering-skills | d708a1c55079404f351d7b28dd7912476dae8fc3 | 2 / 40 | 0 / 23 / 11 / 0 |
 
-在 Mac 仓库根目录使用 powerx-home 预览范围并交给 Home 执行。复验命令覆盖专项和相关消息链路，浏览器依赖 Home 已安装的 Chromium。
+在 Home 的 Core 工作树根目录使用 `powerx-home` 预览范围并执行。复验命令覆盖专项和相关消息链路，浏览器依赖 Home 已安装的 Chromium。
 
 ```sh
 powerx-home --list test -- -count=1 -run '^Test(T012|T008RankingRebind|T010PrivateUsageAndReplay)' ./internal/service/agent_routing ./internal/server/agent/runtime ./internal/server/agent/bootstrap

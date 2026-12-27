@@ -33,7 +33,7 @@ S2 的合同判断由测试夹具提供，真实插件需接入受信任的规�
 
 ## 复验命令
 
-在 Mac 的 Core 仓库根目录预览测试快照，再由 Home 执行。下列命令只覆盖本任务专项。
+在 Home 的 Core 工作树根目录预览测试快照，再提交任务。下列命令只覆盖本任务专项。
 
 ```sh
 powerx-home --list test -- -count=1 -run '^TestT011' ./internal/service/agent_routing ./internal/server/agent/runtime ./internal/server/agent/bootstrap

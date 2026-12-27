@@ -144,7 +144,7 @@ curl --fail --silent --show-error --get \
 
 ### 7.4 开发回归
 
-从 Mac 的 Core 仓库启动 Home 定向测试，确认执行主机为 `home-pc-ubuntu`，无需另启数据库或常驻服务。
+从 Home 的 Core 工作树启动定向测试，确认执行主机为 `home-pc-ubuntu`，无需另启数据库或常驻服务。
 
 ```sh
 powerx-home test -- -race -vet=all -run 'TestSPU|TestBusinessReadClarification|TestBusinessLiteralOnly|TestMemberWritesKeepOneTransactionAndDoNotRetainClosedRepositories' ./internal/server/agent/bootstrap ./internal/service/agent_routing ./internal/service/agent_routing/spustatus ./internal/transport/http/admin/agent ./internal/service/iam

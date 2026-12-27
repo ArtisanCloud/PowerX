@@ -1,6 +1,10 @@
 #!/bin/bash
 # PowerX Core launcher. Only XDocker transfers sources and admits foreground jobs.
 set -euo pipefail
+if [[ $(uname -s) == Darwin ]]; then
+    echo 'Use the PowerX Mac SSH entry (scripts/dev/mac-entry/remote.sh build). No Mac snapshot was sent.' >&2
+    exit 78
+fi
 runner="$HOME/.local/bin/xdocker-build"
 usage() {
   cat <<'USAGE'

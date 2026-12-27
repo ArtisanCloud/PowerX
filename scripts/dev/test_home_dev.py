@@ -731,7 +731,7 @@ class HomeSwitchTest(unittest.TestCase):
 
 
 class LauncherTest(unittest.TestCase):
-    """Simulate Mac SSH and a native Linux checkout without calling any external service."""
+    """Exercise the Home checkout and reject direct runs on other machines."""
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -744,8 +744,9 @@ class LauncherTest(unittest.TestCase):
                         CORE=str(self.root), TOOL_SHA=dev.file_sha(self.root/'scripts/dev/home_dev.py'),
                         STATE='1'*64, SUM='2'*64, RESULT='0')
         self.stub('git', 'echo "$CORE"')
-        self.stub('uname', 'echo Darwin')
-        self.stub('ssh', 'while [ "$1" != home-pc-ubuntu ]; do shift; done; shift; exec "$@"')
+        self.stub('uname', 'echo Linux')
+        self.stub('hostname', 'echo home-pc-ubuntu')
+        self.stub('ssh', 'exit 77')
         self.stub('sha256sum', 'echo "$TOOL_SHA  $1"')
         self.stub('python3', 'echo "$@" >> "$HOME/calls"; echo "state_sha256 $STATE"')
         self.stub('systemd-run', 'echo "$@" >> "$HOME/calls"')
@@ -776,12 +777,16 @@ exit "$RESULT"
         self.assertEqual(calls.count('dev-web-build'), 1)
         self.assertIn('update web-admin ' + '1'*64 + ' /data/runtime/home-build-1000/artifacts-0123abcd '
                       + '2'*64 + ' 0123456789abcdef0123456789abcdef', calls)
-        self.stub('uname', 'echo Linux')
-        self.stub('hostname', 'echo home-pc-ubuntu')
-        self.stub('ssh', 'exit 77')
         calls = self.launch('rollback', 'backend')
         self.assertIn('rollback backend ' + '1'*64, calls)
         self.assertNotIn('dev-build', calls)
+
+    def test_rejects_direct_mac_and_unregistered_linux(self):
+        self.stub('hostname', 'echo other-host')
+        self.assertFalse(self.launch('update', 'web-admin', code=78))
+        self.stub('uname', 'echo Darwin')
+        self.stub('hostname', 'echo home-pc-ubuntu')
+        self.assertFalse(self.launch('update', 'backend', code=78))
 
     def test_status_never_builds_or_schedules(self):
         calls = self.launch('status', '--json')

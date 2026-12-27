@@ -97,7 +97,7 @@ flowchart LR
 
 ### 7.3 在 Home 跑隔离回归
 
-从 Mac 的 Core 仓库根目录调用项目入口。命令在 Home 执行，使用进程内数据和模拟调用。第一个命令检查路由、回复以及电商补参，第二个命令检查展示、复制与历史。若失败，查看第一处失败断言与任务回执，保留旧版。
+从 Home 的 Core 工作树根目录调用项目入口。用例使用进程内数据和模拟调用。第一个命令检查路由、回复以及电商补参，第二个命令检查展示、复制与历史。若失败，查看第一处失败断言与任务回执，保留旧版。
 
 ```sh
 powerx-home test -- -run '^(TestBusiness|TestSPUStatus)' ./pkg/corex/agent/routing ./internal/service/agent_routing ./internal/server/agent/bootstrap ./internal/server/agent/runtime
