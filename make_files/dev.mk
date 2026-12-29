@@ -108,13 +108,13 @@ refresh-log-unification-baseline:
 # 代码格式化
 format:
 	@echo "🎨 格式化代码..."
-	@go fmt ./...
+	@cd backend && $(GO) fmt ./...
 	@echo "✅ 代码格式化完成"
 
 # 代码静态分析
 vet:
 	@echo "🔍 静态代码分析..."
-	@go vet ./...
+	@cd backend && $(GO) vet ./...
 	@echo "✅ 静态分析完成"
 
 # 全面代码检查
