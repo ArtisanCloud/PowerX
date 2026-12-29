@@ -126,7 +126,7 @@ func TestNativeUpgradeRequiresRealLayoutAndPrivateConfiguration(t *testing.T) {
 	path, root := installedUpgradeConfig(t)
 	_, _, err := LoadForNativeUpgrade(path, root)
 	require.Error(t, err)
-	for _, dir := range []string{"storage", "backend", "runner"} {
+	for _, dir := range []string{"storage", "backend"} {
 		require.NoError(t, os.Mkdir(filepath.Join(root, dir), 0700))
 	}
 	_, hash, err := LoadForNativeUpgrade(path, root)

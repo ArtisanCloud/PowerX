@@ -23,7 +23,7 @@ func LoadForNativeUpgrade(path, root string) (*Config, string, error) {
 	if !filepath.IsAbs(root) {
 		return nil, "", fmt.Errorf("UPGRADE_DATA_MOUNT_INCOMPLETE")
 	}
-	return loadInstalledUpgrade(path, root, []string{"", "backend", "plugins/installed", "runner", "storage"})
+	return loadInstalledUpgrade(path, root, []string{"", "backend", "plugins/installed", "storage"})
 }
 
 func loadInstalledUpgrade(path, dataDir string, dirs []string) (*Config, string, error) {

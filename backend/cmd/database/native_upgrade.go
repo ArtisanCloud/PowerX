@@ -6,7 +6,11 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 
+	"github.com/ArtisanCloud/PowerX/config"
+	"github.com/ArtisanCloud/PowerX/internal/productinfo"
 	"github.com/ArtisanCloud/PowerX/internal/server/agent/persistence"
 	agent "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/model"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/db/database"
@@ -136,4 +140,36 @@ func verifyNativeRouting(ctx context.Context, db *gorm.DB) error {
 		}
 	}
 	return nil
+}
+
+// 独立 runner 服务不是 Core 数据目录。每次预检都校验实际后端程序，
+// 把旧版构建摘要与配置一起锁入计划，防止在预览和执行之间换包。
+func loadNativeSource(path, root, source string) (*config.Config, string, error) {
+	cfg, fingerprint, err := config.LoadForNativeUpgrade(path, root)
+	if err != nil {
+		return nil, "", err
+	}
+	build, err := nativeBackendBuild(root, source)
+	if err != nil {
+		return nil, "", err
+	}
+	digest := sha256.Sum256([]byte(fingerprint + ":" + build))
+	return cfg, fmt.Sprintf("%x", digest), nil
+}
+
+func nativeBackendBuild(root, source string) (string, error) {
+	invalid := errors.New("UPGRADE_NATIVE_SOURCE_MISMATCH")
+	executable := filepath.Join(root, "backend", "powerx")
+	for _, file := range []string{executable, executable + ".build.json"} {
+		st, err := os.Lstat(file)
+		if err != nil || !st.Mode().IsRegular() || (file == executable && st.Mode().Perm()&0111 == 0) {
+			return "", invalid
+		}
+	}
+	// 比对旧版清单，不能用迁移工具自身的版本。缺清单和 development 均拒绝。
+	info := productinfo.LoadAt(executable, true)
+	if !nativeSource(source) || info.State != "available" || info.BuildInfo == nil || info.BuildInfo.ReleaseID == "development" || info.BuildInfo.SourceCommit != source {
+		return "", invalid
+	}
+	return info.BuildInfo.BuildID, nil
 }

@@ -101,7 +101,9 @@ func handleUpgradeCommand(args []string, stdout, stderr io.Writer) (bool, int) {
 			out.Block("UPGRADE_SOURCE_UNSUPPORTED", "Unverified native source release")
 			return emit(2)
 		}
-		load = config.LoadForNativeUpgrade
+		load = func(path, root string) (*config.Config, string, error) {
+			return loadNativeSource(path, root, *source)
+		}
 	}
 	cfg, fingerprint, err := load(*path, *dataDir)
 	if err != nil {

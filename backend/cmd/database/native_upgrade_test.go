@@ -2,11 +2,16 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ArtisanCloud/PowerX/internal/productinfo"
 	agent "github.com/ArtisanCloud/PowerX/internal/server/agent/persistence/model"
 	"github.com/ArtisanCloud/PowerX/internal/testutil/storagepg"
 	"github.com/ArtisanCloud/PowerX/pkg/corex/db/database"
@@ -108,4 +113,26 @@ func TestNativeRoutingUpgradePostgres(t *testing.T) {
 	changed, err = r.Plan(ctx, "plan")
 	require.NoError(t, err)
 	require.Equal(t, "UPGRADE_NATIVE_SCHEMA_DRIFT", changed.ErrorCode)
+}
+
+func TestNativeBackendBuildBindsManifestToSourceAndBinary(t *testing.T) {
+	root := t.TempDir()
+	binary := filepath.Join(root, "backend", "powerx")
+	require.NoError(t, os.Mkdir(filepath.Dir(binary), 0700))
+	require.NoError(t, os.WriteFile(binary, []byte("isolated binary"), 0700))
+	_, err := nativeBackendBuild(root, nativeDevBaseline)
+	require.Error(t, err)
+	manifest, err := productinfo.GenerateBackend(binary, "core-test", nativeDevBaseline, "", runtime.GOOS, runtime.GOARCH)
+	require.NoError(t, err)
+	raw, err := json.Marshal(manifest)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(binary+".build.json", raw, 0600))
+	build, err := nativeBackendBuild(root, nativeDevBaseline)
+	require.NoError(t, err)
+	require.Equal(t, manifest.BuildID, build)
+	_, err = nativeBackendBuild(root, "076ccfa7c75b2d359b84e330d49c6b2c5d443de7")
+	require.Error(t, err)
+	require.NoError(t, os.WriteFile(binary, []byte("replaced binary"), 0700))
+	_, err = nativeBackendBuild(root, nativeDevBaseline)
+	require.Error(t, err)
 }

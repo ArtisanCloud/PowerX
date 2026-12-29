@@ -3,7 +3,7 @@
 仅适用于部署环境 dev 的后端 2e5d4abe8fdf1514b73d91f42d11b5f6fa582b93 或 prod 的后端 076ccfa7c75b2d359b84e330d49c6b2c5d443de7。部署方须先核对运行程序的发行清单、校验值和原版本，管理端的提交号不能代替后端。其他来源需独立核验。保留容器升级和开发演练各自的入口。
 
 1. 依照 [数据变更与正式发布](home-development-and-release.md) 先在隔离库验证恢复和回退。按同一提交编译 database 工具及应用，核对迁移登记摘要。工具编译时须为 main.commit 注入完整目标提交。先验 dev，再用相同制品验 prod。
-2. 使用原生安装根作为 --data-dir，需有 backend、plugins/installed、runner 和 storage。配置文件必须私有且与运行配置相同。核对实际 DSN、数据库名和部署环境，保留账号和凭据。仅在原生增量模式下显式传入 --native-database。只读计划命令如下。
+2. 使用原生安装根作为 --data-dir，需有 backend、plugins/installed 和 storage。核对 backend/powerx、配套构建清单和来源提交。独立 runner 不作为数据挂载证明，停写前仍须独立检查服务与后台进程。配置文件必须私有且与运行配置相同。核对实际 DSN、数据库名和部署环境，保留账号和凭据。仅在原生增量模式下显式传入 --native-database。只读计划命令如下。
 
 ```sh
 database migrate --action plan --source-sha "$SOURCE_SHA" --target-release "sha-$TARGET_SHA" --config "$CONFIG" --data-dir "$INSTALL_ROOT" --native-database "$DATABASE"
