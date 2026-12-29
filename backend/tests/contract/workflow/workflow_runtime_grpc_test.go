@@ -37,11 +37,12 @@ func TestWorkflowRuntimeGRPCContracts(t *testing.T) {
 		Ctx:  reqCtx,
 		Name: "grpc-runtime",
 		Steps: []*workflowv1.WorkflowStepDefinition{{
-			StepId:   "input",
-			Type:     workflowv1.StepType_STEP_TYPE_SYSTEM,
-			NodeKind: "input.capture",
-			Config:   mustStructPB(t, map[string]any{}),
-		}},
+			StepId:      "input",
+			Type:        workflowv1.StepType_STEP_TYPE_SYSTEM,
+			NodeKind:    "input.capture",
+			Config:      mustStructPB(t, map[string]any{}),
+			NextStepIds: []string{"end"},
+		}, {StepId: "end", Type: workflowv1.StepType_STEP_TYPE_SYSTEM, NodeKind: "workflow.end", Config: mustStructPB(t, map[string]any{})}},
 	})
 	require.NoError(t, err)
 	definitionUUID := createResp.GetDefinition().GetDefinitionUuid()

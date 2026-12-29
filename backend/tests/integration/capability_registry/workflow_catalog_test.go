@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	iam "github.com/ArtisanCloud/PowerX/pkg/corex/db/persistence/model/iam"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -122,6 +123,7 @@ func newWorkflowIntegrationEnv(t *testing.T) *workflowIntegrationEnv {
 	t.Cleanup(func() { coremodel.PowerXSchema = prevSchema })
 
 	require.NoError(t, db.AutoMigrate(
+		&iam.Permission{}, &iam.Role{}, &iam.RolePermission{},
 		&modelregistry.CapabilityRecord{},
 		&modelregistry.WorkflowTemplateRef{},
 		&modelregistry.WorkflowTemplateApproval{},

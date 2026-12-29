@@ -18,7 +18,7 @@ func TestLokiRetentionAndPromtailLabeling(t *testing.T) {
 	lokiRaw, err := os.ReadFile(lokiPath)
 	require.NoError(t, err)
 	lokiText := string(lokiRaw)
-	require.Contains(t, lokiText, "retention_period: 720h", "loki retention should be 30 days")
+	require.Contains(t, lokiText, "retention_period: 24h", "ordinary Loki search window should be 24 hours")
 	require.Contains(t, lokiText, "retention_enabled: true", "loki compactor retention must be enabled")
 
 	promtailRaw, err := os.ReadFile(promtailPath)

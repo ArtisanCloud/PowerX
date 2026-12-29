@@ -9,8 +9,9 @@ import (
 
 func TestValidateStepDefinitions(t *testing.T) {
 	steps := []workflowsvc.StepDefinition{
-		{ID: "start", Type: "agent", NextStepIDs: []string{"end"}},
-		{ID: "end", Type: "system"},
+		{ID: "start", Type: "system", NodeKind: "input.capture", NextStepIDs: []string{"agent"}},
+		{ID: "agent", Type: "agent", NextStepIDs: []string{"end"}},
+		{ID: "end", Type: "system", NodeKind: "workflow.end"},
 	}
 	result, err := workflowsvc.ValidateStepDefinitions(steps)
 	require.NoError(t, err)

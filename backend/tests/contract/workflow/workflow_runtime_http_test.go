@@ -12,6 +12,7 @@ import (
 
 	"github.com/ArtisanCloud/PowerX/internal/app/shared"
 	workflowhttp "github.com/ArtisanCloud/PowerX/internal/transport/http/admin/workflow"
+	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
 	"github.com/ArtisanCloud/PowerX/tests/workflow/testenv"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -40,9 +41,15 @@ func TestWorkflowRuntimeHTTPContracts(t *testing.T) {
 	createBody := mustJSON(t, map[string]any{
 		"name": "contract-runtime",
 		"steps": []map[string]any{{
-			"id":        "input",
+			"id":            "input",
+			"type":          "system",
+			"node_kind":     "input.capture",
+			"next_step_ids": []string{"end"},
+			"config":        map[string]any{},
+		}, {
+			"id":        "end",
 			"type":      "system",
-			"node_kind": "input.capture",
+			"node_kind": "workflow.end",
 			"config":    map[string]any{},
 		}},
 	})
@@ -55,9 +62,15 @@ func TestWorkflowRuntimeHTTPContracts(t *testing.T) {
 
 	validateReq := httptest.NewRequest(http.MethodPost, "/api/admin/workflows/definitions/"+definitionUUID+"/validate", bytes.NewReader(mustJSON(t, map[string]any{
 		"steps": []map[string]any{{
-			"id":        "input",
+			"id":            "input",
+			"type":          "system",
+			"node_kind":     "input.capture",
+			"next_step_ids": []string{"end"},
+			"config":        map[string]any{},
+		}, {
+			"id":        "end",
 			"type":      "system",
-			"node_kind": "input.capture",
+			"node_kind": "workflow.end",
 			"config":    map[string]any{},
 		}},
 	})))
@@ -90,6 +103,10 @@ func TestWorkflowRuntimeHTTPContracts(t *testing.T) {
 
 	seedReq := httptest.NewRequest(http.MethodPost, "/api/admin/workflows/packs/seed", bytes.NewReader([]byte(`{"keys":["marketing_knowledge_capture"]}`)))
 	seedReq.Header.Set("Content-Type", "application/json")
+	denied := seedReq.Clone(seedReq.Context())
+	denied.Body = http.NoBody
+	require.Equal(t, http.StatusForbidden, serveWorkflowRequest(t, engine, denied, testenv.ContractTenantUUID).Code)
+	seedReq = seedReq.WithContext(reqctx.WithIsRoot(seedReq.Context(), true))
 	seedResp := serveWorkflowRequest(t, engine, seedReq, testenv.ContractTenantUUID)
 	require.Equal(t, http.StatusOK, seedResp.Code)
 

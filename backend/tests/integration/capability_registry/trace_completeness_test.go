@@ -47,6 +47,7 @@ func TestInvocationTracesReachNinetyFivePercentWithinOneMinute(t *testing.T) {
 	})
 
 	invocationSvc := capservice.NewInvocationService(capservice.InvocationServiceOptions{
+		GRPCConn:  invocationTestConn(t),
 		Catalog:   catalogSvc,
 		Router:    env.RouterSvc,
 		TraceRepo: traceRepo,
@@ -63,9 +64,10 @@ func TestInvocationTracesReachNinetyFivePercentWithinOneMinute(t *testing.T) {
 		Adapters: []registry.AdapterEndpoint{
 			{
 				AdapterID:     "adapter-trace-grpc",
+				IsActive:      true,
 				TransportType: "grpc",
-				Endpoint:      "grpc://plugin.trace.CapabilityService/Invoke",
-				ServiceRef:    "plugin-trace",
+				Endpoint:      "grpc.health.v1.Health",
+				ServiceRef:    "grpc.health.v1.Health",
 				Weight:        100,
 				TimeoutMS:     2000,
 			},
@@ -88,7 +90,8 @@ func TestInvocationTracesReachNinetyFivePercentWithinOneMinute(t *testing.T) {
 			PreferredProtocol: "grpc",
 			IdempotencyKey:    fmt.Sprintf("trace-%02d", i),
 			Payload: map[string]interface{}{
-				"prompt": fmt.Sprintf("trace-completeness-%d", i),
+				"rpc":  "Check",
+				"body": map[string]any{"service": ""},
 			},
 		})
 		require.NoError(t, err, "invocation %d should succeed", i+1)
@@ -133,7 +136,7 @@ func seedCapabilityRecord(
 		Intents:       datatypes.JSON([]byte(`["intent.trace"]`)),
 		ToolScope:     datatypes.JSON([]byte(`["scope.trace"]`)),
 		Protocols: datatypes.JSON([]byte(`[
-			{"channel":"grpc","endpoint":"grpc://plugin.trace.CapabilityService/Invoke","rpc":"Invoke"}
+			{"channel":"grpc","endpoint":"grpc.health.v1.Health","rpc":"Check"}
 		]`)),
 		Policy:           datatypes.JSON([]byte(`{"prefer":"grpc","fallback":["grpc"]}`)),
 		CapabilitiesHash: "trace-hash-v1",

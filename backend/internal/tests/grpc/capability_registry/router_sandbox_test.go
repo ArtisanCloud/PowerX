@@ -89,6 +89,7 @@ func newRouterSandboxTestEnv(t *testing.T) *routerSandboxTestEnv {
 			Adapters: []routerService.AdapterEndpoint{
 				{
 					AdapterID:     "adapter-primary",
+					IsActive:      true,
 					TransportType: "grpc",
 					Endpoint:      "grpc://translator.corex.svc:443",
 					Weight:        80,
@@ -96,6 +97,7 @@ func newRouterSandboxTestEnv(t *testing.T) *routerSandboxTestEnv {
 				},
 				{
 					AdapterID:     "adapter-backup",
+					IsActive:      true,
 					TransportType: "http",
 					Endpoint:      "https://translator.corex/api",
 					Weight:        20,

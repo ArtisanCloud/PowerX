@@ -3,9 +3,16 @@ package capabilityregistryintegration
 import (
 	"context"
 	"fmt"
+	"net"
 	"sync"
 	"testing"
 	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/test/bufconn"
 
 	eventtopics "github.com/ArtisanCloud/PowerX/internal/event_bus"
 	capservice "github.com/ArtisanCloud/PowerX/internal/service/capability_registry"
@@ -47,6 +54,7 @@ func TestIntegrationGatewayInvocationEventsDeliveredWithinOneMinute(t *testing.T
 		EventBus:  env.Bus,
 	})
 	invocationSvc := capservice.NewInvocationService(capservice.InvocationServiceOptions{
+		GRPCConn:  invocationTestConn(t),
 		Catalog:   catalogSvc,
 		Router:    env.RouterSvc,
 		TraceRepo: traceRepo,
@@ -63,9 +71,10 @@ func TestIntegrationGatewayInvocationEventsDeliveredWithinOneMinute(t *testing.T
 		Adapters: []registry.AdapterEndpoint{
 			{
 				AdapterID:     "adapter-event-grpc",
+				IsActive:      true,
 				TransportType: "grpc",
-				Endpoint:      "grpc://plugin.event.CapabilityService/Invoke",
-				ServiceRef:    "plugin-event",
+				Endpoint:      "grpc.health.v1.Health",
+				ServiceRef:    "grpc.health.v1.Health",
 				Weight:        100,
 				TimeoutMS:     1500,
 			},
@@ -117,7 +126,8 @@ func TestIntegrationGatewayInvocationEventsDeliveredWithinOneMinute(t *testing.T
 			TraceID:           traceID,
 			IdempotencyKey:    fmt.Sprintf("event-%02d", i),
 			Payload: map[string]interface{}{
-				"prompt": fmt.Sprintf("event-latency-%d", i),
+				"rpc":  "Check",
+				"body": map[string]any{"service": ""},
 			},
 		})
 		require.NoError(t, err, "invocation %d should complete", i+1)
@@ -140,4 +150,26 @@ func TestIntegrationGatewayInvocationEventsDeliveredWithinOneMinute(t *testing.T
 
 	ratio := float64(withinMinute) / float64(totalRequests)
 	require.GreaterOrEqual(t, ratio, 0.95, "事件延迟合规比例需 ≥95%%，当前 %.2f", ratio)
+}
+
+// 使用进程内的真实 RPC，验证触发调用、记录追踪和事件投递，无需连接外部插件。
+func invocationTestConn(t *testing.T) *grpc.ClientConn {
+	t.Helper()
+	listener := bufconn.Listen(1 << 20)
+	srv := grpc.NewServer()
+	healthpb.RegisterHealthServer(srv, health.NewServer())
+	go func() { _ = srv.Serve(listener) }()
+	t.Cleanup(func() {
+		srv.Stop()
+		_ = listener.Close()
+	})
+	conn, err := grpc.NewClient("passthrough:///fixture",
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+			return listener.DialContext(ctx)
+		}),
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn
 }

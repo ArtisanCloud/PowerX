@@ -12,10 +12,11 @@ import (
 
 func TestValidateStepDefinitionsSuccess(t *testing.T) {
 	defs := []workflow.StepDefinition{
-		{ID: "start", Type: "system", NextStepIDs: []string{"branch"}},
+		{ID: "start", Type: "system", NodeKind: "input.capture", NextStepIDs: []string{"branch"}},
 		{ID: "branch", Type: "parallel", NextStepIDs: []string{"agent", "system"}},
 		{ID: "agent", Type: "agent", DependsOn: []string{"branch"}},
 		{ID: "system", Type: "system", DependsOn: []string{"branch"}},
+		{ID: "end", Type: "system", NodeKind: "workflow.end", DependsOn: []string{"agent", "system"}},
 	}
 
 	result, err := workflow.ValidateStepDefinitions(defs)

@@ -487,7 +487,12 @@ func (e *Env) EnableFeedbackReprocessWorker() {
 }
 
 // Engine returns a gin engine with admin routes registered.
-func (e *Env) Engine() *gin.Engine {
+func (e *Env) Engine() *gin.Engine { return e.engine(true) }
+
+// EngineWithoutDefaultTenant 让处理器直接校验请求身份，不自动注入测试租户。
+func (e *Env) EngineWithoutDefaultTenant() *gin.Engine { return e.engine(false) }
+
+func (e *Env) engine(useDefaultTenant bool) *gin.Engine {
 	engine := gin.New()
 	public := engine.Group("/api")
 	protected := engine.Group("/api")
@@ -497,7 +502,7 @@ func (e *Env) Engine() *gin.Engine {
 			return
 		}
 		tenantUUID := strings.TrimSpace(reqctx.GetTenantUUID(c.Request.Context()))
-		if tenantUUID == "" {
+		if useDefaultTenant && tenantUUID == "" {
 			tenantUUID = e.TenantUUID().String()
 		}
 		ctx := reqctx.WithTenantUUID(c.Request.Context(), tenantUUID)
@@ -655,7 +660,7 @@ func (e *Env) ensureEmbeddingForSpace(space *models.KnowledgeSpace) error {
 			"dimensions": dimensions,
 			"probed_at":  time.Now().UTC().Format(time.RFC3339Nano),
 		},
-		Tags:       []string{"embedding", "test"},
+		Tags: []string{"embedding", "test"},
 	}
 	var exist agentmodel.AIModelProfile
 	err := e.DB.WithContext(ctx).

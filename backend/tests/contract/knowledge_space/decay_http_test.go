@@ -20,7 +20,7 @@ func TestDecayHTTPFlow(t *testing.T) {
 	tpl := env.SeedPolicyTemplate("decay-http", "v1")
 	space := env.CreateSpaceFixture("decay-primary", tpl)
 	otherSpace := env.CreateSpaceFixture("decay-secondary", tpl)
-	engine := env.Engine()
+	engine := env.EngineWithoutDefaultTenant()
 
 	var createdTasks []string
 

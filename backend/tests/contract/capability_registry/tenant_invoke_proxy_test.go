@@ -11,6 +11,7 @@ import (
 	"github.com/ArtisanCloud/PowerX/internal/app/shared"
 	capservice "github.com/ArtisanCloud/PowerX/internal/service/capability_registry"
 	capabilityregistryhttp "github.com/ArtisanCloud/PowerX/internal/transport/http/openapi/capability_registry"
+	"github.com/ArtisanCloud/PowerX/pkg/corex/iam/reqctx"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
@@ -127,7 +128,7 @@ func invokeTenantGateway(t *testing.T, engine *gin.Engine, body map[string]inter
 	require.NoError(t, err)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/tenant/invocations", bytes.NewReader(data))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("tenant-uuid", tenantInvokeUUID)
+	req = req.WithContext(reqctx.WithTenantUUID(req.Context(), tenantInvokeUUID))
 
 	resp := httptest.NewRecorder()
 	engine.ServeHTTP(resp, req)
