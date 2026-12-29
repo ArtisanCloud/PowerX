@@ -121,13 +121,17 @@ func TestSeedServiceSkipsACLWhenBindingMatches(t *testing.T) {
 	aclStub := &aclStub{}
 	auditStub := &auditStub{}
 	bindingStore := newBindingStoreStub()
+	topicID := uuid.New()
+	dirStub.topics["tenant-demo.orders.created"] = &eventfabricmodel.TopicDefinition{
+		PowerUUIDModel: coremodel.PowerUUIDModel{UUID: topicID}, TenantKey: "tenant-demo", Namespace: "orders", Name: "created", FullTopic: "tenant-demo.orders.created",
+	}
 	bindingStore.existingACL[bindingStore.aclKey("tenant-demo", "demo-plugin", "orders.created", "service", "demo-plugin-writer")] = manifest.ACLBindingRecord{
 		TenantUUID:    "tenant-demo",
 		PluginID:      "demo-plugin",
 		TopicKey:      "orders.created",
 		PrincipalType: "service",
 		PrincipalID:   "demo-plugin-writer",
-		ActionsHash:   "publish",
+		ActionsHash:   topicID.String() + ":publish",
 	}
 
 	service := manifest.NewSeedService(manifest.SeedServiceOptions{

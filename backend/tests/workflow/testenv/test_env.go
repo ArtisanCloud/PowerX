@@ -237,6 +237,14 @@ func bootstrapSchema(db *gorm.DB) error {
             updated_at DATETIME,
             deleted_at DATETIME
         );`,
+		`CREATE TABLE IF NOT EXISTS main.workflow_pack_installations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, uuid TEXT UNIQUE, created_at DATETIME,
+            updated_at DATETIME, deleted_at DATETIME, tenant_uuid TEXT NOT NULL, workflow_key TEXT NOT NULL,
+            version INTEGER NOT NULL DEFAULT 1, checksum TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'enabled',
+            definition_uuid TEXT, definition_version INTEGER NOT NULL DEFAULT 1, source TEXT NOT NULL DEFAULT 'builtin',
+            installed_at DATETIME, removed_at DATETIME, removed_by TEXT, last_seeded_at DATETIME,
+            last_action TEXT NOT NULL DEFAULT 'install', UNIQUE(tenant_uuid,workflow_key)
+        );`,
 		`CREATE TABLE IF NOT EXISTS main.workflow_pack_seed_records (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             uuid TEXT UNIQUE,

@@ -25,6 +25,7 @@ func TestCapabilityRegistryAppliesDefaultRateLimit(t *testing.T) {
 		Adapters: []registry.AdapterEndpoint{
 			{
 				AdapterID:     "adapter-default",
+				IsActive:      true,
 				TransportType: "grpc",
 				Endpoint:      "grpc://plugin.default.Invoke",
 				Weight:        100,
@@ -62,6 +63,7 @@ func TestCapabilityRouterHonorsCustomRateLimit(t *testing.T) {
 		Adapters: []registry.AdapterEndpoint{
 			{
 				AdapterID:     "adapter-custom",
+				IsActive:      true,
 				TransportType: "grpc",
 				Endpoint:      "grpc://plugin.custom.Invoke",
 				Weight:        100,

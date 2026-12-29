@@ -183,15 +183,15 @@ unit-test: unit-test-all
 
 unit-test-eino:
 	@echo "🧪 运行 Eino Agent 单元测试..."
-	@cd backend && bash test-silent.sh
+	@GO="$(GO)" bash backend/go-test-silent.sh
 
 unit-test-api:
 	@echo "🧪 运行 API 单元测试..."
-	@cd backend && bash test-silent.sh
+	@GO="$(GO)" bash backend/go-test-silent.sh
 
 unit-test-all:
 	@echo "🧪 运行所有单元测试..."
-	@cd backend && bash test-silent.sh
+	@GO="$(GO)" bash backend/go-test-silent.sh
 
 # 集成测试
 .PHONY: integration-test e2e-test

@@ -53,11 +53,16 @@ func TestCapabilityRecordCacheServesFiveThousandReads(t *testing.T) {
 	_, err := repo.Upsert(ctx, record)
 	require.NoError(t, err)
 
-	// 模拟数据库数据被清除，但缓存仍然可用，从而验证缓存击穿保护。
-	require.NoError(t, env.db.WithContext(ctx).
-		Where("capability_id = ?", record.CapabilityID).
-		Delete(&models.CapabilityRecord{}).Error)
-
+	// 命中缓存仍需查询数据库修订，不能返回已撤销的能力。统计完整记录查询以验证命中。
+	var fullReads atomic.Int64
+	require.NoError(t, env.db.Callback().Query().Before("gorm:query").Register("test:count_full_reads", func(db *gorm.DB) {
+		if len(db.Statement.Selects) == 0 {
+			fullReads.Add(1)
+		}
+	}))
+	pool, err := env.db.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(8)
 	const totalReads = 5500
 	eg, egCtx := errgroup.WithContext(ctx)
 	for i := 0; i < totalReads; i++ {
@@ -72,14 +77,16 @@ func TestCapabilityRecordCacheServesFiveThousandReads(t *testing.T) {
 			return nil
 		})
 	}
-	require.NoError(t, eg.Wait(), "cache should serve all reads even if DB row is gone")
-
-	// 再次确认数据库中已经没有记录，证明读取完全来自 Redis 缓存。
+	require.NoError(t, eg.Wait())
+	require.Zero(t, fullReads.Load(), "缓存命中只应读取修订字段")
+	require.NoError(t, env.db.WithContext(ctx).Where("capability_id = ?", record.CapabilityID).Delete(&models.CapabilityRecord{}).Error)
+	_, err = repo.GetByCapabilityID(ctx, record.CapabilityID)
+	require.ErrorIs(t, err, caprepo.ErrCapabilityRecordNotFound)
 	count, err := repo.Count(ctx, caprepo.CapabilityRecordFilter{
 		CapabilityIDs: []string{record.CapabilityID},
 	})
 	require.NoError(t, err)
-	require.Equal(t, int64(0), count, "db row should remain deleted to prove cache served the load")
+	require.Equal(t, int64(0), count, "删除后不能从缓存恢复已撤销的能力")
 }
 
 func TestSelectorChaosFallbackLoad(t *testing.T) {
@@ -178,7 +185,10 @@ func TestSelectorChaosFallbackLoad(t *testing.T) {
 
 	require.Greater(t, invoker.invocations.Load(), int64(totalInvocations*3/4), "majority of requests should reach the invoker")
 	require.Greater(t, fallbackCount, 0, "chaos invoker should trigger fallback at scale")
-	require.Equal(t, int64(selectorErrorCount), failureEvents.Load(), "selector-level errors should emit failure events")
+	// LocalEventBus delivers events asynchronously, even after Invoke returns.
+	require.Eventually(t, func() bool {
+		return failureEvents.Load() == int64(selectorErrorCount)
+	}, 2*time.Second, time.Millisecond, "selector-level errors should emit failure events")
 	require.Less(t, errorCount, totalInvocations/4, "chaos errors should remain bounded")
 }
 

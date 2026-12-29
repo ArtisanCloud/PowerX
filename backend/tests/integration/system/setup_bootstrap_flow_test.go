@@ -132,6 +132,7 @@ func TestSetupSaveConfigRequiresValidDeploymentEnv(t *testing.T) {
 	router := setupSetupRouter(db)
 
 	basePayload := map[string]any{
+		"database":   map[string]any{"type": "sqlite", "sqlite_path": filepath.Join(t.TempDir(), "powerx.db")},
 		"deployment": map[string]any{"env": ""},
 		"domain":     map[string]any{"domain": "powerx.local"},
 		"https":      map[string]any{"mode": "auto"},

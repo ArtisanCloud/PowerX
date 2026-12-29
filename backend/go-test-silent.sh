@@ -1,21 +1,10 @@
-#!/bin/bash
-# 最简洁的测试汇总
-cd /private/var/www/html/ArtisanCloud/X/PowerX/Core/PowerX/backend
-
-# 运行测试并保存结果（只保留关键行）
-go test ./... 2>&1 | grep -E "^(FAIL|ok\s+github)" | grep -v "\[no test files\]" > /tmp/test_all.log
-
-# 显示最终汇总
-echo "========================================="
-echo "Go 测试汇总"
-echo "========================================="
-echo ""
-echo "总包数: $(cat /tmp/test_all.log | wc -l)"
-echo "✅ 通过: $(cat /tmp/test_all.log | grep '^ok' | wc -l)"
-echo "❌ 失败: $(cat /tmp/test_all.log | grep '^FAIL' | wc -l)"
-echo ""
-echo "✅ 无构建错误"
-echo "========================================="
-
-# 清理
-rm -f /tmp/test_all.log
+#!/usr/bin/env bash
+# 继承调用方的测试环境。并发任务不共用日志，保留失败状态和错误输出。
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+"${GO:-go}" test -mod=readonly -count=1 "$@" ./... | awk '
+  /^ok[[:space:]]/ { passed++ }
+  /^FAIL[[:space:]]/ { failed++ }
+  !/^\?[[:space:]].*\[no test files\]$/ { print }
+  END { printf "Go 测试包通过 %d，失败 %d\n", passed, failed }
+'

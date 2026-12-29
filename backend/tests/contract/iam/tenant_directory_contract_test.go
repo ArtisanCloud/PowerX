@@ -100,7 +100,20 @@ func TestTenantMemberDirectoryHTTPContract(t *testing.T) {
 	assertDirectoryErrors(t, authorizationPath.Post)
 	require.Len(t, *authorizationPath.Post.Security, 2)
 	request := authorizationPath.Post.RequestBody.Value.Content.Get("application/json").Schema.Value
-	require.Equal(t, []string{"member_uuid", "user_uuid", "resource", "action"}, request.Required)
+	require.ElementsMatch(t, []string{"member_uuid", "user_uuid"}, request.Required)
+	require.Len(t, request.OneOf, 2)
+	identity := map[string]any{"member_uuid": "1bfc3bda-2d8e-4a3e-ae44-bf2c400676cd", "user_uuid": "ad342d46-dd13-43c4-85e7-37b3db015e3b"}
+	require.Error(t, request.VisitJSON(identity))
+	identity["resource"] = "iam.member"
+	require.Error(t, request.VisitJSON(identity))
+	identity["action"] = "read"
+	require.NoError(t, request.VisitJSON(identity))
+	identity["plugin_id"] = "demo"
+	require.Error(t, request.VisitJSON(identity))
+	delete(identity, "resource")
+	delete(identity, "action")
+	identity["permission_code"] = "orders.read"
+	require.NoError(t, request.VisitJSON(identity))
 	response := doc.Components.Schemas["IAMAuthorizationCheck"].Value
 	require.Equal(t, "boolean", response.Properties["allowed"].Value.Type)
 	require.NotNil(t, response.Properties["reason_code"])

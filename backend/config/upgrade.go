@@ -15,6 +15,18 @@ import (
 // LoadForUpgrade 不搜索其他配置、不加载开发 .env、不保存或生成密钥。
 // 环境覆盖沿用正式 loadFromEnv；摘要同时冻结原文件和实际生效配置。
 func LoadForUpgrade(path, dataDir string) (*Config, string, error) {
+	return loadInstalledUpgrade(path, dataDir, []string{"", "uploads", "plugins/installed", "runtime"})
+}
+
+// LoadForNativeUpgrade 校验原生安装根，不允许用容器路径缺失来自动判定部署方式。
+func LoadForNativeUpgrade(path, root string) (*Config, string, error) {
+	if !filepath.IsAbs(root) {
+		return nil, "", fmt.Errorf("UPGRADE_DATA_MOUNT_INCOMPLETE")
+	}
+	return loadInstalledUpgrade(path, root, []string{"", "backend", "plugins/installed", "storage"})
+}
+
+func loadInstalledUpgrade(path, dataDir string, dirs []string) (*Config, string, error) {
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, "", fmt.Errorf("UPGRADE_CONFIG_UNREADABLE")
@@ -67,7 +79,7 @@ func LoadForUpgrade(path, dataDir string) (*Config, string, error) {
 	if cfg.Database.Driver != "postgres" {
 		return nil, "", fmt.Errorf("UPGRADE_DATABASE_UNSUPPORTED")
 	}
-	for _, name := range []string{"", "uploads", "plugins/installed", "runtime"} {
+	for _, name := range dirs {
 		info, err := os.Stat(filepath.Join(dataDir, name))
 		if err != nil || !info.IsDir() {
 			return nil, "", fmt.Errorf("UPGRADE_DATA_MOUNT_INCOMPLETE")
