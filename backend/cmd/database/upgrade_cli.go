@@ -49,6 +49,7 @@ func handleUpgradeCommand(args []string, stdout, stderr io.Writer) (bool, int) {
 	format := fs.String("format", "json", "json only")
 	target := fs.String("target-release", "", "exact sha-<40 character source SHA>")
 	source := fs.String("source-sha", "", "verified source image SHA")
+	native := fs.String("native-database", "", "explicit database for the native routing and media upgrade only")
 	path := fs.String("config", envUpgradeConfig(), "existing installed configuration")
 	dataDir := fs.String("data-dir", "/data", "existing data mount")
 	expected := fs.String("expected-plan", "", "exact plan hash")
@@ -94,10 +95,24 @@ func handleUpgradeCommand(args []string, stdout, stderr io.Writer) (bool, int) {
 	}
 	// 不输出底层 SQL/配置错误正文，它们可能包含 DSN 或秘密值。
 	logger.InitGlobalLogger(&logconfig.LogConfig{Level: "error", Console: false})
-	cfg, fingerprint, err := config.LoadForUpgrade(*path, *dataDir)
+	load := config.LoadForUpgrade
+	if *native != "" {
+		if !nativeSource(*source) {
+			out.Block("UPGRADE_SOURCE_UNSUPPORTED", "Unverified native source release")
+			return emit(2)
+		}
+		load = config.LoadForNativeUpgrade
+	}
+	cfg, fingerprint, err := load(*path, *dataDir)
 	if err != nil {
 		out.Block(err.Error(), "Installed configuration or data mount failed preflight")
 		return emit(2)
+	}
+	if *native != "" {
+		if cfg.Database.Database != *native || cfg.Deployment.Env != nativeEnv(*source) {
+			out.Block("UPGRADE_NATIVE_TARGET_MISMATCH", "Installed database or environment does not match native source")
+			return emit(2)
+		}
 	}
 	config.GlobalConfig = cfg
 	cfg.Database.LogLevel = "silent"
@@ -117,15 +132,22 @@ func handleUpgradeCommand(args []string, stdout, stderr io.Writer) (bool, int) {
 		out.Block("UPGRADE_REGISTRY_INVALID", "Target image migration registry is invalid")
 		return emit(2)
 	}
+	if *native != "" {
+		step := nativeRoutingStep()
+		steps, migrationVersion = []database.UpgradeStep{step}, step.Checksum
+	}
 	runner := &database.UpgradeRunner{DB: db, ReleaseID: "sha-" + commit, MigrationVersion: migrationVersion, SourceSHA: *source, Steps: steps, Fingerprint: fingerprint}
-	if *action != "status" {
+	if *action != "status" || *native != "" {
 		runner.Preflight = func(ctx context.Context, conn *gorm.DB) ([]database.UpgradeBlocker, string, error) {
-			_, current, err := config.LoadForUpgrade(*path, *dataDir)
+			_, current, err := load(*path, *dataDir)
 			if err != nil {
 				return []database.UpgradeBlocker{{Code: err.Error(), Message: "Configuration changed or became unavailable"}}, "", nil
 			}
 			if current != fingerprint {
 				return []database.UpgradeBlocker{{Code: "UPGRADE_CONFIG_CHANGED", Message: "Configuration changed after the command started"}}, current, nil
+			}
+			if *native != "" {
+				return nativePreflight(ctx, conn, *source, current, *native)
 			}
 			return installedUpgradePreflight(ctx, conn, *source, current)
 		}
@@ -185,12 +207,20 @@ func recordedProtocolBaseline(ctx context.Context, db *gorm.DB, source string) (
 
 // 先验证真实 schema / 数据，再允许已声明来源；不补记任意旧迁移为成功。
 func installedUpgradePreflight(ctx context.Context, db *gorm.DB, source, configHash string) ([]database.UpgradeBlocker, string, error) {
+	return checkUpgradeBaseline(ctx, db, source, configHash, false)
+}
+
+func checkUpgradeBaseline(ctx context.Context, db *gorm.DB, source, configHash string, native bool) ([]database.UpgradeBlocker, string, error) {
 	blockers := []database.UpgradeBlocker{}
 	recorded, err := recordedProtocolBaseline(ctx, db, source)
 	if err != nil {
 		return nil, "", err
 	}
-	if !recorded && source != supportedUpgradeSource && source != supportedHomeUpgradeSource && source != commit {
+	allowed := recorded || source == supportedUpgradeSource || source == supportedHomeUpgradeSource || source == commit
+	if native {
+		allowed = nativeSource(source)
+	}
+	if !allowed {
 		blockers = append(blockers, database.UpgradeBlocker{Code: "UPGRADE_SOURCE_UNSUPPORTED", Message: "Source release is outside the fixed verified baseline"})
 	}
 	var serverVersion int

@@ -121,3 +121,18 @@ func TestUpgradeModeBlocksDefaultAndGlobalConfigFallback(t *testing.T) {
 	require.NoError(t, InitGlobalConfig(path))
 	require.Equal(t, "installed", GlobalConfig.Install.Status)
 }
+
+func TestNativeUpgradeRequiresRealLayoutAndPrivateConfiguration(t *testing.T) {
+	path, root := installedUpgradeConfig(t)
+	_, _, err := LoadForNativeUpgrade(path, root)
+	require.Error(t, err)
+	for _, dir := range []string{"storage", "backend", "runner"} {
+		require.NoError(t, os.Mkdir(filepath.Join(root, dir), 0700))
+	}
+	_, hash, err := LoadForNativeUpgrade(path, root)
+	require.NoError(t, err)
+	require.NotEmpty(t, hash)
+	require.NoError(t, os.Chmod(path, 0644))
+	_, _, err = LoadForNativeUpgrade(path, root)
+	require.ErrorContains(t, err, "UPGRADE_CONFIG_PERMISSIONS")
+}
