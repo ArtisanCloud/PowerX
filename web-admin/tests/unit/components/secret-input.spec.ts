@@ -1,3 +1,4 @@
+import { createI18n } from "vue-i18n";
 import { mount } from "@vue/test-utils";
 import { computed, defineComponent, reactive, ref, watch } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -107,7 +108,7 @@ describe("secret visibility", () => {
       props: { state, activeProvider: { id: "first", name: "First", auth: { scheme: "api_key", fields: ["api_key", "secret_id", "secret_key"] } } },
       global: {
         components: { SecretInput },
-        mocks: { $t: (key: string) => key },
+        plugins: [createI18n({ legacy: false, locale: "en", missingWarn: false, fallbackWarn: false })],
         stubs: { ...stubs, UForm: { template: '<form><slot /></form>' }, USelect: true, USelectMenu: true },
       },
     });
