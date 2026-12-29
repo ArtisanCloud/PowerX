@@ -1,6 +1,23 @@
-# 在 Home 开发和构建 PowerX Core
+# PowerX Core 开发工作站与构建
 
-Core 源码、Git 操作、测试、构建和打包都在 Home Ubuntu。主仓 `/data/workspace/X/PowerX/Core/PowerX` 检出 `develop`，功能开发使用已获准的 `/data/worktrees/PowerX/<任务>`。先核对实际分支和未提交改动。检查失败时停止，不在 Mac 恢复本地开发。
+本团队目前在 Home Ubuntu 处理 Core 源码、Git、测试、构建和打包。该站主仓 `/data/workspace/X/PowerX/Core/PowerX` 检出 `develop`，功能开发使用已获准的 `/data/worktrees/PowerX/<任务>`。先核对实际分支和未提交改动。检查失败时停止，不在 Mac 恢复本地开发。
+
+## 选择工作站
+
+`powerx-build` 1.1.0 的开发切换支持显式指定节点。以下命令用于核对示例节点，换成已经登记且获准使用的名称。请先核对所用版本，旧版继续沿用原入口。
+
+```sh
+powerx-build --version
+powerx-build node list
+powerx-build --target office doctor
+powerx-build --target office --list test
+powerx-build dev --target office status --json
+```
+
+- Linux 读取 XDocker 的 `~/.config/xdocker/build.json`。省略目标时使用 `default`。开发切换要求目标为唯一匹配实际主机全名的 `local: true` 节点。根据 `checkout` 定位 XDocker 部署与资源工具，根据 `~/.config/xdocker/build-node.json` 的 `runtime` 展开 `{uid}` 定位构建根。两个配置文件归当前用户所有，权限 600 或 400，构建根权限 700。开发切换不接受 `XDOCKER_BUILD_CONFIG` 覆盖。
+- Mac 的 [SSH 入口配置](../../scripts/dev/mac-entry/README.md) 仅定位 SSH、主仓和工作树。第一条有效记录为默认节点。调用构建或开发切换时，入口将选中的节点名一并传给远端，避免 Linux 默认节点不同。普通测试和构建仍由 XDocker 调度。连接、登记或回执不符时停止，不改投其他节点。
+- 目标名不参与拼接 Core 项目标识、实例名和运行根。新站点沿用 `powerx/default` 布局。原有 `powerx-home` 登记原样保留。核对 [切换与回退保护](powerx-home-switch.md)，不得按目标名复制容器、数据库或挂载。
+- 插件由 Framework 解析 `px-plugin dev runtime --target <目标> status` 和 `deploy/<目标>.yaml`。省略插件目标选 `default`，旧命令 `px-plugin home` 对应显式目标 `home`。先用 `px-plugin version` 和 `px-plugin dev runtime --help` 确认支持。Core 不代读插件工作站配置，也不替 Publisher 选择构建目录。
 
 ## 在 Mac 打开会话
 
@@ -17,9 +34,9 @@ Core 源码、Git 操作、测试、构建和打包都在 Home Ubuntu。主仓 `
 
 ## 安装与回退
 
-安装前核实目标和文件摘要，保存已有文件及链接。以下安装示例仅用于空目标。更新时先核对差异，保留上版以便恢复。不要把私有 SSH 配置或构建凭据提交到仓库。
+升级时选择没有待恢复事务的窗口，将 Mac 入口、Linux 构建工具、所选工作树脚本和已登记实例的切换器作为一组核对。切换器与工作树摘要不一致时连只读查询也会被拒绝，保留原入口并按原安装流程成套更新或恢复，不跳过校验。安装前核实目标和文件摘要，保存已有文件及链接。以下安装示例仅用于空目标。更新时先核对差异，保留上版以便恢复。不要把私有 SSH 配置或构建凭据提交到仓库。
 
-**Home**　准备 Git、Bash 和 XDocker 客户端 1.1.0 或更新版本。按 XDocker 的「构建管理 → 接入客户端」在 Home 本机配置 `~/.config/xdocker/build.json`，核对本机节点、用户、空间及调度状态。在已核准的 Core 主仓执行以下命令。
+**Linux 工作站**　准备 Git、Bash 和 XDocker 客户端 1.1.0 或更新版本。按 XDocker 的「构建管理 → 接入客户端」在目标工作站配置 `~/.config/xdocker/build.json`，核对本机节点、用户、空间及调度状态。在已核准的 Core 主仓执行以下命令。
 
 ```sh
 "$HOME/.local/bin/xdocker-build" --version
@@ -32,7 +49,7 @@ powerx-build node list
 powerx-build doctor
 ```
 
-**Mac**　先核准 `home-pc-ubuntu` 的 SSH 指向、主机密钥和用户。把同一核准提交的 [入口目录](../../scripts/dev/mac-entry/) 中的 `AGENTS.md`、`AGENT.md`、`README.md` 和可执行的 `remote.sh` 安装到原会话目录。已有源码时先完整保全并验证已迁往 Home，排除服务和脚本依赖，禁止直接覆盖。在 Mac 入口目录执行以下命令。
+**Mac**　先按入口说明建立私有 `~/.config/powerx/remotes`，逐个核准 SSH 指向、主机密钥和用户。把同一核准提交的 [入口目录](../../scripts/dev/mac-entry/) 中的 `AGENTS.md`、`AGENT.md`、`README.md` 和可执行的 `remote.sh` 安装到原会话目录。已有源码时先完整保全并验证已迁往 Home，排除服务和脚本依赖，禁止直接覆盖。在 Mac 入口目录执行以下命令。
 
 ```sh
 ./remote.sh status

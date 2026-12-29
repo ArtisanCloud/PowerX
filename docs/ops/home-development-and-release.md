@@ -2,6 +2,8 @@
 
 **v1 · 2026-12-17**　适用范围包括 PowerX Core、PowerXPlugin Framework、插件项目与运行环境的协作。执行入口见 [项目规则](../../AGENTS.md)。本规范约束操作选择。工具支持情况须按实例验证，不能凭本文件推断自动切换、自动恢复或开发挂载已上线。
 
+本页保留 Home 现场约定。公共工具使用[已登记的开发目标](powerx-build.md)，其他工作站独立核准。不要复制本页的主机、路径或端口到公共默认值。
+
 **默认动作**　用户说“帮我把 Home 上这个功能更新一下”时，先找已登记的开发实例。旧版继续运行，在 Home 隔离构建和验证，只切换获准的组件。若只找到共享实例，保持它在线，报告缺少的开发入口。不得把调试自行变成一次正式升级。
 
 ## 一、用任务目的选流程
@@ -16,7 +18,7 @@ Home 的标准 Core 日常开发和联调共用一套实例。正式版本验收
 
 ### 已登记的 Core 日常开发实例
 
-唯一入口为 [powerx.home.test](https://powerx.home.test)，沿用 Compose 项目 `powerx-home`。XDocker 负责入口、证书和监控。PowerX 的程序目录和版本记录在 Home 的 `/data/runtime/powerx-home`。下列命令在 Home 对应的 Core 工作树根目录运行。Mac 通过 [SSH 入口](powerx-build.md) 连接。先用 `./remote.sh status` 查看主仓，功能开发用 `./remote.sh --tree 任务名 shell` 进入已登记的任务树。`~/.local/bin/powerx-home` 将 `dev` 子命令交给 [启动脚本](../../scripts/dev/home.sh)，构建依赖该工具的 `dev-build` 和 `dev-web-build`，只在 Home 隔离目录执行。
+唯一入口为 [powerx.home.test](https://powerx.home.test)。XDocker 负责入口、证书和监控。原部署使用 Compose 项目 `powerx-home` 和运行根 `/data/runtime/powerx-home`。由 XDocker 完成授权迁移后使用项目 `powerx`、实例 `default` 和运行根 `/data/runtime/powerx`。通过 `powerx-build dev status --json` 确认实际布局，见[运行目录和恢复入口](powerx-home-switch.md#运行目录和恢复入口)。下列命令在 Home 对应的 Core 工作树根目录运行。Mac 通过 [SSH 入口](powerx-build.md) 连接。先用 `./remote.sh status` 查看主仓，功能开发用 `./remote.sh --tree 任务名 shell` 进入已登记的任务树。`~/.local/bin/powerx-home` 将 `dev` 子命令交给 [启动脚本](../../scripts/dev/home.sh)，构建依赖该工具的 `dev-build` 和 `dev-web-build`，只在 Home 隔离目录执行。
 
 | 操作 | 命令 |
 |---|---|

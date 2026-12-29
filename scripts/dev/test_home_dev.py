@@ -6,6 +6,8 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -29,7 +31,7 @@ class Registry:
         self.events = {}
         self.generation = 0
         self.refs = dict(current=None, previous=None, protected=[])
-        dev.CLIENT_DIR.mkdir(mode=0o700)
+        dev.CLIENT_DIR.mkdir(mode=0o700, exist_ok=True)
         dev.save(dev.client_path(svc), dict(token='never-log'))
         self.run = subprocess.run
         case.enterContext(patch.object(subprocess, 'run', self.invoke))
@@ -48,7 +50,7 @@ class Registry:
         return self.rows[name]
 
     def invoke(self, args, **kw):
-        if args[0] != dev.RESOURCE_CLI:
+        if args[0] != dev.RESOURCE_CLI or args[-1] != str(dev.client_path(self.svc)):
             return self.run(args, **kw)
         self.case.assertEqual(args[1:], ['artifact', '--client', str(dev.client_path(self.svc))])
         req = json.loads(kw['input'])
@@ -67,6 +69,12 @@ class Registry:
             return subprocess.CompletedProcess(args, 125, b'never-log', b'never-log')
         if action == 'status':
             result['root'] = str(root)
+            if fault == 'wrong-root':
+                result['root'] += '/other'
+            if fault == 'wrong-project':
+                result['project'] = 'powerx'
+            if fault == 'wrong-instance':
+                result['instance'] = 'default'
             for key in ('job_id', 'release'):
                 if key in req:
                     result['artifacts'] = [v for v in self.rows.values() if v[key] == req[key]]
@@ -112,22 +120,42 @@ class Registry:
         return subprocess.CompletedProcess(args, 0, dev.encoded(result), b'')
 
 
+def make_layout(base, project):
+    """A real private directory with a marker and an independent deployment record."""
+    root = base/'runtime'/project
+    name = 'default' if project == 'powerx' else 'powerx-home'
+    instance = base/'standalone'/project/'instances'/name
+    instance.mkdir(parents=True)
+    dev.save(instance/'instance.json', dict(app='powerx', project=project, enabled=True))
+    root.mkdir(mode=0o700, parents=True)
+    for file, text in [('home_dev.py', ''), ('instance.path', str(instance) + '\n'), ('.switch.lock', '')]:
+        (root/file).write_text(text)
+        (root/file).chmod(0o600)
+    return root, instance
+
+
 class HomeSwitchTest(unittest.TestCase):
+    project = 'powerx-home'
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name).resolve()
+        self.base = Path(tmp.name).resolve()
+        root, self.instance = make_layout(self.base, self.project)
+        self.enterContext(patch.object(dev, 'RUNTIME', self.base/'runtime'))
+        self.enterContext(patch.object(dev, 'STANDALONE', self.base/'standalone'))
         for name, path in dict(ROOT=root, STATE=root/'versions.json', PENDING=root/'pending.json',
-                               BUILD=root/'build', ARCHIVE=root/'archive', CLIENT_DIR=root/'clients').items():
+                               BUILD=self.base/'build', ARCHIVE=self.base/'archive', CLIENT_DIR=self.base/'clients').items():
             self.enterContext(patch.object(dev, name, path))
         dev.BUILD.mkdir()
         dev.ARCHIVE.mkdir()
-        (root/'.switch.lock').touch()
+        self.enterContext(patch.object(dev, 'HOST', 'home-pc-ubuntu'))
         self.enterContext(patch.object(dev.socket, 'gethostname', return_value='home-pc-ubuntu'))
         self.enterContext(patch.object(dev.shutil, 'disk_usage', return_value=Mock(free=50*1024**3)))
         self.enterContext(patch.object(dev, 'inspect_instance', return_value={
             s: {'Id': s} for s in dev.COMPONENTS}))
         self.healthy = self.enterContext(patch.object(dev, 'healthy'))
+        self.plugins = self.enterContext(patch.object(dev, 'plugin_health', return_value={}))
         self.unused = self.enterContext(patch.object(dev, 'unreferenced', return_value=True))
         self.docker = []
         run = dev.run
@@ -198,7 +226,7 @@ class HomeSwitchTest(unittest.TestCase):
     def invoke(self, *args):
         original = os.umask(0o077)
         try:
-            dev.main(list(args))
+            dev.main(list(args), plugins_sha256=digest(dev.encoded({})))
         finally:
             os.umask(original)
 
@@ -210,6 +238,24 @@ class HomeSwitchTest(unittest.TestCase):
 
     def restarts(self):
         return [a[-1] for a in self.docker if a[1] == 'restart']
+
+    def test_plugin_change_during_build_blocks_before_staging(self):
+        self.plugins.return_value = {'crm': {'version': '1', 'revision': 'changed'}}
+        with self.assertRaisesRegex(RuntimeError, 'Plugins changed during build'):
+            self.update(2)
+        self.assertFalse(dev.PENDING.exists())
+        self.assertEqual(self.restarts(), [])
+
+    def test_plugin_change_after_restart_blocks_commit_and_preserves_snapshot(self):
+        with patch.object(dev.time, 'monotonic', side_effect=[0, 99, 100, 199]):
+            self.plugins.side_effect = [{}, {}, {'crm': {}}, {'crm': {}}]
+            with self.assertRaisesRegex(RuntimeError, 'Plugins changed'):
+                self.update(2)
+        self.assertEqual(dev.read(dev.PENDING)['plugins'], {})
+        self.assertEqual(dev.read(dev.STATE)['backend']['current']['job_id'], f'{1:032x}')
+        self.plugins.side_effect = None
+        self.invoke('recover')
+        self.assertFalse(dev.PENDING.exists())
 
     def test_status_read_only_checks_both_slots_without_containers(self):
         self.update(2)
@@ -730,6 +776,363 @@ class HomeSwitchTest(unittest.TestCase):
         self.assertEqual(self.restarts(), [])
 
 
+    def test_runtime_rename_round_trip_keeps_artifacts_and_rollback_slots(self):
+        # Rehearse directory changes on this case's synthetic files only. The
+        # production switcher never creates or renames either runtime root.
+        self.update(2)
+        self.update(3, 'web-admin')
+        clients = {svc: Registry(self, svc) for svc in dev.COMPONENTS}
+        protected = dev.read(dev.STATE)['backend']['previous']['name']
+        dev.save(dev.ROOT/'protected.json', {'backend': [protected]})
+        for svc in clients:
+            self.invoke('sync', svc)
+        baseline = dev.STATE.read_bytes()
+        client_stats = {svc: dev.client_path(svc).stat() for svc in clients}
+        draft = dev.ROOT/'state/tmp/fixture'
+        draft.parent.mkdir(parents=True)
+        draft.write_bytes(b'preserve me')
+        original = self.project
+        alternate = 'powerx' if original == 'powerx-home' else 'powerx-home'
+
+        def identity():
+            paths = [dev.ROOT, dev.ROOT/'.switch.lock', dev.ROOT/'protected.json',
+                     dev.ROOT/'state/tmp/fixture']
+            for component in dev.COMPONENTS:
+                releases = dev.ROOT/'dev'/component/'releases'
+                paths.extend([dev.report_dir(component), releases, *releases.iterdir()])
+            return {str(p.relative_to(dev.ROOT)): (p.stat().st_dev, p.stat().st_ino, p.stat().st_uid,
+                                                  dev.file_sha(p) if p.is_file() else None) for p in paths}
+
+        def associations():
+            return {(svc, name): (r['resource_id'], r['origin'])
+                    for svc, cli in clients.items() for name, r in cli.rows.items()}
+
+        before = identity()
+        expected = associations()
+        self.assertEqual(len(expected), 4)
+        self.docker.clear()
+        for project in (alternate, original):
+            new = dev.ROOT.rename(dev.RUNTIME/project)
+            # No fallback to the other installation, even with an identical state digest.
+            with self.assertRaisesRegex(RuntimeError, 'installed PowerX'):
+                self.invoke('rollback', 'backend', digest(baseline))
+            for name, path in dict(ROOT=new, STATE=new/'versions.json', PENDING=new/'pending.json').items():
+                self.enterContext(patch.object(dev, name, path))
+            with self.assertRaisesRegex(RuntimeError, 'instance path'):
+                self.invoke('status')
+            instance = self.instance.parent.parent.rename(dev.STANDALONE/project)/'instances'/self.instance.name
+            self.instance = instance.rename(instance.parent/dev.INSTANCES[project])
+            dev.save(self.instance/'instance.json', dict(app='powerx', project=project, enabled=True))
+            (new/'instance.path').write_text(str(self.instance)+'\n')
+            for svc, cli in clients.items():  # Simulate only XDocker's version path rebind.
+                for name, row in cli.rows.items():
+                    row['path'] = str(new/'dev'/svc/'releases'/name)
+            self.invoke('status')
+            self.assertEqual(identity(), before)
+            self.assertEqual(dev.STATE.read_bytes(), baseline)
+            for svc, cli in clients.items():
+                self.assertTrue(os.path.samestat(client_stats[svc], dev.client_path(svc).stat()))
+                self.invoke('sync', svc)
+                self.assertEqual(cli.refs['protected'], [protected] if svc == 'backend' else [])
+                self.assertFalse(list(dev.report_dir(svc).iterdir()))
+                self.invoke('rollback', svc, dev.file_sha(dev.STATE))
+                self.invoke('rollback', svc, dev.file_sha(dev.STATE))
+                self.assertEqual(dev.STATE.read_bytes(), baseline)
+            self.assertEqual(identity(), before)
+            self.assertEqual(associations(), expected)
+            self.assertFalse(dev.PENDING.exists())
+        self.assertEqual(self.restarts(), ['backend', 'backend', 'web-admin', 'web-admin']*2)
+
+    def test_installation_identity_and_status(self):
+        with redirect_stdout(io.StringIO()) as out:
+            self.invoke('status', '--json')
+        info = json.loads(out.getvalue())
+        self.assertEqual(info['runtime_root'], str(dev.ROOT))
+        self.assertEqual(info['compose_project'], self.project)
+        self.assertEqual(info['instance'], self.instance.name)
+        self.assertEqual(dev.report_dir('backend'), dev.ROOT/'artifact-backend')
+        self.assertEqual(dev.client_path('web-admin').name, 'artifact-PowerX-dev-web-admin.json')
+        self.assertFalse(self.restarts())
+
+    def test_conflicting_roots_block_every_operation_and_keep_evidence(self):
+        other = 'powerx' if self.project == 'powerx-home' else 'powerx-home'
+        alternate = dev.RUNTIME/other
+        alternate.symlink_to(self.base/'missing')
+        marker = dev.report_dir('backend')
+        marker.mkdir(mode=0o700)
+        (marker/'pending-proof').write_text('keep')
+        before = dev.STATE.read_bytes()
+        for args in [('status',), ('update', 'backend', '0'*64), ('rollback', 'web-admin', '0'*64),
+                     ('restore', 'backend', '0'*64), ('recover',), ('sync', 'backend')]:
+            with self.subTest(args=args), self.assertRaisesRegex(RuntimeError, 'exactly one PowerX'):
+                self.invoke(*args)
+        self.assertEqual(dev.STATE.read_bytes(), before)
+        self.assertEqual((marker/'pending-proof').read_text(), 'keep')
+        self.assertEqual(list(dev.ARCHIVE.iterdir()), [])
+        self.assertFalse(self.restarts())
+
+    def test_wrong_instance_does_not_touch_pending_or_report(self):
+        dev.save(dev.PENDING, {'component': 'backend', 'not_a_real_tx': True})
+        before = dev.PENDING.read_bytes()
+        (dev.ROOT/'instance.path').write_text(str(self.instance.parent/'other'))
+        with self.assertRaisesRegex(RuntimeError, 'instance path'):
+            self.invoke('recover')
+        self.assertEqual(dev.PENDING.read_bytes(), before)
+        dev.PENDING.unlink()
+        with self.assertRaisesRegex(RuntimeError, 'instance path'):
+            self.invoke('sync', 'web-admin')
+        self.assertFalse(dev.report_dir('web-admin').exists())
+        self.assertFalse(self.restarts())
+
+    def test_replay_rejects_rebound_client_before_writing(self):
+        cli = Registry(self, 'backend')
+        cli.failures['sync'] = ['timeout']
+        with self.assertRaisesRegex(RuntimeError, 'Retry only'):
+            self.update(2)
+        marker, = dev.report_dir('backend').iterdir()
+        original = marker.read_bytes()
+        request = cli.changes()[0]
+        cli.failures['status'] = ['wrong-root']
+        with self.assertRaisesRegex(RuntimeError, 'Retry only'):
+            self.invoke('sync', 'backend')
+        self.assertEqual(cli.changes(), [request])
+        self.assertEqual(marker.read_bytes(), original)
+        self.invoke('sync', 'backend')
+        self.assertEqual(cli.changes()[1], request)
+        self.assertFalse(marker.exists())
+
+    def test_manual_sync_stops_before_marking_a_stale_binding(self):
+        cli = Registry(self, 'backend')
+        folder = dev.report_dir('backend')
+        folder.mkdir(mode=0o700)
+        cli.failures['status'] = ['wrong-root']
+        with self.assertRaisesRegex(RuntimeError, 'Wrong artifact root'):
+            self.invoke('sync', 'backend')
+        self.assertFalse(cli.changes())
+        self.assertEqual(list(folder.iterdir()), [])
+        self.assertEqual(list(dev.ARCHIVE.iterdir()), [])
+
+    def test_rejects_an_unsafe_report_directory(self):
+        folder = dev.report_dir('web-admin')
+        folder.mkdir()
+        folder.chmod(0o755)
+        with self.assertRaisesRegex(RuntimeError, 'Unsafe artifact report'):
+            self.invoke('status')
+        folder.chmod(0o700)
+        self.invoke('status')
+
+    def test_wrong_artifact_scope_or_root_is_rejected(self):
+        cli = Registry(self, 'backend')
+        for wrong in ['wrong-project', 'wrong-instance', 'wrong-root']:
+            cli.failures['status'] = [wrong]
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(RuntimeError, 'artifact'):
+                dev.artifact_cli('backend', dict(action='status'))
+        self.assertFalse(cli.changes())
+
+
+class DefaultHomeSwitchTest(HomeSwitchTest):
+    """Run the same slot, restore, interrupted transaction and reporting tests on both layouts."""
+    project = 'powerx'
+
+
+class PluginHealthTest(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(dev, 'containers', {'backend': {'Id': 'test'}}, create=True))
+        self.enterContext(patch.object(dev, 'read', return_value={'base': 'v1'}))
+        self.probe = self.enterContext(patch.object(dev, 'run'))
+        self.grants = self.enterContext(patch.object(dev, 'enabled_plugins', return_value=['base', 'crm']))
+        self.current = {k: dict(version='v1', revision=str(dev.uuid.uuid4())) for k in self.grants.return_value}
+        self.seen = [['base', 'plugin'], ['base', 'node'], ['crm', 'Plugin'], ['crm', 'node']]
+
+    def test_new_plugin_requires_grant_and_both_processes(self):
+        self.probe.return_value = json.dumps([self.current, self.seen])
+        self.assertEqual(dev.plugin_health(), self.current)
+        self.grants.return_value = ['base']
+        with self.assertRaisesRegex(RuntimeError, 'grants.*crm'):
+            dev.plugin_health()
+        self.grants.return_value = ['base', 'crm']
+        for bad in (self.seen[:-1], self.seen + [['crm', 'plugin']], self.seen + [['other', 'node']]):
+            self.probe.return_value = json.dumps([self.current, bad])
+            with self.assertRaisesRegex(RuntimeError, 'plugin process'):
+                dev.plugin_health()
+
+    def test_missing_changed_or_invalid_registration(self):
+        for changed in ({}, {'base': {'version': 'v2'}}):
+            self.probe.return_value = json.dumps([changed, self.seen])
+            with self.assertRaisesRegex(RuntimeError, 'registration changed.*base'):
+                dev.plugin_health()
+        self.probe.return_value = json.dumps([{'base': self.current['base']}, self.seen[:2]])
+        with self.assertRaisesRegex(RuntimeError, 'grants.*crm'):
+            dev.plugin_health()
+        self.probe.return_value = json.dumps([self.current, self.seen])
+        snapshot = dev.plugin_health()
+        self.current['crm']['revision'] = str(dev.uuid.uuid4())
+        self.probe.return_value = json.dumps([self.current, self.seen])
+        with self.assertRaisesRegex(RuntimeError, 'Plugins changed'):
+            dev.check_plugins(snapshot)
+
+
+class LayoutTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.enterContext(patch.object(dev, 'RUNTIME', self.base/'runtime'))
+        self.enterContext(patch.object(dev, 'STANDALONE', self.base/'standalone'))
+
+    def mount(self, project):
+        root, instance = make_layout(self.base, project)
+        self.enterContext(patch.object(dev, 'ROOT', root))
+        self.assertEqual(dev.installed_tool(), root/'home_dev.py')
+        self.assertEqual(dev.check_layout(), instance)
+        return root, instance
+
+    def test_no_root_or_both_roots(self):
+        with self.assertRaisesRegex(RuntimeError, 'exactly one'):
+            dev.installed_tool()
+        self.mount('powerx')
+        make_layout(self.base, 'powerx-home')
+        with self.assertRaisesRegex(RuntimeError, 'exactly one'):
+            dev.installed_tool()
+
+    def test_redirects_and_second_instance_are_rejected(self):
+        root, instance = self.mount('powerx')
+        second = instance.parent/'test'
+        second.mkdir()
+        with self.assertRaisesRegex(RuntimeError, 'one PowerX instance'):
+            dev.check_layout()
+        second.rmdir()
+        for src in [root/'home_dev.py', root/'instance.path', instance/'instance.json', instance, root]:
+            actual = src.with_name('original')
+            src.rename(actual)
+            src.symlink_to(actual)
+            try:
+                with self.subTest(src=src), self.assertRaises(RuntimeError):
+                    dev.check_layout()
+            finally:
+                src.unlink()
+                actual.rename(src)
+        root.chmod(0o755)
+        with self.assertRaisesRegex(RuntimeError, 'Unsafe'):
+            dev.installed_tool()
+
+    def test_rejects_disabled_or_mismatched_registration(self):
+        _, instance = self.mount('powerx')
+        for key, value in [('enabled', False), ('project', 'powerx-home'), ('app', 'unrelated')]:
+            record = dict(app='powerx', project='powerx', enabled=True)
+            record[key] = value
+            dev.save(instance/'instance.json', record)
+            with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, 'registration'):
+                dev.check_layout()
+
+    def inspect(self, project):
+        root, instance = self.mount(project)
+        compose = dev.STANDALONE/project/'apps/powerx/compose.yml'
+        data = dev.STANDALONE/project/'data/instances'/instance.name
+        services = ['backend', 'web-admin', 'gateway', 'postgres', 'redis']
+        (root/'containers.lock').write_text(''.join(f'{s} id-{s}\n' for s in services))
+        containers = []
+        for svc in services:
+            labels = {'com.docker.compose.project': project, 'com.docker.compose.service': svc,
+                      'com.docker.compose.project.working_dir': str(instance),
+                      'com.docker.compose.project.config_files': str(compose)}
+            config = dict(Labels=labels, Env=['POWERX_ENV=dev', 'POWERX_UPGRADE_MODE=0'])
+            host = dict(PortBindings={'80/tcp': [{'HostIp': '127.0.0.1', 'HostPort': '18084'}]})
+            mounts = []
+            if svc in dev.COMPONENTS:
+                mounts.append(dict(Type='bind', Source=str(root/'dev'/svc), Destination='/opt/powerx-dev', RW=False))
+            if svc == 'backend':
+                mounts.append(dict(Type='bind', Source=str(root/'state/app/backend/logs'),
+                                   Destination='/app/backend/logs', RW=True))
+                mounts.append(dict(Type='bind', Source=str(instance/'config'), Destination='/etc/powerx', RW=True))
+            if svc == 'postgres':
+                mounts.append(dict(Type='bind', Source=str(data/'postgres'),
+                                   Destination='/var/lib/postgresql/data', RW=True))
+            containers.append(dict(Id='id-'+svc, Config=config, HostConfig=host, Mounts=mounts))
+
+        def inspect(*args):
+            if args[0] == 'sha256sum':
+                self.assertEqual(args, ('sha256sum', '--quiet', '-c', 'files.lock'))
+                return ''
+            self.assertEqual(args, ('docker', 'inspect', *['id-'+s for s in services]))
+            return json.dumps(containers)
+
+        def pin():
+            dev.save(root/'mounts.json', {svc: sorted([m['Source'], m['Destination'], m['RW']]
+                                                      for m in c['Mounts'])
+                                         for svc, c in zip(services, containers)})
+        self.enterContext(patch.object(dev, 'run', side_effect=inspect))
+        pin()
+        self.assertEqual(set(dev.inspect_instance(instance)), set(services))
+        backend = containers[0]
+        labels = backend['Config']['Labels']
+        other = 'powerx-home' if project == 'powerx' else 'powerx'
+        for key in ['project', 'project.working_dir', 'project.config_files']:
+            field = 'com.docker.compose.'+key
+            saved = labels[field]
+            labels[field] = other
+            with self.subTest(field=field), self.assertRaisesRegex(RuntimeError, 'Wrong instance'):
+                dev.inspect_instance(instance)
+            labels[field] = saved
+        for m, source in [(backend['Mounts'][1], dev.RUNTIME/other/'state/app/backend/logs'),
+                          (backend['Mounts'][2], dev.STANDALONE/other/'instances/default/config'),
+                          (containers[3]['Mounts'][0], data.parent/'wrong/postgres')]:
+            saved = m['Source']
+            m['Source'] = str(source)
+            pin()  # Even matching pin files cannot authorize mixed roots.
+            with self.subTest(source=source), self.assertRaisesRegex(RuntimeError, 'Foreign PowerX'):
+                dev.inspect_instance(instance)
+            m['Source'] = saved
+        pin()
+        backend['Mounts'][0]['RW'] = True
+        with self.assertRaisesRegex(RuntimeError, 'Wrong mount'):
+            dev.inspect_instance(instance)
+
+    def test_legacy_compose(self):
+        self.inspect('powerx-home')
+
+    def test_default_compose(self):
+        self.inspect('powerx')
+
+    def test_recovery_unit_selects_only_a_single_installation(self):
+        unit = Path(__file__).with_name('powerx-dev-recover.service').read_text()
+        self.assertEqual(set(line for line in unit.splitlines() if line.startswith('ConditionPathExists=')),
+                         {f'ConditionPathExists=|/data/runtime/{name}/pending.json' for name in dev.INSTANCES})
+        command = unit.replace('\\\n', ' ').split('ExecStart=:', 1)[1].splitlines()[0]
+        self.assertIn('/data/runtime/powerx-home', command)
+        # systemd expands %% to a literal percent; the ':' prefix leaves shell variables alone.
+        command = shlex.split(command.replace('%%', '%').replace('/data/runtime/', str(dev.RUNTIME)+'/'))
+        self.assertEqual(command[:2], ['/bin/bash', '-euc'])
+
+        def recover(code, root=None):
+            proc = subprocess.run(command, text=True, capture_output=True, timeout=5)
+            self.assertEqual(proc.returncode, code, proc.stderr)
+            if root:
+                self.assertEqual(json.loads(proc.stdout), [str(root/'home_dev.py'), 'recover'])
+            else:
+                self.assertEqual(proc.stdout, '')
+
+        recover(78)
+        root, _ = self.mount('powerx-home')
+        (root/'home_dev.py').write_text('import json,sys\nprint(json.dumps(sys.argv))\n')
+        dev.save(root/'pending.json', {'preserve': True})
+        recover(0, root)
+        new = root.rename(dev.RUNTIME/'powerx')
+        recover(0, new)
+        root.mkdir()
+        recover(78)
+        root.rmdir()
+        new.rename(root)
+        recover(0, root)
+        self.assertEqual(dev.read(root/'pending.json'), {'preserve': True})
+        (root/'home_dev.py').chmod(0o664)
+        recover(78)
+        (root/'home_dev.py').chmod(0o600)
+        (root/'home_dev.py').rename(root/'unsafe')
+        (root/'home_dev.py').symlink_to(root/'unsafe')
+        recover(78)
+
+
 class LauncherTest(unittest.TestCase):
     """Exercise the Home checkout and reject direct runs on other machines."""
     def setUp(self):
@@ -738,25 +1141,52 @@ class LauncherTest(unittest.TestCase):
         self.home = Path(tmp.name)
         self.bin = self.home/'.local/bin'
         self.bin.mkdir(parents=True)
-        self.root = Path(__file__).resolve().parents[2]
+        # Exercise real selector and checksum logic without touching either Home root.
+        self.root = self.home/'checkout'
+        source = Path(__file__).resolve().parent
+        scripts = self.root/'scripts/dev'
+        scripts.mkdir(parents=True)
+        shutil.copyfile(source/'home.sh', scripts/'home.sh')
+        self.tool_source = scripts/'home_dev.py'
+        program = (source/'home_dev.py').read_text().replace(
+            "Path('/data/runtime')", f"Path({str(self.home/'runtime')!r})").replace(
+            "CLIENT_DIR = Path.home()/'.config/xdocker'", f"CLIENT_DIR = Path({str(self.home/'node')!r})")
+        self.checkout = self.home/'tools'
+        self.checkout.mkdir()
+        self.node = self.home/'node'
+        self.node.mkdir()
+        self.build_root = self.home/'build root'
+        self.build_root.mkdir(mode=0o700)
+        self.client = dict(default='home', nodes={
+            'home': dict(hostname=dev.socket.gethostname(), local=True, checkout=str(self.checkout)),
+            'remote': dict(hostname='other', ssh='remote', checkout=str(self.checkout)),
+        })
+        dev.save(self.node/'build.json', self.client)
+        dev.save(self.node/'build-node.json', {'state': str(self.home/'state'), 'runtime': str(self.build_root)})
+        self.tool_source.write_text(program)
+        self.runtime, self.instance = make_layout(self.home, 'powerx-home')
+        self.tool = self.runtime/'home_dev.py'
+        shutil.copyfile(self.tool_source, self.tool)
         self.calls = self.home/'calls'
         self.env = dict(HOME=str(self.home), PATH=f'{self.bin}:/usr/bin:/bin',
-                        CORE=str(self.root), TOOL_SHA=dev.file_sha(self.root/'scripts/dev/home_dev.py'),
-                        STATE='1'*64, SUM='2'*64, RESULT='0')
+                        CORE=str(self.root),
+                        STATE='1'*64, PLUGINS='3'*64, SUM='2'*64, RESULT='0')
         self.stub('git', 'echo "$CORE"')
         self.stub('uname', 'echo Linux')
-        self.stub('hostname', 'echo home-pc-ubuntu')
+        self.stub('hostname', 'echo ' + shlex.quote(dev.socket.gethostname()))
         self.stub('ssh', 'exit 77')
-        self.stub('sha256sum', 'echo "$TOOL_SHA  $1"')
-        self.stub('python3', 'echo "$@" >> "$HOME/calls"; echo "state_sha256 $STATE"')
+        self.stub('python3', 'echo "$@" >> "$HOME/calls"; echo "state_sha256 $STATE"; echo "plugins_sha256 $PLUGINS"')
         self.stub('systemd-run', 'echo "$@" >> "$HOME/calls"')
         self.stub('powerx-build', """
+if [ -n "$RENAME_RUNTIME" ]; then mv "$HOME/runtime/powerx-home" "$HOME/runtime/powerx"; fi
 echo "$@" >> "$HOME/calls"
 echo 'XDocker task {"project": "PowerX", "job_id": "0123456789abcdef0123456789abcdef"}'
 if [ -n "$RESOURCE" ]; then echo "$RESOURCE" >&2; fi
-echo 'Home artifacts: /data/runtime/home-build-1000/artifacts-0123abcd'
+echo "XDocker artifacts: $HOME/build root/artifacts-0123abcd"
+if [ -n "$LEGACY" ]; then echo "Home artifacts: $HOME/build root/artifacts-0123abcd"; fi
+if [ -n "$DRIFT" ]; then mv "$HOME/node/build-node.json" "$HOME/node/away"; fi
 echo "$SUM  SHA256SUMS"
-if [ -n "$DUP" ]; then echo 'Home artifacts: /data/runtime/home-build-1000/artifacts-aaaaaaaa'; fi
+if [ -n "$DUP" ]; then echo 'Home artifacts: /other/artifacts-aaaaaaaa'; fi
 exit "$RESULT"
 """)
 
@@ -770,12 +1200,109 @@ exit "$RESULT"
         proc = subprocess.run(['bash', 'scripts/dev/home.sh', *args], env=self.env,
                               cwd=self.root, text=True, capture_output=True, timeout=10)
         self.assertEqual(proc.returncode, code, proc.stdout + proc.stderr)
-        return self.calls.read_text() if self.calls.exists() else ''
+        if not self.calls.exists():
+            return ''
+        return dev.re.sub(r' --binding [a-z0-9.-]+ [0-9a-f]{64}', '', self.calls.read_text())
+
+    def test_target_lookup_and_drift(self):
+        self.assertFalse(self.launch('--target', 'remote', 'status', code=1))
+        self.assertFalse(self.launch('--target', 'missing', 'status', code=1))
+        self.assertFalse(self.launch('--target', '../bad', 'status', code=2))
+        self.client['nodes']['office'] = self.client['nodes'].pop('home')
+        self.client['default'] = 'remote'
+        dev.save(self.node/'build.json', self.client)
+        self.assertFalse(self.launch('status', code=1))
+        self.env['LEGACY'] = 'yes'
+        calls = self.launch('--target', 'office', 'update', 'backend')
+        self.assertIn('--target office dev-build', calls)
+        self.assertIn('--unit=powerx-dev-switch', calls)
+        self.env['DRIFT'] = 'yes'
+        calls = self.launch('--target', 'office', 'update', 'backend', code=1)
+        self.assertNotIn('--unit=', calls)
+
+    def test_wrong_node_or_unsafe_configuration(self):
+        self.client['nodes']['home']['hostname'] = 'other.invalid'
+        dev.save(self.node/'build.json', self.client)
+        self.assertFalse(self.launch('status', code=1))
+        self.client['nodes']['home']['hostname'] = dev.socket.gethostname()
+        dev.save(self.node/'build.json', self.client)
+        (self.node/'build-node.json').chmod(0o666)
+        self.assertFalse(self.launch('status', code=1))
+        (self.node/'build-node.json').chmod(0o600)
+        self.build_root.chmod(0o755)
+        self.assertFalse(self.launch('status', code=1))
+
+    def test_recovery_pins_unique_local_node(self):
+        for attr in ['BUILD', 'TARGET', 'HOST', 'STANDALONE', 'RESOURCE_CLI']:
+            self.enterContext(patch.object(dev, attr, None))
+        self.enterContext(patch.object(dev, 'CLIENT_DIR', self.node))
+        self.enterContext(patch.object(dev, 'PENDING', self.home/'pending.json'))
+        self.client['default'] = 'remote'
+        dev.save(self.node/'build.json', self.client)
+        with patch.object(dev, 'main') as run:
+            dev.dispatch(['recover'])
+            run.assert_called_once_with(['recover'])
+            self.assertEqual(dev.BUILD, self.build_root)
+            self.assertEqual(dev.TARGET, 'home')
+            self.assertEqual(dev.RESOURCE_CLI, str(self.checkout/'scripts/xdocker-resource'))
+            with self.assertRaisesRegex(RuntimeError, 'target changed'):
+                dev.dispatch(['--binding', 'home', 'stale', 'status'])
+            self.client['nodes']['desk'] = self.client['nodes']['home']
+            dev.save(self.node/'build.json', self.client)
+            with self.assertRaisesRegex(RuntimeError, 'unique local'):
+                dev.dispatch(['recover'])
+            self.assertFalse(self.launch('--target', 'home', 'status', code=1))
+            dev.save(dev.PENDING, dict(node=dev.binding()))
+            (self.node/'build.json').unlink()
+            (self.node/'build-node.json').unlink()
+            dev.dispatch(['recover'])
+            self.assertEqual(run.call_count, 2)
+            dev.save(dev.PENDING, dict(node=dict(dev.binding(), hostname='wrong.invalid')))
+            with self.assertRaisesRegex(RuntimeError, 'Wrong host'):
+                dev.dispatch(['recover'])
+
+    def test_dispatch_binds_plugin_snapshot_without_changing_restore_arguments(self):
+        for attr in ['BUILD', 'TARGET', 'HOST', 'STANDALONE', 'RESOURCE_CLI']:
+            self.enterContext(patch.object(dev, attr, None))
+        self.enterContext(patch.object(dev, 'CLIENT_DIR', self.node))
+        bound = ['--binding', 'home', dev.bind_target('home')]
+        action = ['restore', 'backend', 'a'*64]
+        baseline = ['b'*64, 'archive']
+        with patch.object(dev, 'main') as run:
+            with self.assertRaisesRegex(RuntimeError, 'Missing plugin snapshot'):
+                dev.dispatch(bound + action + ['bad'] + baseline)
+            run.assert_not_called()
+            dev.dispatch(bound + action + ['c'*64] + baseline)
+            run.assert_called_once_with(action + baseline, plugins_sha256='c'*64)
+
+    def test_unsafe_installed_copy_is_not_executed(self):
+        self.tool.chmod(0o644)
+        self.assertFalse(self.launch('status', code=1))
+        self.tool.unlink()
+        self.tool.symlink_to(self.tool_source)
+        self.assertFalse(self.launch('rollback', 'backend', code=1))
+
+    def test_new_root_and_reverse_move(self):
+        new = self.runtime.rename(self.home/'runtime/powerx')
+        calls = self.launch('status', '--json')
+        self.assertEqual(calls.splitlines(), [f'-IB {new}/home_dev.py status --json'])
+        self.assertIn(f'{new}/home_dev.py rollback backend', self.launch('rollback', 'backend'))
+        self.runtime.mkdir()
+        self.assertFalse(self.launch('update', 'backend', code=1))
+        self.runtime.rmdir()
+        new.rename(self.runtime)
+        self.assertIn(f'{self.tool} sync backend', self.launch('sync', 'backend'))
+
+    def test_changed_runtime_during_build_does_not_switch(self):
+        self.env['RENAME_RUNTIME'] = 'yes'
+        calls = self.launch('update', 'backend', code=1)
+        self.assertIn('dev-build', calls)
+        self.assertNotIn('--unit=', calls)
 
     def test_update_and_rollback(self):
         calls = self.launch('update', 'web-admin')
         self.assertEqual(calls.count('dev-web-build'), 1)
-        self.assertIn('update web-admin ' + '1'*64 + ' /data/runtime/home-build-1000/artifacts-0123abcd '
+        self.assertIn('update web-admin ' + '1'*64 + ' ' + '3'*64 + f' {self.build_root}/artifacts-0123abcd '
                       + '2'*64 + ' 0123456789abcdef0123456789abcdef', calls)
         calls = self.launch('rollback', 'backend')
         self.assertIn('rollback backend ' + '1'*64, calls)
@@ -785,19 +1312,19 @@ exit "$RESULT"
         self.stub('hostname', 'echo other-host')
         self.assertFalse(self.launch('update', 'web-admin', code=78))
         self.stub('uname', 'echo Darwin')
-        self.stub('hostname', 'echo home-pc-ubuntu')
+        self.stub('hostname', 'echo ' + shlex.quote(dev.socket.gethostname()))
         self.assertFalse(self.launch('update', 'backend', code=78))
 
     def test_status_never_builds_or_schedules(self):
         calls = self.launch('status', '--json')
-        self.assertEqual(calls.splitlines(), ['-IB /data/runtime/powerx-home/home_dev.py status --json'])
+        self.assertEqual(calls.splitlines(), [f'-IB {self.tool} status --json'])
         self.assertFalse(self.launch('status', '--json;bad', code=2))
-        self.env['TOOL_SHA'] = '0'*64
+        self.tool.write_text('different installed version')
         self.assertFalse(self.launch('status', code=1))
 
     def test_artifact_sync_and_optional_resource(self):
         calls = self.launch('sync', 'web-admin')
-        self.assertEqual(calls.splitlines(), ['-IB /data/runtime/powerx-home/home_dev.py sync web-admin'])
+        self.assertEqual(calls.splitlines(), [f'-IB {self.tool} sync web-admin'])
         self.assertFalse(self.launch('sync', 'backend;bad', code=2))
         key = 'XDocker artifact resource: ' + 'a'*32
         self.env['RESOURCE'] = key
@@ -809,14 +1336,20 @@ exit "$RESULT"
     def test_restore_arguments_never_start_a_build_or_pass_shell_text(self):
         tx = '20261220-120000-dev-' + 'a'*32
         calls = self.launch('restore', 'web-admin', 'b'*64, tx, tx[:-1] + 'c')
-        self.assertIn('restore web-admin ' + '1'*64 + ' ' + 'b'*64 + ' ' + tx + ' ' + tx[:-1] + 'c', calls)
+        self.assertIn('restore web-admin ' + '1'*64 + ' ' + '3'*64 + ' ' + 'b'*64 + ' ' + tx + ' ' + tx[:-1] + 'c', calls)
         self.assertNotIn('dev-web-build', calls)
         calls = self.launch('restore', 'backend', 'b'*64, tx)
-        self.assertIn('restore backend ' + '1'*64 + ' ' + 'b'*64 + ' ' + tx, calls)
+        self.assertIn('restore backend ' + '1'*64 + ' ' + '3'*64 + ' ' + 'b'*64 + ' ' + tx, calls)
         self.assertNotIn('dev-build', calls)
         for args in [('postgres', 'b'*64, tx), ('web-admin', 'b'*63, tx),
                      ('web-admin', 'b'*64, tx + ';bad'), ('web-admin', 'b'*64)]:
             self.assertFalse(self.launch('restore', *args, code=2))
+
+    def test_no_build_without_plugin_digest(self):
+        self.env['PLUGINS'] = ''
+        calls = self.launch('update', 'backend', code=1)
+        self.assertNotIn('dev-build', calls)
+        self.assertNotIn('--unit=', calls)
 
     def test_no_switch_after_build_failure_or_ambiguous_receipt(self):
         self.env['RESULT'] = '125'

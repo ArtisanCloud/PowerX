@@ -2,11 +2,13 @@
 
 ## Core 源码与工作树
 
-- PowerX Core 的唯一开发环境是 Home Ubuntu（`home-pc-ubuntu`）。主仓 `/data/workspace/X/PowerX/Core/PowerX` 固定在 `develop`。功能开发使用获准的 `/data/worktrees/PowerX/<任务>`。先读 Home 的全局和项目规则，核对主机、Git 公共目录、`git worktree list --porcelain`、分支、完整 HEAD 及未提交内容。
+- 工作站名用于选择已获准的目标，不能决定项目 ID、身份模式、部署方式或目录。通用工具按[工作站配置](docs/ops/powerx-build.md)读取节点、路径和调度信息，禁止写死私人主机。当前团队只授权 Home Ubuntu（`home-pc-ubuntu`）开发。该站主仓 `/data/workspace/X/PowerX/Core/PowerX` 固定在 `develop`。功能开发使用获准的 `/data/worktrees/PowerX/<任务>`。先读 Home 的全局和项目规则，核对主机、Git 公共目录、`git worktree list --porcelain`、分支、完整 HEAD 及未提交内容。
 - Mac 只保留 [SSH 会话入口](scripts/dev/mac-entry/README.md)。公共约定中从 Mac 进入 Core 仓库，指通过 `./remote.sh shell` 进入 Home。先执行 `./remote.sh status`。每次选择任务树时用 `./remote.sh --tree 任务名 status` 确认，再用同一选择执行 `cmd`、`shell` 或 `build`。不要在 Mac 检出、编辑或提交 Core，不从 Mac 发送源码快照。
 - 在 Home 实际工作树编辑、审查、提交和合并。使用 [项目构建入口](docs/ops/powerx-build.md) 在 Home 调度测试、构建和打包。连接或目标核对失败时停止。切换分支、建树、推送和部署分别遵守授权范围。
 
-## Home 开发、插件联调和发布
+## 开发目标、插件联调和发布
+
+先核对实际工具版本、节点名和主机。`powerx-build dev --target <节点> status` 核对 Core 实例。插件在对应工作站使用已支持该命令的 Framework `px-plugin dev runtime --target <目标> status`，读取 `deploy/<目标>.yaml`。两套目标分别登记，不能互相推断。下方 v3 约定保留 Home 兼容入口，仅适用于对应现场。不得为换名称迁移实例、改登记或绕过调度。
 
 <!-- powerx-home:begin -->
 **PowerX Home 联调**　先读[轻量开发与发布约定 v3](docs/ops/powerx-home.md)，核对用户入口、实例归属、挂载和回退。优先复用现有开发服务，只更新获准组件。保留身份和数据，默认不重建镜像、不做全量备份、不升级共享底座。`local` / `delegated` 不决定部署方式。`px-plugin home` 仅用于版本已核验、项目已登记的独立开发入口。未登记时先查原入口，首次接入和新建容器须明确授权，禁止自动追加 `--create`。
@@ -18,6 +20,7 @@
 
 - “更新 Home 的一个功能”默认走开发流程。先查实例用途、归属、版本、挂载和启动副作用。仅在已授权的开发实例切换变更组件的只读产物目录或原生版本路径。不得自动重建镜像、备份整个实例、重装插件、重启无关服务、升级共享底座或部署到 200。
 - Home 的标准 Core 仅保留 `powerx-home`，日常开发与联调共用 https://powerx.home.test 。它已登记只读开发挂载，沿用现有账号、租户、插件和 XDocker 网关。禁止为日常更新另建长驻实例或域名。在选定的 Home 工作树中先用 `powerx-home dev status` 核对目标，确认预览范围和数据兼容后用 `powerx-home dev update backend` 或 `powerx-home dev update web-admin`。后端更新会重启托管插件，须确认每个插件的 API 和管理端恢复。检查失败先排查，禁止绕过保护。
+- 处理 Core 开发切换前按[托管插件保护](docs/ops/powerx-home-switch.md)核对启用授权、登记及前后端状态。正常新增插件自动参加本次保护，禁止抄录现场值覆盖 `plugins.json` 或 `files.lock`。
 - 旧版在线完成隔离构建、峰值空间检查、兼容验证和回退准备。无开发入口、需要首次改挂载、数据风险未排除或缺少可用旧版时，保留现状并报告缺口。不得临时编写全实例切换脚本代替开发入口。涉及迁移、自动删除等必须另按数据变更流程处理。
 - 插件 local 身份与部署方式分开。Core 维护制品和安装型插件生命周期，插件联调不得连带更新底座。XDocker 仅管理其运行环境，Core 构建不依赖 XDocker。正式验收撤掉开发挂载，核验固定制品。200 Core 继续使用原生包和 systemd。
 - 沿用下文的进程授权规则。切换后核验实际版本、入口、功能回读和未涉及组件。失败按数据兼容性选择恢复方式，报告回退结果。构建通过不得描述为已部署。

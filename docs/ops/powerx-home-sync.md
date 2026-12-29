@@ -10,9 +10,11 @@
 | Agent 的最小提示 | Core 根目录 `AGENTS.md` 中 `powerx-home:begin` 到 `powerx-home:end` 的整段 | 每个项目只保留一段。自动生成的文件放在 `MANUAL ADDITIONS` 区内。单数 `AGENT.md` 也要直接链接本地说明 |
 | 新项目默认文件 | Framework 根目录的两个入口和同路径说明 | 通过 `root-agents` 同步到 `scaffold/templates` 和 `tools/cli/internal/templates/data`，再用现有生成器验证 |
 | 主机、端口、启动命令、鉴权、验收和回退 | 对应项目的操作说明及项目规则 | 放在公共段落之外，保留原有管理者与更严格的约束。不要把这些信息复制进通用模板 |
-| 插件的轻量开发命令 | Framework 的 `tools/cli` 维护 `px-plugin home` | 按版本验证工具，项目按授权单独登记。同步文档不会安装工具、创建配置或启停服务 |
+| 插件的轻量开发命令 | Framework 的 `tools/cli` 维护 `px-plugin dev runtime --target <目标>`，v3 的 `px-plugin home` 保留为 Home 兼容入口 | 按版本验证工具，项目按授权单独登记。同步文档不会安装工具、创建配置或启停服务 |
 
 全局 Agent 规则只负责指路。有 Mac 会话入口和 Home 主工作区时，两处都要能找到约定。核对工作区、分支、实际管理者和授权，不修改归档、验收基线、部署目录和未获准仓库。
+
+Framework 新版命令、配置和错误码以对应发布版本的 `docs/ops/dev-runtime.md` 为准。下方校验只核对 v3 约定，不能代替目标选择及调度回归。
 
 ## 更新已有项目
 

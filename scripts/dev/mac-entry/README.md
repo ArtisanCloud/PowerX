@@ -1,15 +1,29 @@
 # 从 Mac 连接 PowerX Core
 
-在这个目录打开 Codex。运行 `./remote.sh status` 可查看 Home 的 `develop`、实际提交和工作树清单。用 `./remote.sh shell` 在 Home 主仓打开终端，退出后回到 Mac。操作前请阅读 [会话约定](AGENTS.md)。
+在这个目录打开 Codex。先阅读[会话约定](AGENTS.md)。Mac 只保留 SSH 入口，源码和构建都在获准的 Linux 工作站。
 
-| 目的 | 在 Mac 运行 |
-|---|---|
-| 查看主仓改动 | `./remote.sh cmd git status --short --branch` |
-| 核对已有任务树 | `./remote.sh --tree 任务名 status` |
-| 在任务树中操作 | `./remote.sh --tree 任务名 shell` |
-| 预览任务的测试范围 | `./remote.sh --tree 任务名 build --list test` |
-| 只读核对开发实例 | `powerx-home dev status` |
+## 私有连接清单
 
-将“任务名”换成已登记的任务目录名。每次调用默认指向 Home 主仓，任务选择仅对本次命令有效。Mac 的 `powerx-build` 和兼容名 `powerx-home` 均经 SSH 使用 Home 的源码和工具，也支持在命令前加 `--tree 任务名`。无需在 Mac 拉取或同步源码。
+新版入口从 `~/.config/powerx/remotes` 读取路由。首次安装前按现场登记准备该文件。文件须归自己所有，权限 600 或 400，不允许软链接。不要提交到仓库。每行五列，空白分隔，字段不能包含空格。第一条有效记录是默认节点，支持空行和整行注释。节点名唯一，须和该站 XDocker 节点名一致。SSH 别名可独立更换，例如使用同一主机的 VPN 别名。事先核对 SSH 用户和主机密钥。
 
-`cmd` 直接传递程序和参数。需要远端管道或变量时使用 `./remote.sh cmd bash -c 'pwd && git branch --show-current'`。SSH 连接失败请检查 Home 连接及主机密钥。保留现有运行目录和依赖链接。
+```text
+# 节点名 SSH别名 Linux完整主机名 Core主仓绝对路径 PowerX工作树父目录
+home home-pc-ubuntu home-pc-ubuntu /data/workspace/X/PowerX/Core/PowerX /data/worktrees/PowerX
+# office desk-ssh desk-02 /srv/src/PowerX /srv/worktrees/PowerX
+```
+
+以上为现场记录和示例。仅配置已有授权和登记的目标。清单不保存凭据、调度脚本、构建目录或实例配置。不存在、权限不符、目标重名或远端身份不匹配时均停止，禁止回退到 Mac 或其他主机。
+
+## 使用
+
+```sh
+./remote.sh status
+./remote.sh --target home status
+./remote.sh --target home --tree 任务名 status
+./remote.sh --target home --tree 任务名 shell
+./remote.sh --target home --tree 任务名 build --list test
+./remote.sh --target home cmd git status --short --branch
+powerx-build dev --target home status --json
+```
+
+换成实际登记的节点和任务名，每次调用都显式选择同一目标和工作树。省略任务树会使用主仓。`powerx-build` 和兼容名 `powerx-home` 共用入口，普通构建可用 `powerx-build --target home --list test`。`cmd` 仅原样传递程序和参数，需要管道时用 `cmd bash -c 'pwd && git branch --show-current'`。SSH 失败时先核对授权、主机密钥和路径，保留现有运行目录和链接。

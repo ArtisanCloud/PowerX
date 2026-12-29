@@ -1,4 +1,5 @@
-"""Switch only the registered application processes behind powerx.home.test."""
+"""Switch only the registered application processes of the local XDocker node."""
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
@@ -15,15 +16,23 @@ import time
 import urllib.request
 import uuid
 
-ROOT = Path('/data/runtime/powerx-home')
-BUILD = Path(f'/data/runtime/home-build-{os.getuid()}')
+# XDocker renames the original directory in place. Never select a root from
+# caller input, a suffix, or discovery order. The executable pins this process
+# (including systemd recovery) to the installation from which it was started.
+RUNTIME = Path('/data/runtime')
+STANDALONE = None
+INSTANCES = {'powerx-home': 'powerx-home', 'powerx': 'default'}
+ROOT = Path(__file__).absolute().parent
+BUILD = None
+TARGET = None
+HOST = None
 COMPONENTS = ('backend', 'web-admin')
 BASE = 'http://127.0.0.1:18084'
 STATE = ROOT / 'versions.json'
 PENDING = ROOT / 'pending.json'
 ARCHIVE = Path('/data/backups/migrations/PowerX')
 CLIENT_DIR = Path.home()/'.config/xdocker'
-RESOURCE_CLI = '/data/workspace/X/XDocker/scripts/xdocker-resource'
+RESOURCE_CLI = None
 RECEIPT = '.xdocker-receipt.json'
 SHA = r'[a-f0-9]{64}'
 KEY = r'[a-f0-9]{32}'
@@ -35,8 +44,113 @@ def check(ok, reason):
         raise RuntimeError(reason)
 
 
-def run(*args, cwd=ROOT, timeout=30):
-    return subprocess.check_output(args, cwd=cwd, text=True, timeout=timeout).strip()
+def node_config(name):
+    path = CLIENT_DIR/name
+    private_file(path, 'XDocker node config')
+    check(path.stat().st_size <= 65536, 'Oversize node config')
+
+    def unique(pairs):
+        result = dict(pairs)
+        check(len(result) == len(pairs), 'Duplicate node setting')
+        return result
+
+    data = json.loads(path.read_bytes(), object_pairs_hook=unique)
+    check(isinstance(data, dict), 'Invalid XDocker node config')
+    return data
+
+
+def node_directory(value, private=False):
+    check(isinstance(value, str) and not re.search(r'[\x00-\x1f{}]', value), 'Invalid node path')
+    path = Path(value)
+    check(path.is_absolute() and path != Path('/') and str(path) == value
+          and path.resolve(strict=True) == path and path.is_dir(), 'Unsafe node directory')
+    if private:
+        check(path.stat().st_uid == os.getuid() and not path.stat().st_mode & 0o077,
+              'Expected private node directory')
+    return path
+
+
+def binding():
+    return dict(target=TARGET, hostname=HOST, checkout=str(STANDALONE.parent.parent), runtime=str(BUILD))
+
+
+def set_binding(target, hostname, checkout, runtime):
+    global TARGET, HOST, STANDALONE, RESOURCE_CLI, BUILD
+    check(isinstance(target, str) and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}', target),
+          'Invalid development target')
+    check(hostname == socket.gethostname(), 'Wrong host for registered target')
+    checkout = node_directory(checkout)
+    BUILD = node_directory(runtime, private=True)
+    STANDALONE = checkout/'data/standalone'
+    RESOURCE_CLI = str(checkout/'scripts/xdocker-resource')
+    TARGET, HOST = target, hostname
+    return hashlib.sha256(encoded(binding())).hexdigest()
+
+
+def bind_target(requested='', recovery=False):
+    """Use the registered local node, never an SSH builder, for component switches."""
+    # Recovery follows the prepared transaction even if client configuration
+    # has since changed or disappeared. check_layout still checks instance.path.
+    if recovery and os.path.lexists(PENDING):
+        private_file(PENDING, 'pending switch')
+        saved = read(PENDING).get('node')
+        if saved is not None:
+            check(isinstance(saved, dict) and set(saved) == {'target', 'hostname', 'checkout', 'runtime'},
+                  'Invalid recovery target')
+            return set_binding(**saved)
+    check('XDOCKER_BUILD_CONFIG' not in os.environ, 'Use registered XDocker client configuration')
+    client = node_config('build.json')
+    nodes = client.get('nodes')
+    check(isinstance(nodes, dict) and client.get('default') in nodes, 'Invalid XDocker default')
+    local = [key for key, item in nodes.items() if isinstance(item, dict)
+             and item.get('local') is True and item.get('hostname') == socket.gethostname()]
+    check(len(local) == 1, 'Expected a unique local node')
+    selected = local[0] if recovery else requested or client['default']
+    node = nodes.get(selected)
+    check(isinstance(node, dict) and set(node) == {'hostname', 'local', 'checkout'}
+          and node['local'] is True, 'Expected registered local XDocker target')
+    policy = node_config('build-node.json')
+    check(isinstance(policy.get('runtime'), str), 'Invalid XDocker build root')
+    return set_binding(selected, node['hostname'], node['checkout'],
+                       policy['runtime'].replace('{uid}', str(os.getuid())))
+
+
+def installed_tool():
+    """Resolve the unique installed switcher before running any of its code."""
+    candidates = []
+    for project in INSTANCES:
+        path = RUNTIME/project
+        try:
+            path.lstat()  # A dangling link also makes the selection ambiguous.
+        except FileNotFoundError:
+            continue
+        candidates.append(path)
+    check(len(candidates) == 1, 'Expected exactly one PowerX runtime directory')
+    root = candidates[0]
+    check(root.is_dir() and root.resolve(strict=True) == root and root.stat().st_uid == os.getuid()
+          and not root.stat().st_mode & 0o077, 'Unsafe PowerX runtime directory')
+    tool = root/'home_dev.py'
+    private_file(tool, 'installed switcher')
+    return tool
+
+
+def check_layout():
+    check(installed_tool().parent == ROOT, 'PowerX runtime changed')
+    marker = ROOT/'instance.path'
+    private_file(marker, 'instance marker')
+    instance = STANDALONE/ROOT.name/'instances'/INSTANCES[ROOT.name]
+    check(marker.read_text().strip() == str(instance), 'Wrong PowerX instance path')
+    record = instance/'instance.json'
+    check(record.is_file() and record.resolve(strict=True) == record
+          and list(instance.parent.iterdir()) == [instance], 'Expected one PowerX instance')
+    registration = read(record)
+    check(registration.get('app') == 'powerx' and registration.get('project') == ROOT.name
+          and registration.get('enabled') is True, 'Wrong PowerX instance registration')
+    return instance
+
+
+def run(*args, cwd=None, timeout=30):
+    return subprocess.check_output(args, cwd=ROOT if cwd is None else cwd, text=True, timeout=timeout).strip()
 
 
 def read(path):
@@ -68,27 +182,56 @@ def sync_dir(directory):
         os.close(fd)
 
 
-def inspect_instance():
+@contextmanager
+def switch_lock(*, shared):
+    # Re-check the chosen path *after* admission: a queued invocation can
+    # otherwise straddle a root rename or lock replacement.
+    path = ROOT/'.switch.lock'
+    private_file(path, 'switch lock')
+    with path.open('rb') as lock:
+        fcntl.flock(lock, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+        check(os.path.samestat(os.fstat(lock.fileno()), path.lstat()), 'Switch lock changed')
+        instance = check_layout()
+        private_file(STATE, 'version record')
+        if os.path.lexists(PENDING):
+            private_file(PENDING, 'pending switch')
+        yield instance
+
+
+def inspect_instance(instance):
+    deployment = STANDALONE/ROOT.name
+    compose = deployment/'apps/powerx/compose.yml'
+    data = deployment/'data/instances'/instance.name
     run('sha256sum', '--quiet', '-c', 'files.lock')
     ids = [line.split()[1] for line in (ROOT / 'containers.lock').read_text().splitlines()]
+    pins = read(ROOT/'mounts.json')
     containers = {}
+    check(len(ids) == len(set(ids)) == 5, 'Expected five registered containers')
     for c in json.loads(run('docker', 'inspect', *ids)):
         labels = c['Config']['Labels']
         svc = labels['com.docker.compose.service']
-        check(labels['com.docker.compose.project'] == 'powerx-home'
-              and labels['com.docker.compose.project.working_dir'] == (ROOT/'instance.path').read_text().strip(),
-              'Wrong instance')
+        check(svc not in containers and labels['com.docker.compose.project'] == ROOT.name
+              and labels['com.docker.compose.project.working_dir'] == str(instance)
+              and labels['com.docker.compose.project.config_files'] == str(compose), 'Wrong instance')
         containers[svc] = c
         if svc in COMPONENTS:
             env = dict(v.split('=', 1) for v in c['Config']['Env'])
             check(env.get('POWERX_ENV') == 'dev' and env.get('POWERX_UPGRADE_MODE') == '0', 'Unsafe mode')
             mounts = {m['Destination']: m for m in c['Mounts']}
             dev = mounts['/opt/powerx-dev']
-            check(not dev['RW'] and dev['Source'] == str(ROOT/'dev'/svc), 'Wrong mount')
+            check(dev['Type'] == 'bind' and not dev['RW'] and dev['Source'] == str(ROOT/'dev'/svc), 'Wrong mount')
         # Existing DB, CA, plugin and recovery mounts are deliberately preserved.
         # Match the complete source/destination list pinned during enrollment.
         actual = sorted([m['Source'], m['Destination'], m['RW']] for m in c['Mounts'])
-        check(actual == read(ROOT/'mounts.json')[svc], 'Unexpected mount')
+        check(actual == pins[svc], 'Unexpected mount')
+        # A regenerated lock file must not legitimize a mix of the two layouts.
+        for source, _, _ in actual:
+            path = Path(source)
+            check(path.is_absolute() and '..' not in path.parts, 'Invalid mount source')
+            if path.is_relative_to(RUNTIME):
+                check(ROOT in path.parents, 'Foreign PowerX runtime mount')
+            if path.is_relative_to(STANDALONE):
+                check(instance in path.parents or data in path.parents, 'Foreign PowerX instance mount')
         if svc == 'gateway':
             check(c['HostConfig']['PortBindings']['80/tcp'] ==
                   [{'HostIp':'127.0.0.1', 'HostPort':'18084'}], 'Wrong gateway')
@@ -203,7 +346,7 @@ def verify(path, svc, version, *, job_id=None):
     receipt_hash = file_sha(receipt)
     check(data['project'] == 'PowerX' and data['kind'] == 'build' and data['scope'] == svc
           and data['layout'] == 'short' and data['uid'] == os.getuid()
-          and data['hostname'].split('.')[0] == 'home-pc-ubuntu'
+          and data['hostname'] == HOST
           and data['tool_id'] == 'job.' + suffix and data['workspace'] == str(BUILD/('job.' + suffix))
           and data['destination'] == str(BUILD/('artifacts-' + suffix))
           and data['revision'] == rev and re.fullmatch(SHA, data['sha256'])
@@ -231,31 +374,76 @@ def api(uri):
         return json.load(r)
 
 
+def enabled_plugins():
+    # Read only plugin IDs from this instance. Never fetch credential values.
+    return json.loads(run('docker', 'exec', containers['postgres']['Id'], 'sh', '-ec', """
+exec psql -X -w -qAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" <<'SQL'
+BEGIN READ ONLY;
+SET LOCAL statement_timeout='3s';
+SELECT coalesce(json_agg(DISTINCT plugin_id), '[]') FROM public.plugin_instance_configs
+ WHERE deleted_at IS NULL AND key='auth.credentials' AND enabled AND status='enabled';
+ROLLBACK;
+SQL
+""", timeout=8))
+
+
 def plugin_health():
-    # A green Core health check can coexist with failed plugin auto-restore.
-    # Check both child processes per registered plugin, without printing their environments.
+    # Core's local install API may have no asynchronous installation job.
+    # Require active host grants, registry identity and both healthy processes.
     result = run('docker', 'exec', containers['backend']['Id'], 'python3', '-B', '-c', """
 import json,pathlib,urllib.request
 registry=json.load(open('/data/plugins/registry.json'))['plugins']
-current={k:v['current'] for k,v in registry.items() if v.get('current')}
+current={}
+for key,record in registry.items():
+    version=record.get('current')
+    if not version:continue
+    entry=record['versions'][version]
+    manifest=entry['manifest']
+    root='/data/plugins/installed/'+key+'/'+version
+    if (entry['state']!='enabled' or not record.get('activation_id')
+        or manifest['id']!=key or manifest['version']!=version or entry['paths']['root']!=root):
+        raise SystemExit('Invalid or disabled plugin registration: '+key)
+    current[key]=dict(version=version,revision=entry['revision'])
 seen=[]
 for proc in pathlib.Path('/proc').glob('[0-9]*'):
     try:
         kind=(proc/'comm').read_text().strip()
-        if kind not in ('plugin','node'):continue
+        if kind not in ('plugin','Plugin','node'):continue
         env=dict(item.split('=',1) for item in (proc/'environ').read_bytes().decode(errors='replace').split(chr(0)) if '=' in item)
+        key=env.get('POWERX_PLUGIN_ID')
+        if not key:continue
+        if key not in current:raise SystemExit('Unregistered plugin process: '+key)
+        version=current[key]['version']
+        if kind=='node':
+            script='/data/plugins/installed/'+key+'/'+version+'/web-admin/.output/server/index.mjs'
+            if script.encode() not in (proc/'cmdline').read_bytes().split(bytes([0])):
+                raise SystemExit('Wrong plugin admin version: '+key)
+        elif env.get('POWERX_PLUGIN_VERSION')!=version:
+            raise SystemExit('Wrong plugin backend version: '+key)
     except FileNotFoundError:continue
-    key=env.get('POWERX_PLUGIN_ID')
-    if not key:continue
-    url='http://127.0.0.1:'+str(int(env['PORT']))+('/healthz' if kind=='plugin' else '/')
+    url='http://127.0.0.1:'+str(int(env['PORT']))+('/healthz' if kind!='node' else '/')
     with urllib.request.urlopen(url,timeout=2) as response:
         if response.status==200:seen.append([key,kind])
 print(json.dumps([current,sorted(seen)]))
 """)
     current, seen = json.loads(result)
-    expected = read(ROOT/'plugins.json')
-    check(current == expected and seen == sorted([k, kind] for k in expected for kind in ('plugin','node')),
-          'Plugin registration changed or a plugin is not ready')
+    pinned = read(ROOT/'plugins.json')
+    changed = sorted(k for k, v in pinned.items() if current.get(k, {}).get('version') != v)
+    check(not changed, f'Plugin registration changed; review plugins.json: {changed!r}')
+    mismatch = sorted(set(enabled_plugins()) ^ set(current))
+    check(not mismatch, f'Plugin grants and registry disagree: {mismatch!r}')
+    for key, item in current.items():
+        check(re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]*', key)
+              and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._+-]*', item['version'])
+              and str(uuid.UUID(item['revision'])) == item['revision'], 'Invalid plugin identity')
+    observed = sorted((k, 'plugin' if kind == 'Plugin' else kind) for k, kind in seen)
+    required = sorted((k, kind) for k in current for kind in ('plugin', 'node'))
+    check(observed == required, 'Missing, duplicate or unexpected plugin process')
+    return dict(sorted(current.items()))
+
+
+def check_plugins(snapshot):
+    check(plugin_health() == snapshot, 'Plugins changed during the component switch')
 
 
 def healthy(svc, expected):
@@ -269,7 +457,6 @@ def healthy(svc, expected):
         status = api('/api/v1/admin/setup/status')['data']
         check(status['configured'] and status['deployment_env'] == 'dev'
               and not status.get('restart_required'), 'Unexpected installation')
-        plugin_health()
     else:
         actual = api('/.well-known/powerx.json')
         with urllib.request.urlopen(BASE + '/users/login', timeout=4) as response:
@@ -307,6 +494,13 @@ if (c['deployment']['env']!='dev' or c['database']['host']!='postgres' or c['cac
     or g.get('lifecycle_enabled') or g.get('manage_native_retention')):
     raise SystemExit('Review instance configuration and retention first')
 """)
+    report['plugins'] = plugin_health()
+    report['plugins_sha256'] = hashlib.sha256(encoded(report['plugins'])).hexdigest()
+    report['target'] = TARGET
+    report['hostname'] = HOST
+    report['runtime_root'] = str(ROOT)
+    report['compose_project'] = ROOT.name
+    report['instance'] = INSTANCES[ROOT.name]
     report['state_sha256'] = file_sha(STATE)
     return report
 
@@ -325,10 +519,14 @@ def show(report, as_json=False):
                   'job:', version.get('job_id', '-'), 'input:', version.get('provenance', 'image'))
         if report[svc].get('artifact_pending'):
             print(svc, 'pending artifact reports', report[svc]['artifact_pending'], 'retry powerx-build dev sync', svc)
+    print('target', report['target'], 'host', report['hostname'])
+    print('runtime', report['runtime_root'], 'compose', report['compose_project'], 'instance', report['instance'])
+    print('plugins', ' '.join(k + '@' + v['version'] for k, v in report['plugins'].items()))
+    print('plugins_sha256', report['plugins_sha256'])
     print('state_sha256', report['state_sha256'])
 
 
-def switch(svc, version):
+def switch(svc, version, plugins):
     path = release(svc, version['name'])
     parent = path.parent.parent
     temp = parent/'.next'
@@ -341,6 +539,7 @@ def switch(svc, version):
     while True:
         try:
             healthy(svc, version['id'])
+            check_plugins(plugins)
             return
         except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
             if time.monotonic() >= deadline:
@@ -373,15 +572,18 @@ def client_path(svc):
     return CLIENT_DIR/f'artifact-PowerX-dev-{svc}.json'
 
 
-def private_file(path):
+def private_file(path, role='artifact record'):
     check(path.resolve() == path and path.is_file() and path.stat().st_uid == os.getuid()
-          and path.stat().st_nlink == 1 and not path.stat().st_mode & 0o077, 'Unsafe artifact record')
+          and path.stat().st_nlink == 1 and not path.stat().st_mode & 0o077, f'Unsafe {role}')
 
 
 def report_dir(svc):
     check(svc in COMPONENTS, 'Invalid component')
     folder = ROOT/('artifact-' + svc)
     check(folder.resolve() == folder, 'Unsafe artifact report path')
+    if os.path.lexists(folder):
+        check(folder.is_dir() and folder.stat().st_uid == os.getuid()
+              and not folder.stat().st_mode & 0o077, 'Unsafe artifact report directory')
     return folder
 
 
@@ -554,6 +756,9 @@ class ArtifactReport:
 
     def replay(self, tx, request):
         if request['action'] == 'sync':
+            # A lost acknowledgement may predate a rebind. Confirm the root
+            # again before replaying the original idempotent request.
+            artifact_cli(self.svc, dict(action='status'))
             self.send(request)
             return
         for field, target in RETIREMENTS:
@@ -601,6 +806,9 @@ def sync_artifacts(svc, archive=None):
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         markers = [folder/archive] if archive else sorted(folder.glob('*-dev-*'))
         if not markers:
+            # A manual sync in the middle of a rebind must not create a new
+            # pending record against the wrong client root and block rebind.
+            artifact_cli(svc, dict(action='status'))
             name = archive_name()
             archive_path({'archive': name}).mkdir(mode=0o700)
             sync_dir(ARCHIVE)
@@ -714,6 +922,12 @@ def recover():
     tx = read(PENDING)
     svc = tx['component']
     check(svc in COMPONENTS, 'Unknown recovery component')
+    # Legacy pending transactions had no snapshot. Keep the old exact pin check.
+    plugins = tx.get('plugins')
+    if plugins is None:
+        plugins = plugin_health()
+        check({k: v['version'] for k, v in plugins.items()} == read(ROOT/'plugins.json'),
+              'Legacy plugin registration changed')
     current = read(STATE)[svc]['current']
     candidate = tx['candidate']
     check(current in (tx['before'], candidate), 'Recovery state changed')
@@ -726,9 +940,11 @@ def recover():
         try:
             healthy(svc, current['id'])
         except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
-            switch(svc, current)
+            switch(svc, current, plugins)
+        else:
+            check_plugins(plugins)
     else:
-        switch(svc, current)
+        switch(svc, current, plugins)
     committed = current == candidate
     # Only an update introduced a new directory. A failed restore must keep
     # both of the original releases available for a retry.
@@ -814,6 +1030,8 @@ def apply(state, report, action, svc, expected_state, *args, archive):
             new = prev
             target = release(svc, new['name'])
             verify(target, svc, new)
+        tx['plugins'] = report['plugins']
+        tx['node'] = binding()
         tx['candidate'] = new
         record(tx, 'prepared')
         save(PENDING, tx)
@@ -836,7 +1054,8 @@ def apply(state, report, action, svc, expected_state, *args, archive):
             run('docker', 'exec', containers[svc]['Id'], 'node', '--check',
                 '/opt/powerx-dev/releases/' + target.name + '/.output/server/index.mjs')
         check(file_sha(STATE) == expected_state, 'State changed after preflight')
-        switch(svc, new)
+        check_plugins(tx['plugins'])
+        switch(svc, new, tx['plugins'])
         state[svc].update(current=new, previous=tx.get('restore_previous', old))
         save(STATE, state)
     except BaseException as exc:
@@ -847,25 +1066,27 @@ def apply(state, report, action, svc, expected_state, *args, archive):
     print('Verified', svc, old['name'], '->', new['name'], flush=True)
 
 
-def main(args):
+def main(args, *, plugins_sha256=None):
     global containers
     os.umask(0o077)
-    check(socket.gethostname().split('.')[0] == 'home-pc-ubuntu' and ROOT.resolve() == ROOT, 'Wrong host')
-    if len(args) == 2 and args[0] == 'sync' and args[1] in COMPONENTS:
-        check(not os.path.lexists(PENDING), 'Interrupted switch')
-        sync_artifacts(args[1])
-        return
+    check(HOST == socket.gethostname(), 'Wrong host')
+    check(installed_tool().parent == ROOT, 'Run the installed PowerX switcher')
     status = args in (['status'], ['status', '--json'])
-    check(status or args == ['recover'] or (len(args) >= 3 and args[0] in ('update', 'rollback', 'restore')),
+    sync = len(args) == 2 and args[0] == 'sync' and args[1] in COMPONENTS
+    check(status or sync or args == ['recover'] or (len(args) >= 3 and args[0] in ('update', 'rollback', 'restore')),
           'Invalid arguments')
     svc = archive = None
     try:
-        with (ROOT/'.switch.lock').open('rb') as lock:
-            fcntl.flock(lock, (fcntl.LOCK_SH if status else fcntl.LOCK_EX) | fcntl.LOCK_NB)
-            containers = inspect_instance()
+        with switch_lock(shared=status or sync) as instance:
+            if sync:
+                check(not os.path.lexists(PENDING), 'Interrupted switch')
+                sync_artifacts(args[1])
+                return
+            containers = inspect_instance(instance)
             if args == ['recover']:
                 if PENDING.exists():
                     tx = read(PENDING)
+                    check(tx.get('node', binding()) == binding(), 'Recovery target changed')
                     archive_path(tx)
                     svc, archive = tx['component'], tx['archive']
                     recover()
@@ -876,6 +1097,7 @@ def main(args):
             if status:
                 show(report, len(args) == 2)
             else:
+                check(plugins_sha256 == report['plugins_sha256'], 'Plugins changed during build')
                 svc, archive = args[1], archive_name()
                 apply(state, report, *args, archive=archive)
     finally:
@@ -883,12 +1105,35 @@ def main(args):
         if svc in COMPONENTS and not PENDING.exists():
             switching_failed = sys.exc_info()[0] is not None
             try:
-                sync_artifacts(svc, archive)
+                with switch_lock(shared=True):
+                    check(not os.path.lexists(PENDING), 'Interrupted switch')
+                    sync_artifacts(svc, archive)
             except Exception as exc:
                 if not switching_failed:
                     raise
                 print('Artifact sync pending:', type(exc).__name__, file=sys.stderr, flush=True)
 
 
+def dispatch(args):
+    if args == ['recover']:
+        bind_target(recovery=True)
+    elif len(args) == 2 and args[0] == '--resolve-target':
+        fingerprint = bind_target(args[1])
+        print(installed_tool(), TARGET, BUILD, fingerprint, HOST, sep='\n')
+        return
+    else:
+        check(len(args) >= 4 and args[0] == '--binding' and args[1], 'Missing development target')
+        check(bind_target(args[1]) == args[2], 'Development target changed')
+        args = args[3:]
+    if args[0] in ('update', 'rollback', 'restore'):
+        check(len(args) >= 4 and re.fullmatch(SHA, args[3]), 'Missing plugin snapshot')
+        main(args[:3] + args[4:], plugins_sha256=args[3])
+    else:
+        main(args)
+
+
 if __name__ == '__main__':
-    main(sys.argv[1:])
+    try:
+        dispatch(sys.argv[1:])
+    except (OSError, ValueError, RuntimeError) as exc:
+        sys.exit(f'PowerX: {exc}')

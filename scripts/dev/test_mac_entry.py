@@ -23,7 +23,11 @@ class MacEntryTest(unittest.TestCase):
         self.env = dict(HOME=str(self.home), PATH=f"{self.tools}:/usr/bin:/bin")
         self.stub("hostname", 'echo "${NODE-home-pc-ubuntu}"')
         self.stub("powerx-build", 'printf "%s\\n" "$PWD" "$@"')
-        # Substitute only the two fixed directories in the remote program.
+        self.config = self.home / ".config/powerx/remotes"
+        self.config.parent.mkdir(parents=True)
+        self.config.write_text(f"home home-pc-ubuntu home-pc-ubuntu {self.core} {self.home}/trees\n"
+                               f"office desk-ssh desk-02 {self.core} {self.home}/trees\n")
+        self.config.chmod(0o600)
         # Have a login shell parse the exact quoted string received by SSH.
         self.stub("ssh", r"""
 while [ "$#" -gt 2 ]; do
@@ -33,9 +37,8 @@ while [ "$#" -gt 2 ]; do
         *) exit 90 ;;
     esac
 done
-[ "$strict" = yes ] && [ "$1" = home-pc-ubuntu ] || exit 91
-script=$(printf '%s' "$2" | sed "s|^main=/data/workspace/X/PowerX/Core/PowerX$|main=$HOME/core|;s|^    dir=/data/worktrees/PowerX/|    dir=$HOME/trees/|")
-exec /bin/sh -c "$script"
+[ "$strict" = yes ] && [ "$1" = "${ALIAS-home-pc-ubuntu}" ] || exit 91
+exec /bin/sh -c "$2"
 """)
         self.stub("git", r"""
 case "$*" in
@@ -78,6 +81,25 @@ esac
                            ("BRANCH", ""), ("BRANCH", "develop"), ("COMMON", "/other/.git")):
             self.run_entry("--tree", "agent-1", "cmd", "pwd", code=78, **{key: value})
 
+    def test_workstation_routes_and_rejects_mismatched_bindings(self):
+        env = dict(NODE="desk-02", ALIAS="desk-ssh")
+        self.assertIn("@desk-02", self.run_entry("--target", "office", "status", **env))
+        args = ("build", "dev", "--target", "office", "status")
+        self.assertEqual(self.run_entry(*args, **env), f"{self.core}\ndev\n--target\noffice\nstatus\n")
+        self.assertEqual(self.run_entry("--target", "office", "build", "test", **env),
+                         f"{self.core}\n--target\noffice\ntest\n")
+        self.run_entry("--target", "home", *args, code=2)
+        self.run_entry(*args, ALIAS="desk-ssh", code=78)
+        self.run_entry("--target", "missing", "status", code=78)
+        self.run_entry("--target", "../bad", "status", code=2)
+        self.config.chmod(0o666)
+        self.run_entry("status", code=78)
+        self.config.chmod(0o600)
+        self.config.write_text(self.config.read_text() * 2)
+        self.run_entry("status", code=78)
+        self.config.unlink()
+        self.run_entry("status", code=78)
+
     def test_literal_arguments_stdin_and_exit(self):
         args = ["", "a b", "x'y", '"$HOME"', "$(pwd); *", "中文\nz", "back\\slash"]
         self.assertEqual(self.run_entry("cmd", "printf", "%s\\n", *args), "\n".join(args) + "\n")
@@ -87,12 +109,12 @@ esac
         self.run_entry("build", "test", code=255)
 
     def test_build_routes(self):
-        self.assertEqual(self.run_entry("build", "dev", "status"), f"{self.core}\ndev\nstatus\n")
+        self.assertEqual(self.run_entry("build", "dev", "status"), f"{self.core}\ndev\n--target\nhome\nstatus\n")
         for name in ("powerx-build", "powerx-home"):
             alias = self.home / name
             alias.symlink_to(ENTRY)
             result = self.run_entry("--tree", "agent-1", "--list", "test", entry=alias)
-            self.assertEqual(result, f"{self.task}\n--list\ntest\n")
+            self.assertEqual(result, f"{self.task}\n--target\nhome\n--list\ntest\n")
 
 
 if __name__ == "__main__":

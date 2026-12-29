@@ -2,7 +2,7 @@
 
 开始任务前必须阅读并执行 [AGENTS.md](AGENTS.md) 的全部项目规则。此文件供使用单数文件名的工具读取，规则统一维护在 `AGENTS.md`。
 
-Core 的代码和 Git 操作只在 Home 工作树中进行。Mac 通过 [SSH 会话入口](scripts/dev/mac-entry/README.md) 连接，先执行 `./remote.sh status` 核对目标。
+Core 只在获准的工作站操作源码和 Git，当前团队使用 Home。先读[工作站选择与核对](docs/ops/powerx-build.md)。Mac 通过 [SSH 会话入口](scripts/dev/mac-entry/README.md) 连接，先执行 `./remote.sh status` 核对目标。
 
 跨项目联调先看[轻量开发与发布约定](docs/ops/powerx-home.md)，同步步骤见[文档和模板校验](docs/ops/powerx-home-sync.md)。
 

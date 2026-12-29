@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -27,7 +28,8 @@ func Open(t testing.TB) *sql.DB {
 		t.Fatal("invalid isolated PostgreSQL configuration")
 	}
 	host := cfg.Host
-	if !ownedSocket(host, os.TempDir(), os.Getenv("XDOCKER_BUILD_OUT"), os.Getuid()) {
+	cwd, err := os.Getwd()
+	if err != nil || !ownedSocket(host, os.TempDir(), os.Getenv("XDOCKER_BUILD_OUT"), cwd, os.Getuid()) {
 		t.Fatal("refuse PostgreSQL outside the current storage fixture")
 	}
 	if real, err := filepath.EvalSymlinks(host); err != nil || real != host {
@@ -59,8 +61,9 @@ func Open(t testing.TB) *sql.DB {
 	return db
 }
 
-// powerx-home pg-test puts its private socket beside PGDATA under this job's tmp.
-func ownedSocket(host, tmp, out string, uid int) bool {
+// powerx-build pg-test runs in the job's backend snapshot. Anchor the
+// private socket and output to that same job, regardless of the node name.
+func ownedSocket(host, tmp, out, cwd string, uid int) bool {
 	if filepath.Clean(host) != host || !filepath.IsAbs(host) {
 		return false
 	}
@@ -68,9 +71,21 @@ func ownedSocket(host, tmp, out string, uid int) bool {
 		return strings.HasPrefix(filepath.Base(host), "powerx-control-owned-")
 	}
 	job := filepath.Dir(tmp)
-	return filepath.Dir(host) == tmp && strings.HasPrefix(filepath.Base(host), "powerx-pg.") &&
-		filepath.Base(tmp) == "tmp" && strings.HasPrefix(filepath.Base(job), "job.") &&
-		filepath.Dir(job) == fmt.Sprintf("/data/runtime/home-build-%d", uid) && out == filepath.Join(job, "output")
+	root := filepath.Dir(job)
+	src := filepath.Join(job, "src", "backend")
+	if root == "/" || filepath.Dir(host) != tmp || filepath.Base(tmp) != "tmp" ||
+		out != filepath.Join(job, "output") || filepath.Clean(cwd) != cwd ||
+		(cwd != src && !strings.HasPrefix(cwd, src+"/")) ||
+		!strings.HasPrefix(filepath.Base(job), "job.") || filepath.Base(job) == "job." ||
+		!strings.HasPrefix(filepath.Base(host), "powerx-pg.") || filepath.Base(host) == "powerx-pg." {
+		return false
+	}
+	info, err := os.Lstat(root)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
+		return false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && int(stat.Uid) == uid
 }
 
 func ownedServer(host, data, listen string) bool {

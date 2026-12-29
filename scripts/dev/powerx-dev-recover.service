@@ -1,0 +1,30 @@
+[Unit]
+Description=Recover an interrupted PowerX development switch
+StartLimitIntervalSec=900
+StartLimitBurst=3
+ConditionPathExists=|/data/runtime/powerx-home/pending.json
+ConditionPathExists=|/data/runtime/powerx/pending.json
+
+[Service]
+Type=oneshot
+# Recovery must not depend on Git, a particular checkout, or the build client.
+# The installed switcher rechecks the unique root and its registration under lock.
+ExecStart=:/bin/bash -euc ' \
+    roots=(); \
+    for root in /data/runtime/powerx-home /data/runtime/powerx; do \
+        if [[ -e "$root" || -L "$root" ]]; then roots+=("$root"); fi; \
+    done; \
+    [[ ${#roots[@]} == 1 ]] || exit 78; \
+    root=${roots[0]}; \
+    tool="$root/home_dev.py"; \
+    [[ -d "$root" && -O "$root" && ! -L "$root" && -f "$tool" && -O "$tool" && ! -L "$tool" ]] || exit 78; \
+    [[ $(/usr/bin/realpath -e "$tool") == "$tool" ]] || exit 78; \
+    [[ $(/usr/bin/stat -c %%a "$root") == 700 && $(/usr/bin/stat -c %%a "$tool") == 600 ]] || exit 78; \
+    exec /usr/bin/python3 -IB "$tool" recover'
+TimeoutStartSec=210
+Restart=on-failure
+RestartSec=30
+RestartPreventExitStatus=78
+
+[Install]
+WantedBy=default.target

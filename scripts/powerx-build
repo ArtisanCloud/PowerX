@@ -9,32 +9,48 @@ runner="$HOME/.local/bin/xdocker-build"
 usage() {
   cat <<'USAGE'
 powerx-build doctor [--json] | jobs [--limit N] [--json] | node list
-powerx-build [--list] TASK [--ref COMMIT] [--wait SECONDS] [--source NAME] [-- ARGS...]
+powerx-build [--target NODE] [--list] TASK [--ref COMMIT] [--wait SECONDS] [--source NAME] [-- ARGS...]
 powerx-build run --task TASK [same options]
   test [Go test arguments]       pg-test [Go test arguments]       web-test [spec]
   build [COMMIT]                 web-build [COMMIT]
   package COMMIT RELEASE_ID      web-package COMMIT RELEASE_ID
   dev-build                      dev-web-build
-powerx-build dev status | dev update backend|web-admin | dev rollback backend|web-admin
+powerx-build dev [--target NAME] status | update|rollback|sync backend|web-admin
 --list previews files only. pg-test creates a disposable database and needs separate approval.
 USAGE
 }
 fail() { printf 'powerx-build: %s\n' "$1" >&2; exit 2; }
+node=()
+if [[ ${1:-} == --target ]]; then
+    [[ ${2:-} =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$ ]] || fail 'Invalid target'
+    node=(--node "$2")
+    shift 2
+fi
 case "${1:-}" in
   -h|--help|help) usage; exit 0 ;;
   "") usage >&2; exit 2 ;;
 esac
 [[ -x "$runner" ]] || fail "xdocker-build 1.1.0+ is required"
 case "$1" in
-  --version) printf 'powerx-build 1.0.0 / '; exec "$runner" --version ;;
-  doctor|node) exec "$runner" "$@" ;;
-  jobs) shift; exec "$runner" jobs --project PowerX "$@" ;;
+  --version) printf 'powerx-build 1.1.0 / '; exec "$runner" --version ;;
+  node) exec "$runner" "$@" ;;
+  doctor|jobs)
+    query=$1; shift
+    for arg in "$@"; do
+        [[ ${#node[@]} == 0 || $arg != --n* ]] || fail 'Use --target before the command'
+    done
+    if [[ $query == jobs ]]; then set -- --project PowerX "$@"; fi
+    exec "$runner" "$query" "${node[@]}" "$@" ;;
 esac
 cd "$(git rev-parse --show-toplevel)"
 grep -qx 'module github.com/ArtisanCloud/PowerX' backend/go.mod || fail 'Run inside PowerX Core'
-# The project controls instance status and switching. Its build callbacks use the old alias.
+# Component switches also bind the local runtime and the artifact receipt.
 if [[ "$1" == dev ]]; then
     shift
+    if (( ${#node[@]} )); then
+        [[ ${1:-} != --target ]] || fail 'Supply one target'
+        set -- --target "${node[1]}" "$@"
+    fi
     exec bash scripts/dev/home.sh "$@"
 fi
 preview=0
@@ -93,6 +109,7 @@ submit_powerx_job() {
     shift
     local opts=(run --project PowerX --kind "$kind" --source "$source_name" --dir "$scope"
                 --wait "$wait_seconds" --artifact-layout "$layout")
+    opts+=("${node[@]}")
     if [[ -n "$ref" ]]; then opts+=(--ref "$ref"); fi
     if (( preview )); then opts+=(--list); fi
     printf 'powerx-build: task=%s kind=%s scope=%s layout=%s\n' "$task" "$kind" "$scope" "$layout" >&2

@@ -9,8 +9,8 @@
 先阅读[路由包与决策示例](contracts/business-routing-contract.md#example)及[兼容与授权矩阵](contracts/business-routing-contract.md#4-宿主和传输边界)。在 Home 的 Core 工作树根目录发起下列隔离测试。Mac 用 [SSH 入口](../../docs/ops/powerx-build.md) 进入对应工作树。校验器不需要运行中的 Core、插件或业务数据库。
 
 ```sh
-powerx-home test -race -cover -vet=all ./pkg/corex/agent/routing
-powerx-home test -v -race -run '^(TestBusinessRoutingApprovalAndRevocation|TestSignedSTSHTTPContract|TestWorkerRecoveryNeverRepeatsUncertainBusinessExecution)$' ./internal/server/agent/runtime ./internal/transport/http/openapi/agent_session ./internal/service/agent_run
+powerx-build test -race -cover -vet=all ./pkg/corex/agent/routing
+powerx-build test -v -race -run '^(TestBusinessRoutingApprovalAndRevocation|TestSignedSTSHTTPContract|TestWorkerRecoveryNeverRepeatsUncertainBusinessExecution)$' ./internal/server/agent/runtime ./internal/transport/http/openapi/agent_session ./internal/service/agent_run
 ```
 
 第一条应通过三份 Schema、预检和单目标决定的正反例。第二条应显示三个具名用例通过，分别检查确认与审批、会话传输与重连、未知回执恢复。用例使用模拟执行器或隔离数据。
@@ -23,14 +23,14 @@ powerx-home test -v -race -run '^(TestBusinessRoutingApprovalAndRevocation|TestS
 
 ## 业务任务分发 v1 运行时隔离回归
 
-从 Home 工作树根目录执行。先核对 `powerx-build doctor` 的结果，编译、运行和测试数据均位于 `home-pc-ubuntu` 的隔离任务目录。不要在开发服务目录执行，不使用 `pg-test`、现网凭据或真实插件。
+从获准的工作站主机上的 Core 工作树根目录执行。先核对 `powerx-build node list` 和 `powerx-build doctor`，确认默认节点正是该主机。编译、运行和测试数据均位于该节点的隔离任务目录。不要在开发服务目录执行，不使用 `pg-test`、现网凭据或真实插件。
 
 ```sh
-powerx-home test -count=1 -race -vet=all -timeout 180s -cover ./internal/service/agent_routing ./internal/server/agent ./internal/server/agent/runtime ./internal/server/agent/bootstrap ./internal/service/agent_authz ./pkg/corex/agent/routing
-powerx-home test -vet=all -count=1 -race -timeout=120s -run '^(TestResolver.*|TestConditions.*|TestBusinessRuntime.*|TestBusinessRouting.*|TestRoutingBound.*|TestRoutingArguments.*)$' ./internal/service/agent_routing ./internal/server/agent/runtime ./internal/server/agent/bootstrap ./internal/service/capability_registry
-powerx-home test -count=1 -vet=all -timeout=160s -race -run '^(TestInvocationSignals.*|TestInvocationIdempotencyDisconnectAndCancel|TestSignedSTSHTTPContract|TestBusinessRuntime.*|TestDurableRunEventsReplayAndOwnerBoundary)$' ./internal/service/agent_session ./internal/transport/http/openapi/agent_session ./internal/server/agent/runtime
-powerx-home test -count=1 -race -vet=all -timeout 140s -run '^(TestPublicTasks.*|TestRunStreamWait.*|TestAdminRun.*|TestBusinessRuntime.*|TestDurableRunEventsReplayAndOwnerBoundary|TestSignedSTSHTTPContract|TestInvocationIdempotencyDisconnectAndCancel|TestWorkerRecoveryNeverRepeatsUncertainBusinessExecution)$' ./internal/service/agent_run ./internal/server/agent/runtime ./internal/transport/http/openapi/agent_session ./internal/service/agent_session
-powerx-home web-test tests/unit/agent/plugin-grants.spec.ts
+powerx-build test -count=1 -race -vet=all -timeout 180s -cover ./internal/service/agent_routing ./internal/server/agent ./internal/server/agent/runtime ./internal/server/agent/bootstrap ./internal/service/agent_authz ./pkg/corex/agent/routing
+powerx-build test -vet=all -count=1 -race -timeout=120s -run '^(TestResolver.*|TestConditions.*|TestBusinessRuntime.*|TestBusinessRouting.*|TestRoutingBound.*|TestRoutingArguments.*)$' ./internal/service/agent_routing ./internal/server/agent/runtime ./internal/server/agent/bootstrap ./internal/service/capability_registry
+powerx-build test -count=1 -vet=all -timeout=160s -race -run '^(TestInvocationSignals.*|TestInvocationIdempotencyDisconnectAndCancel|TestSignedSTSHTTPContract|TestBusinessRuntime.*|TestDurableRunEventsReplayAndOwnerBoundary)$' ./internal/service/agent_session ./internal/transport/http/openapi/agent_session ./internal/server/agent/runtime
+powerx-build test -count=1 -race -vet=all -timeout 140s -run '^(TestPublicTasks.*|TestRunStreamWait.*|TestAdminRun.*|TestBusinessRuntime.*|TestDurableRunEventsReplayAndOwnerBoundary|TestSignedSTSHTTPContract|TestInvocationIdempotencyDisconnectAndCancel|TestWorkerRecoveryNeverRepeatsUncertainBusinessExecution)$' ./internal/service/agent_run ./internal/server/agent/runtime ./internal/transport/http/openapi/agent_session ./internal/service/agent_session
+powerx-build web-test tests/unit/agent/plugin-grants.spec.ts
 ```
 
 - 首条覆盖路由包、注册表、Runtime、Manager、Bootstrap 和授权。遇到测试失败，先记录快照 SHA-256 和包名。显示 `[no tests to run]` 的包只能计作编译检查。
@@ -41,7 +41,10 @@ powerx-home web-test tests/unit/agent/plugin-grants.spec.ts
 
 ```sh
 xdocker-build run --project PowerX --kind build --dir web-admin -- bash --noprofile --norc -euc '
-  test "$(hostname -s)" = home-pc-ubuntu
+  job=${TMPDIR%/tmp}
+  [[ "$job" == /*/job.???????? && $(pwd -P) == "$job/src/web-admin" && "$XDOCKER_BUILD_OUT" == "$job/output" ]]
+  [[ ${XDOCKER_JOB_ID:-} =~ ^[a-f0-9]{32}$ ]]
+  grep -Fq "/xdockerwork.slice/xdjob-$XDOCKER_JOB_ID.scope" /proc/self/cgroup
   export CI=1 NUXT_TELEMETRY_DISABLED=1
   npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
   node_modules/.bin/nuxt prepare
@@ -63,9 +66,12 @@ powerx-build doctor
 xdocker-build run --project PowerX --kind build --dir backend --ref "$ref" --list
 xdocker-build run --project PowerX --kind build --dir backend --ref "$ref" -- bash --noprofile --norc -euc '
   set -o pipefail
-  [[ $(hostname -s) == home-pc-ubuntu && $(pwd -P) == /data/runtime/home-build-"$UID"/job.????????/src/backend ]]
+  job=${TMPDIR%/tmp}
+  [[ "$job" == /*/job.???????? && $(pwd -P) == "$job/src/backend" && "$XDOCKER_BUILD_OUT" == "$job/output" ]]
+  [[ ${XDOCKER_JOB_ID:-} =~ ^[a-f0-9]{32}$ ]]
+  grep -Fq "/xdockerwork.slice/xdjob-$XDOCKER_JOB_ID.scope" /proc/self/cgroup
   [[ "$TMPDIR" == "${PWD%/src/backend}/tmp" && -O "$TMPDIR" && ! -L "$TMPDIR" ]]
-  for part in /data:30 /:15; do
+  for part in "$job:30" /:15; do
     [[ $(df -BG --output=avail "${part%:*}" | tail -1 | tr -dc "[:digit:]") -gt ${part#*:} ]]
   done
   cmd=(env GOWORK=off GOPROXY=off GOTOOLCHAIN=local GOFLAGS="-p=4 -mod=readonly"

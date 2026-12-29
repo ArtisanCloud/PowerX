@@ -98,6 +98,15 @@ class PowerXBuildTests(unittest.TestCase):
                 self.assertEqual(args.count("run"), 1)
                 self.assertEqual(args[-1], "./internal/infra/storage_budget")
 
+    def test_node_selection(self):
+        for task in ("dev-build", "dev-web-build", "test", "build", "doctor", "jobs"):
+            args = self.invoke("--target", "desk-2", task)
+            self.assertEqual(args.count("--node"), 1)
+            self.assertEqual(args[args.index("--node") + 1], "desk-2")
+        for bad in [("--target", "../other", "test"), ("--target", "a", "--target", "b", "build"),
+                    ("--target", "a", "doctor", "--node=b"), ("--target", "a", "dev", "--target", "b", "status")]:
+            self.assertEqual(self.invoke(*bad, status=2), [])
+
     def test_queries(self):
         self.assertEqual(self.invoke("doctor", "--json"), ["doctor", "--json"])
         self.assertEqual(self.invoke("jobs", "--limit", "3"),
